@@ -16,6 +16,10 @@ import java.util.UUID;
 @Repository
 public interface TimeLogRepository extends JpaRepository<TimeLog, UUID> {
 
+    boolean existsByTaskIdAndUserId(UUID taskId, UUID userId);
+
+    boolean existsByTaskIdAndUserIdAndStatusIn(UUID taskId, UUID userId, List<String> statuses);
+
     Optional<TimeLog> findByUserIdAndStatus(UUID userId, String status);
 
     boolean existsByUserIdAndStatus(UUID userId, String status);

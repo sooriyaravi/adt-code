@@ -339,6 +339,7 @@ public class WorkwiseService {
 
                         log.info("Developer Task '{}' started for user {}", devTask.getTitle(), userId);
                 } else {
+                        taskRepository.lockActiveTask(request.getTaskId()).orElseThrow(() -> new BadRequestException("Task no longer available."));
                         Task task = taskRepository.findById(request.getTaskId())
                                         .orElseThrow(() -> new ResourceNotFoundException(
                                                         "Task", "id", request.getTaskId()));
@@ -578,7 +579,15 @@ public class WorkwiseService {
                         if (timeLog.getTask() != null && tea != null) {
                                 final TaskEmployeeAssignment teaFinal = tea;
 
+                                if (request.getCompletedPageRange() != null && !request.getCompletedPageRange().isBlank()) {
+                                        Task assignedTask = timeLog.getTask();
+                                        int[] bounds = assignedTask.getJobAssignments().size() == 1
+                                                ? CompletedPageRanges.bounds(assignedTask.getAssignedPagesStr(), assignedTask.getTotalPages()) : null;
+                                        teaFinal.setCompletedPageRange(CompletedPageRanges.append(teaFinal.getCompletedPageRange(),
+                                                request.getCompletedPageRange(), pagesThisSession, bounds));
+                                }
                                 teaFinal.setPagesCompleted(totalPagesNow);
+                                teaFinal.setCompletedDate("FINISH".equals(timeLogStatus) ? endTime.toLocalDate() : null);
 
                                 // tea.status DB constraint: ('Pending','In Progress','Completed')
                                 if ("FINISH".equals(timeLogStatus)) {
@@ -912,6 +921,7 @@ public class WorkwiseService {
                                 .pagesCompletedSoFar(alreadyCompleted)
                                 .taskTitle(timeLog.getTask().getTaskTitle())
                                 .assignedPagesStr(timeLog.getTask().getAssignedPagesStr())
+                                .pageRangeSupported(timeLog.getTask().getJobAssignments().size() == 1 && CompletedPageRanges.bounds(timeLog.getTask().getAssignedPagesStr(), timeLog.getTask().getTotalPages()) != null)
                                 .build();
         }
 

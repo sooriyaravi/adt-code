@@ -18,6 +18,8 @@ public class StopTaskRequest {
     @JsonProperty("pagesCompleted")
     private Integer pagesCompleted;
 
+    private String completedPageRange;
+
     @JsonProperty("markTaskCompleted")
     private Boolean markTaskCompleted;
 

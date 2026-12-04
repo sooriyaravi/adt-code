@@ -20,6 +20,17 @@ public interface TaskEmployeeAssignmentRepository
 
     List<TaskEmployeeAssignment> findByUserId(UUID userId);
 
+    // Preserve assignment IDs for Production groups, saved edits, and locally removed records.
+    @Query(value = """
+            SELECT EXISTS (SELECT 1 FROM production_work_group_members g
+                JOIN task_employee_assignments a ON a.id = g.assignment_id
+                WHERE a.task_id = :taskId)
+            OR EXISTS (SELECT 1 FROM production_work_local_task_details l WHERE l.task_id = :taskId)
+            OR EXISTS (SELECT 1 FROM production_work_pending_changes p
+                JOIN task_employee_assignments a ON a.id = p.record_id WHERE a.task_id = :taskId)
+            """, nativeQuery = true)
+    boolean hasProductionGroupMembers(@Param("taskId") UUID taskId);
+
     // Get specific assignment for a user+task
     Optional<TaskEmployeeAssignment> findByTaskIdAndUserId(
             UUID taskId, UUID userId);

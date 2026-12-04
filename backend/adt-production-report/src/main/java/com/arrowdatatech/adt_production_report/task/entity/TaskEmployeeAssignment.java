@@ -54,6 +54,23 @@ public class TaskEmployeeAssignment {
     @Builder.Default
     private String status = "Pending";
 
+    @Column(name = "completed_page_range", columnDefinition = "TEXT")
+    private String completedPageRange;
+
+    @Column(name = "completed_date")
+    private java.time.LocalDate completedDate;
+
+    // ISBN for this individual production allocation; never modifies the job ISBN.
+    @Column(name = "production_isbn", length = 100)
+    private String productionIsbn;
+
+    // Managed by Production metadata storage; never overwritten by ordinary task edits.
+    @Column(name = "production_pdf_name", length = 255, insertable = false, updatable = false)
+    private String productionPdfName;
+
+    @Column(name = "production_remarks", columnDefinition = "TEXT")
+    private String productionRemarks;
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false, nullable = false)
     private OffsetDateTime createdAt;

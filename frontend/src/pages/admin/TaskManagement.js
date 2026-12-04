@@ -4,6 +4,7 @@ import React, {
 import { useLocation } from "react-router-dom";
 import "./TaskManagement.css";
 import { apiCall, getCurrentUser } from "../../utils/api";
+import { countPrintedPages } from "../../utils/productionPageLabels";
 
 // ── Constants ─────────────────────────────────────────────────────
 const ALL_STATUSES = [
@@ -359,7 +360,7 @@ function SearchableDropdown({ title, icon, items, selected, onChange,
 }
 
 // ── TaskModal ─────────────────────────────────────────────────────
-function TaskModal({ mode, task, onClose, onSave,
+export function TaskModal({ mode, task, onClose, onSave, productionJob=null,
   projects = [], clients = [], workflows = [], processes = [], employees = [] }) {
 
   const emptyForm = {
@@ -422,8 +423,8 @@ function TaskModal({ mode, task, onClose, onSave,
       totalPages: task.totalPages?.toString() || "",
       complexity: task.complexity || "",
       serverPath: task.serverPath || "",
-      clientId: proj?.clientId || "",
-      workflowId: proj?.workflowId || "",
+      clientId: productionJob?.clientId || proj?.clientId || "",
+      workflowId: productionJob?.workflowId || proj?.workflowId || "",
     };
   });
 
@@ -450,7 +451,7 @@ function TaskModal({ mode, task, onClose, onSave,
   const [projectJobs, setProjectJobs] = useState([]);
 
   // Filters for book/job inside modal
-  const [jobStatusFilter, setJobStatusFilter] = useState("PENDING");
+  const [jobStatusFilter, setJobStatusFilter] = useState(productionJob?"":"PENDING");
   const [jobReceiveDateFilter, setJobReceiveDateFilter] = useState("");
 
   useEffect(() => {
@@ -491,6 +492,7 @@ function TaskModal({ mode, task, onClose, onSave,
   }, [form.projectId, form.clientId, initialJobIds]);
 
   const setF = (k, v) => {
+    if(productionJob && ["clientId","projectId","workflowId","jobIds","totalPages","pagesType","pagesStart","pagesEnd","chapterType","chapterStart","chapterEnd"].includes(k))return;
     setForm(p => {
       const next = { ...p, [k]: v };
       if (k === "clientId") {
@@ -561,9 +563,12 @@ function TaskModal({ mode, task, onClose, onSave,
 
   const validate = () => {
     const e = {};
+    if(productionJob && (!form.date || (form.dueDate && form.dueDate<form.date))) e.pages="Enter a valid assigned date and due date.";
+    if(productionJob && form.estimateHours!=="" && (!Number.isFinite(Number(form.estimateHours))||(Number(form.estimateHours)<0||Number(form.estimateHours)>9999.99)))e.pages="Estimate hours must be between 0 and 9999.99.";
     if (!form.projectId) e.projectId = "Project is required.";
     if (!form.processIds.length) e.processIds = "Select at least one process.";
     if (!form.employeeIds.length) e.employeeIds = "Select at least one employee.";
+    if(form.pagesType === "Start Page - End Page" && form.pagesStart && form.pagesEnd && countPrintedPages(form.pagesStart,form.pagesEnd)===null) e.pages="Enter a valid page range using a consistent numbering format.";
     return e;
   };
 
@@ -582,11 +587,7 @@ function TaskModal({ mode, task, onClose, onSave,
     if (form.pagesType === "All Pages" && form.totalPages) {
       numericAssignedPages = parseInt(form.totalPages) || null;
     } else if (form.pagesType === "Start Page - End Page") {
-      const start = parseInt(form.pagesStart) || 0;
-      const end = parseInt(form.pagesEnd) || 0;
-      if (start > 0 && end >= start) {
-        numericAssignedPages = end - start + 1;
-      }
+      numericAssignedPages = countPrintedPages(form.pagesStart,form.pagesEnd);
     }
 
     let finalChapter = form.chapterType;
@@ -634,7 +635,7 @@ function TaskModal({ mode, task, onClose, onSave,
     }
   };
 
-  const filteredJobs = projectJobs.filter(j => {
+  const filteredJobs = productionJob ? [{id:productionJob.id,label:[productionJob.jobIdCode,productionJob.titleName,productionJob.xmlIsbn].filter(Boolean).join(" / ")}] : projectJobs.filter(j => {
     if (form.workflowId && j.workflowId !== form.workflowId) return false;
 
     if (jobStatusFilter) {
@@ -673,6 +674,7 @@ function TaskModal({ mode, task, onClose, onSave,
               <select
                 className="tm-form-select"
                 value={form.clientId || ""}
+                disabled={!!productionJob}
                 onChange={e => setF("clientId", e.target.value || "")}
               >
                 <option value="">Select Client</option>
@@ -691,7 +693,7 @@ function TaskModal({ mode, task, onClose, onSave,
                 className={`tm-form-select ${errors.projectId ? "tm-form-input--error" : ""}`}
                 value={form.projectId || ""}
                 onChange={e => setF("projectId", e.target.value || null)}
-                disabled={!form.clientId}
+                disabled={!!productionJob||!form.clientId}
               >
                 <option value="">Select Publisher / Project</option>
                 {(form.clientId
@@ -712,6 +714,7 @@ function TaskModal({ mode, task, onClose, onSave,
               <select
                 className="tm-form-select"
                 value={form.workflowId || ""}
+                disabled={!!productionJob}
                 onChange={e => setF("workflowId", e.target.value || "")}
               >
                 <option value="">Select Task Name</option>
@@ -729,6 +732,7 @@ function TaskModal({ mode, task, onClose, onSave,
               <select
                 className="tm-form-select"
                 value={jobStatusFilter}
+                disabled={!!productionJob}
                 onChange={e => setJobStatusFilter(e.target.value)}
               >
                 <option value="">All Statuses</option>
@@ -743,6 +747,7 @@ function TaskModal({ mode, task, onClose, onSave,
                 type="date"
                 className="tm-form-input"
                 value={jobReceiveDateFilter}
+                disabled={!!productionJob}
                 onChange={e => setJobReceiveDateFilter(e.target.value)}
               />
             </div>
@@ -752,7 +757,7 @@ function TaskModal({ mode, task, onClose, onSave,
           <div className="tm-bookjob-row">
             <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
               <div className="tm-field-label">📖 Book/Job</div>
-              <CheckboxList
+              {productionJob?<div className="tm-form-input">{filteredJobs[0].label}</div>:<CheckboxList
                 title="Available Jobs"
                 icon="📖"
                 items={filteredJobs}
@@ -761,7 +766,7 @@ function TaskModal({ mode, task, onClose, onSave,
                 allowDeselect
                 valueKey="id"
                 labelKey="label"
-              />
+              />}
             </div>
             <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
               <div className="tm-field-label">⚙️ Process (Stage) <span className="req">*</span></div>
@@ -788,7 +793,7 @@ function TaskModal({ mode, task, onClose, onSave,
               <div className="tm-field-label">📄 Pages</div>
               <input type="number" className="tm-form-input"
                 placeholder="Job pages"
-                value={form.totalPages}
+                disabled={!!productionJob} value={form.totalPages}
                 onChange={e => setF("totalPages", e.target.value)} />
               {form.pagesType === "All Pages" && form.totalPages && (
                 <div style={{
@@ -807,7 +812,7 @@ function TaskModal({ mode, task, onClose, onSave,
 
             <div>
               <div className="tm-field-label">📄 Assigned Pages</div>
-              <select className="tm-form-select" value={form.pagesType}
+              <select className="tm-form-select" disabled={!!productionJob} value={form.pagesType}
                 onChange={e => setF("pagesType", e.target.value)}>
                 <option value="">-- Select --</option>
                 <option value="All Pages">All Pages</option>
@@ -816,18 +821,18 @@ function TaskModal({ mode, task, onClose, onSave,
               {form.pagesType === "Start Page - End Page" && (
                 <div className="tm-two-col" style={{ marginTop: "8px" }}>
                   <input className="tm-form-input" placeholder="Start"
-                    type="number" min="1"
-                    value={form.pagesStart}
+                    type="text" maxLength={48}
+                    disabled={!!productionJob} value={form.pagesStart}
                     onChange={e => setF("pagesStart", e.target.value)} />
                   <input className="tm-form-input" placeholder="End"
-                    type="number" min="1"
-                    value={form.pagesEnd}
+                    type="text" maxLength={48}
+                    disabled={!!productionJob} value={form.pagesEnd}
                     onChange={e => setF("pagesEnd", e.target.value)} />
                 </div>
               )}
               {form.pagesType === "Start Page - End Page"
                 && form.pagesStart && form.pagesEnd
-                && parseInt(form.pagesEnd) >= parseInt(form.pagesStart) && (
+                && countPrintedPages(form.pagesStart,form.pagesEnd)!==null && (
                   <div style={{
                     marginTop: '6px',
                     fontSize: '0.78rem',
@@ -837,14 +842,15 @@ function TaskModal({ mode, task, onClose, onSave,
                     padding: '4px 10px',
                     fontWeight: 600,
                   }}>
-                    📄 {parseInt(form.pagesEnd) - parseInt(form.pagesStart) + 1} pages assigned
+                    📄 {countPrintedPages(form.pagesStart,form.pagesEnd)} pages assigned
                   </div>
                 )}
+              {errors.pages&&<span className="tm-form-error">{errors.pages}</span>}
             </div>
 
             <div>
               <div className="tm-field-label">📑 Chapter / Article / Book</div>
-              <select className="tm-form-select" value={form.chapterType}
+              <select className="tm-form-select" disabled={!!productionJob} value={form.chapterType}
                 onChange={e => setF("chapterType", e.target.value)}>
                 <option value="">-- Select --</option>
                 <option value="Full Book">Full Book</option>
@@ -858,10 +864,10 @@ function TaskModal({ mode, task, onClose, onSave,
               {form.chapterType === "Start Page - End Page" && (
                 <div className="tm-two-col" style={{ marginTop: "8px" }}>
                   <input className="tm-form-input" placeholder="Start"
-                    value={form.chapterStart}
+                    disabled={!!productionJob} value={form.chapterStart}
                     onChange={e => setF("chapterStart", e.target.value)} />
                   <input className="tm-form-input" placeholder="End"
-                    value={form.chapterEnd}
+                    disabled={!!productionJob} value={form.chapterEnd}
                     onChange={e => setF("chapterEnd", e.target.value)} />
                 </div>
               )}
@@ -960,7 +966,7 @@ function TaskModal({ mode, task, onClose, onSave,
               <div className="tm-field-label">🏷️ Status</div>
               <select className="tm-form-select" value={form.status}
                 onChange={e => setF("status", e.target.value)}>
-                {ALL_STATUSES.map(s => (
+                {(productionJob?["PENDING","WIP","FINISH"]:ALL_STATUSES).map(s => (
                   <option key={s} value={s}>{s}</option>
                 ))}
               </select>
@@ -992,6 +998,7 @@ function TaskModal({ mode, task, onClose, onSave,
 
 
           {/* Row 8 (Last Line): Description, Path */}
+          {productionJob&&<div className="tm-one-col"><div><div className="tm-field-label">File / Article (from Work Details)</div><input className="tm-form-input" readOnly value={task?.description||""}/></div></div>}
           <div className="tm-one-col" style={{ alignItems: "start" }}>
             <div>
               <div className="tm-field-label">📝 Description</div>
@@ -1309,7 +1316,7 @@ export default function TaskManagement() {
         <td>${t.jobs.map(j => j.label).join("; ") || "-"}</td>
         <td>${t.totalPages || "-"}</td>
         <td>${t.pages || "-"}</td>
-        <td>${t.employees.map(e => e.name).join(", ") || "-"}</td>
+        <td>${t.employees.map(e => e.name).join(" | ") || "-"}</td>
         <td>${t.chapter || "-"}</td>
         <td>${fmtDue(t.dueDate) || "-"}</td>
         <td>${t.status}</td>
@@ -1591,7 +1598,7 @@ export default function TaskManagement() {
                       {task.pages || "-"}
                     </td>
                     <td className="col-employee col-left">
-                      {task.employees.map(e => e.name).join(", ") || "-"}
+                      {task.employees.map(e => e.name).join(" | ") || "-"}
                     </td>
                     <td className="col-chapter">
                       <span className="cell-chapter">

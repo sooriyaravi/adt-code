@@ -1,0 +1,58 @@
+package com.arrowdatatech.adt_production_report.job.dto;
+
+import lombok.Builder;
+import lombok.Getter;
+
+import java.time.LocalDate;
+import java.util.UUID;
+
+/** One employee assignment for a task linked to the selected production job. */
+@Getter
+@Builder(toBuilder = true)
+public class ProductionWorkDetailResponse {
+    @lombok.Setter private boolean taskCreated;
+    private boolean pendingTaskChanges;
+    private boolean pendingTaskConflict;
+    private boolean pendingTaskStatusOnly;
+    @lombok.Setter private boolean taskUpdateProtected;
+    @lombok.Setter private boolean grouped;
+    @lombok.Setter private boolean groupProtected;
+    @lombok.Setter private boolean groupConflict;
+    @lombok.Setter private java.util.List<UUID> employeeIds;
+    @lombok.Setter private java.util.List<UUID> processIds;
+    @lombok.Setter private java.util.Map<UUID,String> employeeNames;
+    @lombok.Setter private java.util.Map<UUID,String> processNames;
+    @lombok.Setter private UUID sourceFileId;
+    @lombok.Setter private String sourceFileName;
+    @lombok.Setter private Integer sourcePageCount;
+    @lombok.Setter private boolean importedFile;
+    private UUID taskId;
+    private boolean draft;
+    private Integer draftStartPage;
+    private Integer draftEndPage;
+    private String draftStartPageLabel;
+    private String draftEndPageLabel;
+    @lombok.Setter
+    private String clientKey;
+    private UUID assignmentId;
+    private UUID employeeId;
+    private UUID taskCreatorId;
+    private String taskCreatorName;
+    private UUID processId;
+    private LocalDate dueDate;
+    private LocalDate completedDate;
+    private String completedPageRange;
+    private String remarks;
+    private String employeeName;
+    private String processName;
+    private String chapterArticleBatch;
+    private String isbn;
+    @lombok.Setter private String pdfName;
+    private String assignedPagesStr;
+    private Integer assignedPages;
+    private Integer pagesCompleted;
+    @lombok.Setter private String status;
+    private LocalDate assignedDate;
+    private boolean multiJob;
+    private boolean sharedAssignment;
+}

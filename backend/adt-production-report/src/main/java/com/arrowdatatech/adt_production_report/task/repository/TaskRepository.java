@@ -15,6 +15,10 @@ import java.util.UUID;
 @Repository
 public interface TaskRepository extends JpaRepository<Task, UUID> {
 
+    // Serialize allocation edits with Workwise task start.
+    @Query(value = "SELECT id FROM tasks WHERE id = :id AND deleted_at IS NULL FOR UPDATE", nativeQuery = true)
+    java.util.Optional<UUID> lockActiveTask(@Param("id") UUID id);
+
     // ─────────────────────────────────────────────────────────────
     // Admin search — all tasks, all filters
     // ─────────────────────────────────────────────────────────────
@@ -147,4 +151,4 @@ public interface TaskRepository extends JpaRepository<Task, UUID> {
            AND tja.job IS NOT NULL
            """)
     List<Object[]> findJobIdToTaskTitleByProjectId(@Param("projectId") UUID projectId);
-}
+}

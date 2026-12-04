@@ -13,6 +13,7 @@ public class StopValidationResponse {
     private Integer pagesCompletedSoFar;
     private String  taskTitle;
     private String  assignedPagesStr;
+    private boolean pageRangeSupported;
 }
 
 

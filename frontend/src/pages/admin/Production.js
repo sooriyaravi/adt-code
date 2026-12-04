@@ -1,9 +1,15 @@
 // src/pages/admin/Production.js
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useLayoutEffect } from 'react';
 import './Production.css';
+import './TaskManagement.css';
+import { createPortal } from 'react-dom';
 import { apiCall, getCurrentUser } from '../../utils/api';
 import productionIcon from '../../img/production.png';
+import {TaskModal} from './TaskManagement';
 import MultiSelectDropdown from '../../components/MultiSelectDropdown';
+import {pageLabelOptions,workPagePair} from '../../utils/productionPageLabels';
+import {parseSourceImport,parseSingleSource,readSelectedPdfs,sourceImportEntry,validateSourceEntries} from '../../utils/productionSourceImport';
+export {parseSourceImport} from '../../utils/productionSourceImport';
 const STATUS_OPTIONS = [
   'FINISH', 'WIP', 'YTS', 'RTU', 'PENDING', 'HOLD', 'QUERY', 'REVERT'
 ];
@@ -60,7 +66,6 @@ const BulkEditProductionModal = ({ selectedIds, selectedCount, jobs, onClose, on
             processStatus: fields.processStatus.enabled ? fields.processStatus.value : job?.processStatus,
             qcStatus: fields.qcStatus.enabled ? fields.qcStatus.value : job?.qcStatus,
             endDate: fields.endDate.enabled ? fields.endDate.value : job?.endDate,
-            employees: job?.employees || [],
           };
           try {
             await apiCall(`/jobs/${jobId}/production`, 'PUT', payload);
@@ -153,33 +158,36 @@ const BulkDeleteProductionModal = ({ selectedCount, onClose, onDelete }) => (
 );
 
 // ── Bulk Reconfirm Delete Modal (Production) ──────────────────────────
-const BulkReconfirmDeleteProductionModal = ({ selectedIds, selectedCount, onClose, onDelete }) => {
+const BulkReconfirmDeleteProductionModal = ({ selectedIds, selectedCount, onClose, onDelete, workDetails=false, sourceFiles=false }) => {
   const [inputText, setInputText] = useState('');
   const [deleting, setDeleting] = useState(false);
 
-  const isValid = inputText.trim().toUpperCase() === 'DELETE'
-    || inputText.trim().toUpperCase() === 'YES';
+  const [deleteError,setDeleteError]=useState('');
+  const isValid = typedDeleteAllowed(inputText,workDetails||sourceFiles);
 
   const handleDelete = async () => {
-    setDeleting(true);
+    if(!isValid||deleting)return;
+    setDeleteError('');setDeleting(true);
     try {
       await onDelete(selectedIds);
       onClose();
     } catch (e) {
-      alert('Error deleting: ' + e.message);
+      if(workDetails||sourceFiles)setDeleteError(e.message||'Could not delete records.');else alert('Error deleting: ' + e.message);
     } finally {
       setDeleting(false);
     }
   };
 
   return (
-    <div className="prod-bulk-overlay" onClick={onClose}>
-      <div className="prod-bulk-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: '400px', textAlign: 'center' }}>
+    <div className="prod-bulk-overlay" onClick={()=>{if(!deleting)onClose();}}>
+      <div className="prod-bulk-modal" role="dialog" aria-modal="true" aria-label={sourceFiles?'Delete All Source Files':workDetails?'Delete All Work Details':'Final Confirmation'} onClick={e => e.stopPropagation()} style={{ maxWidth: '400px', textAlign: 'center' }}>
         <div style={{ fontSize: '2.5rem', marginBottom: '14px' }}>⚠️</div>
-        <h3 className="prod-bulk-title">Final Confirmation</h3>
+        <h3 className="prod-bulk-title">{sourceFiles?'Delete All Source Files':workDetails?'Delete All Work Details':'Final Confirmation'}</h3>
         <p style={{ fontSize: '0.9rem', color: '#475569', margin: '14px 0 8px' }}>
-          You are about to delete <strong>{selectedCount}</strong> selected jobs.
+          You are about to delete <strong>{selectedCount}</strong> {sourceFiles?'registered source files for this book':workDetails?'Work Details records for this book':'selected jobs'}.
         </p>
+        {sourceFiles&&<p className="prod-bulk-hint">Associated saved and unsaved Work Details will also be removed. The book, actual PDFs, linked tasks and employee work history remain unchanged. This action cannot be undone.</p>}
+        {workDetails&&<p className="prod-bulk-hint">All local records and unsaved rows will be removed. Source files, the book, linked tasks and employee work history remain unchanged. This action cannot be undone.</p>}
         <p style={{ fontSize: '0.85rem', color: '#64748b', margin: '0 0 16px' }}>
           To confirm, type <code style={{ background: '#fee2e2', color: '#b91c1c', padding: '2px 6px', borderRadius: '4px', fontFamily: 'monospace', fontWeight: 'bold' }}>DELETE</code>:
         </p>
@@ -198,12 +206,14 @@ const BulkReconfirmDeleteProductionModal = ({ selectedIds, selectedCount, onClos
             }}
             placeholder="Type DELETE to confirm"
             value={inputText}
+            disabled={deleting}
             onChange={e => setInputText(e.target.value)}
             autoFocus
           />
         </div>
+        {deleteError&&<p className="error-text" role="alert">{deleteError}</p>}
         <div className="prod-bulk-actions" style={{ justifyContent: 'center' }}>
-          <button className="prod-bulk-cancel" onClick={onClose}>Cancel</button>
+          <button className="prod-bulk-cancel" disabled={deleting} onClick={onClose}>Cancel</button>
           <button
             className="prod-bulk-apply"
             disabled={!isValid || deleting}
@@ -259,6 +269,1187 @@ const ComplexityBadge = ({ value }) => {
   );
 };
 
+// Keep job order intact. Only the existing table viewport scrolls.
+export const alignProductionRow = (wrapper, row, spacer, smooth) => {
+  if (!wrapper || !row || !spacer) return;
+  const headerHeight = wrapper.querySelector('thead')?.getBoundingClientRect().height || 0;
+  const top = Math.max(0, wrapper.scrollTop + row.getBoundingClientRect().top
+    - wrapper.getBoundingClientRect().top - wrapper.clientTop - headerHeight);
+  // Add just enough scroll room to align even the last row; keep it on collapse.
+  const table = wrapper.querySelector('.production-table');
+  const contentHeight = table.getBoundingClientRect().height - spacer.getBoundingClientRect().height;
+  spacer.style.height = `${Math.max(0, Math.ceil(top + wrapper.clientHeight - contentHeight + 1))}px`;
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  wrapper.scrollTo({ top, behavior: smooth && !reduceMotion ? 'smooth' : 'instant' });
+};
+
+const workStatusClass = (status) => {
+  const value = (status || '').toLowerCase().replace(/\s/g, '');
+  if (['finish', 'completed', 'uploaded'].includes(value)) return 'completed';
+  if (['wip', 'inprogress', 'rtu'].includes(value)) return 'inprogress';
+  if (['hold', 'onhold', 'query', 'cancelled'].includes(value)) return 'cancelled';
+  if (value === 'archived') return 'archived';
+  return 'pending';
+};
+
+export const workSelection = (ids,id) => [...new Set((Array.isArray(ids)?ids:id?[id]:[]).filter(Boolean).map(String))];
+// Same QC/VALID classification as JobService.isQcProductionProcess.
+export const workQcEmployees = (row, processName, employeeName) => {
+  const qualifies=workSelection(row.processIds,row.processId).some(id=>/qc|valid|\bprocess\b/i.test(processName(id)||''));
+  return qualifies?workSelection(row.employeeIds,row.employeeId).map(id=>String(employeeName(id)||'').trim()).filter(name=>name&&name!=='—'&&name!=='-').filter((name,i,all)=>all.findIndex(x=>x.toLowerCase()===name.toLowerCase())===i).join(' | '):'';
+};
+export const normalizePdfName = value => String(value ?? '').trim().replace(/(?:\.pdf)+$/i, '').trim();
+export const pdfNameOnlyChange = (row, base) => !!base && normalizePdfName(row.pdfName) !== normalizePdfName(base.pdfName)
+  && JSON.stringify({...row,pdfName:base.pdfName})===JSON.stringify(base);
+const plainPage=x=>/^\d+$/.test(String(x??'').trim());
+const readWorkRange=value=>String(value||'').trim().match(/^(.+?)\s+[-–]\s+(.+)$/)||String(value||'').trim().match(/^(\d+)\s*[-–]\s*(\d+)$/);
+
+export const allocationDraft = row => {
+  const match = readWorkRange(row.assignedPagesStr);
+  const {clientKey, ...record} = row;
+  return { ...record, key: row.assignmentId, startPage: row.draft || row.pendingTaskChanges ? String(row.draftStartPageLabel ?? row.draftStartPage ?? '') : match ? match[1] : '',
+    endPage: row.draft || row.pendingTaskChanges ? String(row.draftEndPageLabel ?? row.draftEndPage ?? '') : match ? match[2] : '',
+    status: row.status || '', taskCreatorId: row.taskCreatorId || '', employeeId: row.employeeId || '', processId: row.processId || '', employeeIds:workSelection(row.employeeIds,row.employeeId), processIds:workSelection(row.processIds,row.processId),
+    chapterArticleBatch: row.chapterArticleBatch || '', isbn: row.isbn || '', pdfName: normalizePdfName(row.pdfName), dueDate: row.dueDate || '', remarks: row.remarks || '' };
+};
+
+// Legacy whole-book assignments are not a default for editable page inputs.
+export const untouchedWholeBook = row => !row.draft && !row.pendingTaskChanges && !row.rangeEdited && !row.startPage && !row.endPage && /^all pages$/i.test(String(row.assignedPagesStr || '').trim());
+export const workRangePayload = (row,total) => {
+  if(untouchedWholeBook(row)&&Number(total)>0)return {startPage:1,endPage:Number(total)};
+  const pair=workPagePair(row.startPage,row.endPage),startPage=pair?.a?.n??null,endPage=pair?.b?.n??null;
+  const result={startPage,endPage};
+  if(startPage!==null&&String(row.startPage).trim()!==String(startPage))result.startPageLabel=String(row.startPage).trim();
+  if(endPage!==null&&String(row.endPage).trim()!==String(endPage))result.endPageLabel=String(row.endPage).trim();
+  return result;
+};
+
+const localWorkDate = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+};
+const workLabel = r => String(r.chapterArticleBatch || '').trim().toLowerCase();
+const pageOrder = (a,b) => (Number(a.startPage)||Infinity)-(Number(b.startPage)||Infinity);
+export const activeSplitPrefixes = catalog => catalog.filter(x=>x.active&&!x.deleted);
+const prefixStyle = (catalog,code) => {const color=catalog.find(x=>x.code===code)?.color;return color?{color,backgroundColor:color+'20',borderColor:color+'40'}:undefined;};
+// Legacy shortcuts stay readable; all new toolbar choices come from the saved catalogue.
+const WORK_SUFFIX_OPTIONS = [['ch','Ch(n)'],['ref','Ref'],['index','Index']];
+export const suffixKind = option => option.category==='FM'&&option.code==='fm'?'':option.code;
+export const suffixChoice = option => ({prefix:option.category,kind:suffixKind(option),numbering:option.numbering});
+export const suffixFamily = option => option.category+(suffixKind(option)?'-'+suffixKind(option):'');
+export const splitCategory = label => {
+  if(!String(label||'').trim())return '';
+  const p=articleParts(label); if(p)return p.prefix;
+  const old=workSplitType(label);return old==='F/M'?'FM':['Ref','Index'].includes(old)?'BKM':'BDM';
+};
+const numberedFromOne = (kind,numbering) => numbering?numbering==='always':['ch','chap','part'].includes(kind);
+const activeSuffixes = (catalog,category) => catalog.filter(x=>x.active&&!x.deleted&&x.category===category);
+export const isPlainFmOption = x => x.category==='FM'&&x.code==='fm';
+export const managedSplitSuffixes = (catalog,category) => catalog.filter(x=>x.category===category&&!x.deleted&&!isPlainFmOption(x));
+export const visibleSplitSuffixes = (catalog,category) => activeSuffixes(catalog,category).filter(x=>!isPlainFmOption(x));
+export const splitCheckboxState = label => {
+  const p=articleParts(label);
+  if(p)return {category:p.prefix,kind:p.suffix.replace(/\d+$/,'')};
+  if(!String(label||'').trim())return {category:'',kind:''};
+  const old=workSplitType(label);
+  return {category:splitCategory(label),kind:old==='F/M'?'':old==='Chapter'?'ch':old.toLowerCase()};
+};
+export const typedDeleteAllowed = (text,strict=false) => {
+  const value=String(text||'').trim().toUpperCase();
+  return value==='DELETE'||(!strict&&value==='YES');
+};
+// Delete only the saved snapshot. New local rows have no backend identifier.
+export const savedWorkDeleteRows = original => Object.values(original).filter(r=>!!r.assignmentId);
+
+export const currentSuffix = (catalog,category,code) => {
+  const options=activeSuffixes(catalog,category);
+  return options.find(x=>x.code===code)||options.find(x=>x.code===({FM:'fm',BDM:'chap',BKM:'ref'}[category]))||options[0];
+};
+export const recordSuffix = (catalog,label,selectedBdmSuffix='ch') => {
+  const parts=articleParts(label);
+  const shortcut=parts?.prefix==='BDM'&&!parts.suffix.replace(/\d+$/,'')
+    ? {prefix:'BDM',kind:selectedBdmSuffix}:!parts&&workSplitType(label)==='Part'?{prefix:'BDM',kind:'part'}:splitShortcut(label,selectedBdmSuffix);
+  if(shortcut.prefix==='FM'&&!shortcut.kind)return {...shortcut,numbering:'repeat',active:true};
+  const option=catalog.find(x=>x.category===shortcut.prefix&&suffixKind(x)===shortcut.kind);
+  return option?{...suffixChoice(option),active:option.active&&!option.deleted}:{...shortcut,active:true};
+};
+export const toolbarSplitChoice = (prefix, selectedBdmSuffix = 'ch') => ({
+  prefix, kind: prefix==='BDM' ? (WORK_SUFFIX_OPTIONS.some(([kind])=>kind===selectedBdmSuffix)?selectedBdmSuffix:'ch') : ''
+});
+// The saved split label carries the naming structure; older labels remain valid.
+export const articleParts = label => {
+  const m = /^([A-Z]{1,12})(?:-([a-z]{1,30}(?:[1-9]\d*)?|[2-9]|[1-9]\d+))?$/.exec(String(label || '').trim());
+  return m ? {prefix:m[1],suffix:m[2]||''} : null;
+};
+// A default may have been saved by an older release as a full (or nested)
+// File/Article. Unwrap only recognized prefix layers; never strip a suffix from
+// an unprefixed base such as Book-ch1 or Book-7.
+export const cleanArticleDefault = value => {
+  let name=normalizePdfName(value);
+  let match;
+  while ((match=/^(FM|BDM|BKM)_(.*)$/i.exec(name))) {
+    const suffix=match[1].toUpperCase()==='FM'
+      ? /-(?:(?:copy|toc|ack|forw|dedi)(?:[1-9]\d*)?|[2-9]|[1-9]\d+)$/i
+      : /-(?:(?:ch|chap|part|ref|app|index|con)(?:[1-9]\d*)?|[2-9]|[1-9]\d+)$/i;
+    name=normalizePdfName(match[2].replace(suffix,''));
+  }
+  return name;
+};
+const exactArticleBase = (name,parts) => {
+  const head=parts.prefix+'_', tail=parts.suffix?'-'+parts.suffix:'';
+  return name.startsWith(head) && name.endsWith(tail) && name.length>=head.length+tail.length
+    ? name.slice(head.length,tail?-tail.length:undefined) : null;
+};
+export const articleBase = row => {
+  if(row?.sourceFileId) return normalizePdfName(row.sourceFileName);
+  const name=normalizePdfName(row?.pdfName), parts=articleParts(row?.chapterArticleBatch);
+  if (!parts || !name) return name;
+  const exact=exactArticleBase(name,parts);
+  return cleanArticleDefault(exact===null?name:exact);
+};
+// A full displayed name, an inherited name of a different split, or a plain
+// filename can be pasted into the popup. The current split remains authoritative.
+export const articleInputBase = (label, input) => {
+  const name=normalizePdfName(input), parts=articleParts(label);
+  if(!parts || !name) return name;
+  const exact=exactArticleBase(name,parts);
+  if(exact!==null) return cleanArticleDefault(exact);
+  // Also tolerate an incomplete suffix while the user is typing.
+  const kind=parts.suffix.replace(/\d+$/,'');
+  if(kind && name.startsWith(parts.prefix+'_')) {
+    const partial=name.slice(parts.prefix.length+1).replace(new RegExp(`-${kind}\\d*$`,'i'),'');
+    if(partial!==name.slice(parts.prefix.length+1)) return cleanArticleDefault(partial);
+  }
+  return cleanArticleDefault(name);
+};
+export const articleName = (label, base) => {
+  const parts=articleParts(label), name=parts?cleanArticleDefault(base):normalizePdfName(base);
+  return !name||!parts?name:`${parts.prefix}_${name}${parts.suffix?'-'+parts.suffix:''}`;
+};
+export const nextArticleSplit = (rows, prefix, kind, base, numbering) => {
+  const family=kind||'';
+  const normalized=cleanArticleDefault(base).toLowerCase();
+  const used=rows.filter(r=>articleBase(r).toLowerCase()===normalized)
+    .map(r=>articleParts(r.chapterArticleBatch)).filter(p=>p?.prefix===prefix);
+  const suffixPattern=family?new RegExp(`^${family}(\\d*)$`):/^(\d*)$/;
+  const numbers=used.map(p=>suffixPattern.exec(p.suffix)).filter(Boolean).map(m=>Number(m[1]||1));
+  // Check actual saved/displayed names too, including legacy labels and other families.
+  const names=new Set(rows.map(r=>normalizePdfName(r.pdfName).toLowerCase()).filter(Boolean));
+  let n=Math.max(0,...numbers)+1;
+  const labelFor=i=>{
+    const suffix=family?(family+(numberedFromOne(family,numbering)||i>1?i:'')):(i>1?String(i):'');
+    return prefix+(suffix?'-'+suffix:'');
+  };
+  let label=labelFor(n);
+  while(normalized&&names.has(articleName(label,base).toLowerCase())) label=labelFor(++n);
+  return label;
+};
+export const articleDuplicate = (row, rows) => (!!row.sourceFileId || !!articleParts(row.chapterArticleBatch)) && !!normalizePdfName(row.pdfName)
+  && rows.some(x=>x.key!==row.key && normalizePdfName(x.pdfName).toLowerCase()===normalizePdfName(row.pdfName).toLowerCase());
+export const splitShortcut = (label, selectedBdmSuffix = 'ch') => {
+  const p=articleParts(label);
+  if(p) {
+    const kind=p.suffix.replace(/\d+$/,'');
+    return p.prefix==='BDM'&&!kind?toolbarSplitChoice('BDM',selectedBdmSuffix):{prefix:p.prefix,kind};
+  }
+  const legacy=workSplitType(label);
+  return legacy==='F/M'?{prefix:'FM',kind:''}:legacy==='Ref'||legacy==='Index'?{prefix:'BKM',kind:legacy.toLowerCase()}:toolbarSplitChoice('BDM',legacy==='Chapter'?'ch':selectedBdmSuffix);
+};
+export const changeArticleBase = (row,value,rows,renumber=false,numbering) => {
+  const p=articleParts(row.chapterArticleBatch);
+  const label=renumber&&p?nextArticleSplit(rows.filter(r=>r.key!==row.key),p.prefix,p.suffix.replace(/\d+$/,''),value,numbering):row.chapterArticleBatch;
+  return {...row,chapterArticleBatch:label,pdfName:articleName(label,value)};
+};
+// Derive the split type from the saved/edited label; no new database field is required.
+export const workSplitType = label => {
+  const value = String(label || '').trim();
+  const article=articleParts(value); if(article) return article.prefix;
+  if (/^(?:f\s*\/\s*m|fm|front\s+matter)(?:\s|$)/i.test(value)) return 'F/M';
+  if (/^part(?:\s|$)/i.test(value)) return 'Part';
+  if (/^ref(?:erences?)?(?:\s|$)/i.test(value)) return 'Ref';
+  if (/^index(?:\s|$)/i.test(value)) return 'Index';
+  return 'Chapter'; // Legacy chapter ranges retain their original labels.
+};
+export const insertWorkSplit = (rows, type, key, total, afterKey = null, assignedDate = localWorkDate(), defaultPdfName = '') => {
+  const structured=typeof type==='object';
+  const legacyType=structured?'':type;
+  const numbers = rows.map(r => new RegExp(`^${legacyType} (\\d+)$`, 'i').exec(r.chapterArticleBatch || ''))
+    .filter(Boolean).map(m => Number(m[1]));
+  const label = structured?nextArticleSplit(rows,type.prefix,type.prefix==='BDM'?(type.kind||'ch'):type.kind,defaultPdfName,type.numbering):['Chapter', 'Part'].includes(type) ? `${type} ${Math.max(0, ...numbers) + 1}` : type;
+  const position = afterKey == null ? rows.length : rows.findIndex(r => r.key === afterKey) + 1;
+  if (afterKey != null && position === 0) return rows;
+  // New allocations never inherit the book's total pages or adjacent ranges.
+  const draft = {key, chapterArticleBatch:label, isbn:'', pdfName:structured?articleName(label,defaultPdfName):normalizePdfName(defaultPdfName), startPage:'', endPage:'',
+    employeeId:'', processId:'', employeeIds:[], processIds:[], taskCreatorId:'', assignedDate, dueDate:'', remarks:'', status:'Pending', pagesCompleted:0};
+  return [...rows.slice(0, position), draft, ...rows.slice(position)];
+};
+// Repeated split labels (F/M, Ref, Index, etc.) can be distinct sections.
+// Only protect ambiguous parallel allocations, rather than rejecting every duplicate label.
+export const previousSection = (rows, index) => {
+  if (index < 1 || index >= rows.length) return null;
+  const current = rows[index];
+  const previous = current.sourceFileId?rows.slice(0,index).reverse().find(r=>sameWorkSource(r,current)):rows[index-1];
+  if(!previous)return null;
+  const a = workLabel(current), b = workLabel(previous);
+  if (!a || !b || !sameWorkSource(current,previous)) return null;
+  const sameStart = (x,y) => {const p=workPagePair(x.startPage,y.startPage);return !!(p?.a&&p?.b&&p.a.n===p.b.n);};
+  if (sameStart(current,previous)) return null;
+  const parallel = r => rows.some(x=>x!==r && sameWorkSource(x,r) && workLabel(x)===workLabel(r) && sameStart(x,r));
+  if (parallel(current) || parallel(previous)) return null;
+  const cp=workSelection(current.processIds,current.processId).sort().join(','), pp=workSelection(previous.processIds,previous.processId).sort().join(',');
+  if (a===b && cp && pp && cp!==pp) return null;
+  return previous;
+};
+export const workBoundary = (rows, index, total, isLocked = () => false) => {
+  const current = rows[index];
+  total=workPageLimit(current,total);
+  if (!current || !pageLabelOptions(current.startPage).length || (plainPage(current.startPage)&&Number(total)>0&&Number(current.startPage)>Number(total))) return null;
+  const previous=previousSection(rows,index);
+  if(!previous||(previous.endPage!=null&&String(previous.endPage).trim()!==''))return null;
+  if(!pageLabelOptions(previous.startPage).length)return {blocked:true};
+  const pair=workPagePair(previous.startPage,current.startPage);
+  if(!pair?.a||!pair?.b)return null; // Different printed sequences need explicit boundaries.
+  const end=pair.b.n-1;
+  if(isLocked(previous)||end<pair.a.n)return {blocked:true};
+  const label=pair.a.format(end);
+  return previous.endPage===label?null:{key:previous.key,endPage:label};
+};
+
+export const sameWorkSource = (a,b) => a?.sourceFileId || b?.sourceFileId
+  ? !!a?.sourceFileId && a.sourceFileId===b?.sourceFileId : articleBase(a)===articleBase(b);
+export const workPageLimit = (row,bookTotal) => {
+  const limits=[Number(row?.sourcePageCount),Number(bookTotal)].filter(n=>n>0);
+  return limits.length?Math.min(...limits):0;
+};
+export const sourceArticleName = (label,name) => {
+  const p=articleParts(label), base=normalizePdfName(name);
+  return !p||!base?base:`${p.prefix}_${base}${p.suffix?'-'+p.suffix:''}`;
+};
+export const splitFamily = label => {
+  const p=articleParts(label);
+  return p?p.prefix+(p.suffix.replace(/\d+$/,'')?'-'+p.suffix.replace(/\d+$/,''):''):'';
+};
+export const sourceSplitLabel = (rows,source,prefix,kind,imported=false,numbering) => {
+  const family=kind||'', used=rows.filter(r=>imported?r.importedFile:r.sourceFileId===source.id);
+  const pattern=family?new RegExp(`^${family}(\\d*)$`):/^(\d*)$/;
+  const numbers=used.map(r=>articleParts(r.chapterArticleBatch)).filter(p=>p?.prefix===prefix).map(p=>pattern.exec(p.suffix)).filter(Boolean).map(m=>Number(m[1]||1));
+  const names=new Set(rows.map(r=>normalizePdfName(r.pdfName).toLowerCase()));
+  let n=Math.max(0,...numbers)+1;
+  const label=i=>prefix+(family?'-'+family+(numberedFromOne(family,numbering)||i>1?i:''):i>1?'-'+i:'');
+  while(!imported&&names.has(sourceArticleName(label(n),source.filename).toLowerCase()))n++;
+  return label(n);
+};
+export const sourceRow = (source,key,rows,type=null,imported=!type) => {
+  const label=type?sourceSplitLabel(rows,source,type.prefix,type.kind,false,type.numbering):'';
+  return {key,sourceFileId:source.id,sourceFileName:source.filename,sourcePageCount:source.pageCount??null,importedFile:imported,
+    chapterArticleBatch:label,isbn:'',pdfName:type?sourceArticleName(label,source.filename):source.filename,
+    startPage:'',endPage:'',employeeId:'',processId:'',employeeIds:[],processIds:[],taskCreatorId:'',assignedDate:'',dueDate:'',remarks:'',status:'Pending',pagesCompleted:0};
+};
+export const classifyWorkRow = (row,choice,rows,numbering) => {
+  if(!choice)return row.importedFile?{...row,chapterArticleBatch:''}:row;
+  if(splitFamily(row.chapterArticleBatch)===choice)return row;
+  const [prefix,kind='']=choice.split('-'), others=rows.filter(r=>r.key!==row.key);
+  const label=row.sourceFileId?sourceSplitLabel(others,{id:row.sourceFileId,filename:row.sourceFileName},prefix,kind,row.importedFile,numbering):nextArticleSplit(others,prefix,kind,articleBase(row),numbering);
+  return {...row,chapterArticleBatch:label,pdfName:row.importedFile?row.pdfName:row.sourceFileId?sourceArticleName(label,row.sourceFileName):articleName(label,articleBase(row))};
+};
+export const initialBulkSplit = (row,rows,prefix,suffix,catalog) => {
+  if(!prefix)return row;
+  const option=visibleSplitSuffixes(catalog,prefix).find(x=>x.code===suffix);
+  return classifyWorkRow(row,option?suffixFamily(option):prefix,rows,option?.numbering||'repeat');
+};
+// Range positions are the same one-based serial numbers shown by the Work Details table.
+export const planWorkSplitRanges = (rows,ranges,prefixes,catalog,all=false,isProtected=r=>!!r.taskCreated) => {
+  const fail=error=>({error,rows,changedKeys:[],selectedCount:0,skipped:0});
+  if(!rows.length||!ranges.length)return fail('Add at least one assignment range.');
+  const active=activeSplitPrefixes(prefixes), targets=new Map();
+  let skipped=0;
+  const entries=all?[{...ranges[0],from:'1',to:String(rows.length)}]:ranges;
+  for(const [i,range] of entries.entries()) {
+    const from=Number(range.from),to=Number(range.to),label=`Range ${i+1}`;
+    if(!/^\d+$/.test(String(range.from))||!/^\d+$/.test(String(range.to))||!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<1||to<from||to>rows.length)return fail(`${label}: enter record numbers between 1 and ${rows.length}, in ascending order.`);
+    if(!active.some(p=>p.code===range.prefix))return fail(`${label}: select an active File Split prefix.`);
+    const option=range.suffix?visibleSplitSuffixes(catalog,range.prefix).find(x=>x.code===range.suffix):null;
+    if(range.suffix&&!option)return fail(`${label}: select an active suffix for this prefix.`);
+    for(let n=from-1;n<to;n++) {
+      if(isProtected(rows[n])) {
+        if(all){skipped++;continue;}
+        return fail(`${label}: record ${n+1} has a linked or protected task. Exclude it from the range.`);
+      }
+      if(targets.has(n))return fail(`Overlapping ranges at record ${n+1}. Each record can be assigned only once.`);
+      targets.set(n,{choice:option?suffixFamily(option):range.prefix,numbering:option?.numbering||'repeat'});
+    }
+  }
+  if(!targets.size)return fail('There are no eligible records to assign.');
+  // Allocate each label against the already updated rows, in table order, to avoid duplicate suffix numbers.
+  const next=rows.slice(),changedKeys=[];
+  for(const [index,{choice,numbering}] of [...targets].sort((a,b)=>a[0]-b[0])) {
+    const before=next[index],after=classifyWorkRow(before,choice,next,numbering);
+    if(after!==before){next[index]=after;changedKeys.push(before.key);}
+  }
+  return {error:'',rows:next,changedKeys,selectedCount:targets.size,skipped};
+};
+// Reconcile page boundaries once, in displayed row order, before the atomic save.
+export const prepareWorkBoundaries = (rows,keys,original,total,isLocked=()=>false) => {
+  let next=rows.map(r=>({...r})); const saveKeys=new Set(keys); let blocked=false;
+  for(let i=1;i<next.length;i++) {
+    const row=next[i];
+    const previous=previousSection(next,i);
+    if(!previous)continue;
+    if(!(saveKeys.has(row.key)&&row.startPage!==original[row.key]?.startPage)&&!(saveKeys.has(previous.key)&&previous.startPage!==original[previous.key]?.startPage))continue;
+    const boundary=workBoundary(next,i,total,isLocked);
+    if(boundary?.blocked) {blocked=true;continue;}
+    if(boundary) {next=next.map(r=>r.key===boundary.key?{...r,endPage:boundary.endPage,rangeEdited:true}:r);saveKeys.add(boundary.key);}
+  }
+  return {rows:next,keys:[...saveKeys],blocked};
+};
+export const sourceCoverage = (source,rows) => {
+  const matching=rows.filter(r=>r.sourceFileId===source.id);
+  const ranges=matching.map(r=>workPagePair(r.startPage,r.endPage)).filter(p=>p?.a&&p?.b&&p.b.n>=p.a.n);
+  const groups=new Map();for(const {a,b} of ranges){const list=groups.get(a.sequence)||[];list.push([a.n,b.n]);groups.set(a.sequence,list);}
+  let covered=0,overlap=false,outOfRange=false;
+  for(const [sequence,list] of groups){let last=0;for(const [start,end] of list.sort((a,b)=>a[0]-b[0])){
+    if(start<=last)overlap=true;const numeric=sequence==='number:';
+    if(source.pageCount&&numeric&&end>source.pageCount)outOfRange=true;
+    covered+=Math.max(0,(numeric?Math.min(end,source.pageCount||end):end)-Math.max(start,last+1)+1);last=Math.max(last,end);
+  }}
+  if(source.pageCount&&covered>source.pageCount)outOfRange=true;
+  return {covered,overlap,incomplete:matching.length-ranges.length,uncovered:source.pageCount?Math.max(0,source.pageCount-covered):null,outOfRange};
+};
+export const taskAllocationIssue = (r,total) => optionalWorkIssue(r,total) || (!r.chapterArticleBatch?'Select File Split.':!r.startPage||!r.endPage?'Enter Start and End Page.':!workSelection(r.employeeIds,r.employeeId).length?'Select Employee Assigned.':!workSelection(r.processIds,r.processId).length?'Select Process.':!r.assignedDate?'Enter Assign Date.':!r.status?'Select Status.':r.sourceFileId&&!r.pdfName?'Enter File/Article.':'');
+
+export const formatWorkRange = (start, end) => start || end ? `${start || '…'}-${end || '…'}` : 'Enter range';
+export const visibleProductionJobs = (jobs, expandedId) => expandedId == null ? jobs : jobs.filter(job => job.id === expandedId);
+
+// Blank values are allowed; only invalid supplied values are rejected.
+export const optionalWorkIssue = (r,total) => {
+  total=workPageLimit(r,total);
+  const pair=workPagePair(r.startPage,r.endPage);
+  const invalid=value=>value!==''&&value!=null&&(!pageLabelOptions(value).length||(plainPage(value)&&Number(total)>0&&Number(value)>Number(total)));
+  if(invalid(r.startPage)||invalid(r.endPage)||!pair||(pair.a&&pair.b&&(pair.b.n<pair.a.n||(Number(total)>0&&pair.b.n-pair.a.n+1>Number(total)))))
+    return r.sourceFileId?'Enter a valid page range within the source file or book total.':'Enter a valid page range within the book total.';
+  if (r.assignedDate && r.dueDate && r.dueDate<r.assignedDate) return 'Due date cannot precede assign date.';
+  return '';
+};
+export const workTaskAction = row => row.pendingTaskChanges ? 'Update Tasks' : row.taskCreated ? 'Task Created' : 'Create Task';
+// Local editing/removal is independent of publication to executable tasks.
+export const workTaskUpdateBlocked = row => !!(row.multiJob || row.groupConflict || row.pendingTaskConflict || (row.pendingTaskChanges && row.taskUpdateProtected && !row.pendingTaskStatusOnly));
+const WORK_STATUS_OPTIONS = [['Pending','PENDING'],['In Progress','WIP'],['Completed','FINISH']];
+// Share the main Production row's existing save interaction and styling.
+export const rowSaveState = ({isSaving=false,isSuccess=false,isModified=false,busy=false}) =>
+  isSaving?'saving':isModified&&!busy?'ready':isSuccess&&!isModified?'saved':'disabled';
+const ProductionRowSave = ({isSaving,isSuccess,isModified,busy=false,onSave,label='Save Changes',buttonText='Save'}) => {
+  const state=rowSaveState({isSaving,isSuccess,isModified,busy});
+  if(state==='saving') return <span className="row-spinner" role="status" aria-label="Saving"/>;
+  if(state==='saved') return <span className="save-success-icon" title="Saved Successfully" role="status" aria-label="Saved Successfully">✅</span>;
+  return <button type="button" className="btn-save-row" disabled={state!=='ready'} onClick={onSave} title={label} aria-label={label}>💾 {buttonText}</button>;
+};
+export const workStatusOptions = status => [
+  ['', 'Select Status', false],
+  ...(status&&!WORK_STATUS_OPTIONS.some(([value])=>value===status)?[[status,status==='Mixed'?'Mixed statuses':status,true]]:[]),
+  ...WORK_STATUS_OPTIONS.map(([value,label])=>[value,label,false])
+];
+
+// Source metadata is the physical PDF count, not a printed page-label range.
+export const knownWorkSourcePages = row => {
+  const count=Number(row.sourcePageCount);
+  return row.sourceFileId&&Number.isSafeInteger(count)&&count>0?count:null;
+};
+export const workTotalPages = (row,total,sourceRowCount=1) => {
+  if (row.multiJob && !row.pendingTaskChanges && !row.rangeEdited) return null;
+  if (untouchedWholeBook(row)) return Number(total)>0 ? Number(total) : null;
+  const pair=workPagePair(row.startPage,row.endPage);
+  if(pair?.a&&pair?.b&&pair.b.n>=pair.a.n)return pair.b.n-pair.a.n+1;
+  // Show the original count only until the user supplies a page range.
+  if(sourceRowCount===1&&!String(row.startPage??'').trim()&&!String(row.endPage??'').trim())return knownWorkSourcePages(row);
+  return null;
+};
+export const workPageTotals = (rows,total) => {
+  const sourceCounts=new Map();
+  for(const row of rows)if(row.sourceFileId)sourceCounts.set(row.sourceFileId,(sourceCounts.get(row.sourceFileId)||0)+1);
+  return rows.map(row=>workTotalPages(row,total,sourceCounts.get(row.sourceFileId)||1));
+};
+// Count each registered source with known metadata once, even when subdivided.
+// Only records without a known physical count contribute calculated ranges.
+export const workCombinedPageCount = (rows,total,pageTotals=workPageTotals(rows,total),sources=[]) => {
+  const known=new Map();
+  for(const source of sources){const count=Number(source.pageCount);if(source.id&&Number.isSafeInteger(count)&&count>0)known.set(source.id,count);}
+  for(const row of rows){const count=knownWorkSourcePages(row);if(count!==null&&!known.has(row.sourceFileId))known.set(row.sourceFileId,count);}
+  return [...known.values()].reduce((sum,n)=>sum+n,0)+rows.reduce((sum,row,i)=>sum+(known.has(row.sourceFileId)?0:(pageTotals[i]||0)),0);
+};
+
+export const mergeAfterSourceDelete = (rows, original, fresh, ids) => {
+  const removed=new Set(ids), byKey=new Map(fresh.map(r=>[r.key,r]));
+  const next=rows.flatMap(r=>{
+    if(removed.has(r.sourceFileId))return [];
+    if(!original[r.key] || JSON.stringify(r)!==JSON.stringify(original[r.key]))return [r];
+    const saved=byKey.get(r.key);return saved?[saved]:[];
+  });
+  const shown=new Set(next.map(r=>r.key));
+  fresh.forEach(r=>{if(!shown.has(r.key))next.push(r);});
+  return next;
+};
+
+const ArticleNameCell = ({row,disabled,onChange}) => {
+  const [editing,setEditing]=useState(false);
+  const [value,setValue]=useState('');
+  const base=row.sourceFileId?row.pdfName:articleBase(row), parts=row.sourceFileId?null:articleParts(row.chapterArticleBatch);
+  if(!editing) return <button type="button" className="prod-article-name-display" disabled={disabled} title={row.sourceFileId?"Edit File/Article":"Edit base filename"} onClick={()=>{setValue(base);setEditing(true);}}>{row.pdfName||'—'}</button>;
+  return <div className="prod-article-cell">{parts&&<span>{parts.prefix}_</span>}<input className="inline-select prod-article-base" autoFocus aria-label="File/Article base filename" disabled={disabled} placeholder="Enter filename" value={value} maxLength={255} style={{width:`${Math.max(7,Math.min(40,value.length+1))}ch`}} onChange={e=>{setValue(e.target.value);onChange(e.target.value);}} onBlur={()=>setEditing(false)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur();}}}/>{parts?.suffix&&<span>-{parts.suffix}</span>}</div>;
+};
+
+const WorkDetailsModal = ({ draft, job, employees, processes, saving, error, update, close, save, applyToRow, allocate=false }) => {
+  const modalRef=React.useRef(null);
+  const [articleInput,setArticleInput]=useState(()=>draft.pdfName||'');
+  // While typing, parse against the displayed name rather than the changing generated suffix.
+  const articleInputLabel=React.useRef(draft.chapterArticleBatch);
+  useEffect(()=>{
+    const previous=document.activeElement;
+    modalRef.current?.focus();
+    return ()=>previous?.focus();
+  },[]);
+  const empIds=workSelection(draft.employeeIds,draft.employeeId), procIds=workSelection(draft.processIds,draft.processId);
+  const empLabels={...(draft.employeeNames||{}),...Object.fromEntries(employees.map(u=>[String(u.id),u.fullName||u.userCode]))};
+  const procLabels={...(draft.processNames||{}),...Object.fromEntries(processes.map(p=>[String(p.id),p.name]))};
+  if(draft.employeeId&&draft.employeeName)empLabels[draft.employeeId]=draft.employeeName;
+  if(draft.processId&&draft.processName)procLabels[draft.processId]=draft.processName;
+  empIds.forEach(id=>{if(!empLabels[id])empLabels[id]='Existing employee';}); procIds.forEach(id=>{if(!procLabels[id])procLabels[id]='Existing process';});
+  const employeeOptions=(id,name)=> <><option value="">Select Employee</option>{id&&!employees.some(u=>String(u.id)===String(id))&&<option value={id}>{name||'Existing employee'}</option>}{employees.map(u=><option key={u.id} value={u.id}>{u.fullName||u.userCode}</option>)}</>;
+  return createPortal(<div className="modal-overlay prod-work-modal-overlay">
+    <div className="tm-modal prod-work-modal" role="dialog" aria-modal="true" aria-labelledby="prod-work-modal-title" ref={modalRef} tabIndex={-1} onKeyDown={e=>{
+      if(e.key==='Escape'&&!saving){e.preventDefault();close();}
+      if(e.key==='Tab') {const focusable=[...e.currentTarget.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),[role="button"][tabindex="0"]')]; if(!focusable.length)return;const first=focusable[0],last=focusable[focusable.length-1];if(e.shiftKey&&(document.activeElement===first||document.activeElement===e.currentTarget)){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}
+    }}>
+      <div className="tm-modal-header"><div className="tm-modal-header-left"><span>✅</span><h2 id="prod-work-modal-title" className="tm-modal-title">{allocate?'Create Task — Work Details':draft.assignmentId?'Edit Work Details':'Add Work Details'}</h2></div><button type="button" className="tm-modal-close" aria-label="Close" disabled={saving} onClick={close}>✕</button></div>
+      <div className="tm-modal-body">
+        <label><span className="tm-field-label">File Split</span><input className="tm-form-input prod-work-readonly" value={splitCategory(draft.chapterArticleBatch)} readOnly /></label>
+        <label><span className="tm-field-label">ISBN</span><input className="tm-form-input" value={draft.isbn||''} maxLength={100} disabled={saving||allocate} onChange={e=>update('isbn',e.target.value)}/></label>
+        <label><span className="tm-field-label">File/Article</span><input className="tm-form-input" value={articleInput} placeholder="Enter filename without extension" maxLength={255} disabled={saving||allocate} onChange={e=>{setArticleInput(e.target.value);update(draft.sourceFileId?'pdfName':'articleBase',draft.sourceFileId?normalizePdfName(e.target.value):articleInputBase(articleInputLabel.current,e.target.value));}} onBlur={()=>{articleInputLabel.current=draft.chapterArticleBatch;setArticleInput(draft.pdfName||'');}}/></label>
+        <div className="tm-two-col">
+          <label><span className="tm-field-label">Start Page</span><input className="tm-form-input" type="text" maxLength={48} value={draft.startPage||''} disabled={saving||allocate} onChange={e=>update('startPage',e.target.value)}/></label>
+          <label><span className="tm-field-label">End Page</span><input className="tm-form-input" type="text" maxLength={48} value={draft.endPage||''} disabled={saving||allocate} onChange={e=>update('endPage',e.target.value)}/></label>
+        </div>
+        <label><span className="tm-field-label">Total Pages</span><input className="tm-form-input prod-work-readonly" value={workTotalPages(draft,job.pageCount)??''} readOnly /></label>
+        <div className="tm-two-col">
+          <div className="prod-work-multi"><span className="tm-field-label">Employee Assigned</span><MultiSelectDropdown className="prod-work-multi-dropdown" options={[...new Set([...employees.map(u=>String(u.id)),...empIds])]} value={empIds} optionLabels={empLabels} placeholder="Select Employees" disabled={saving} selectAll onChange={v=>update('employeeIds',v)}/></div>
+          <div className="prod-work-multi"><span className="tm-field-label">Process</span><MultiSelectDropdown className="prod-work-multi-dropdown" options={[...new Set([...processes.map(p=>String(p.id)),...procIds])]} value={procIds} optionLabels={procLabels} placeholder="Select Processes" disabled={saving} selectAll onChange={v=>update('processIds',v)}/></div>
+          <label><span className="tm-field-label">Task Creator</span><select className="tm-form-select" value={draft.taskCreatorId||''} disabled={saving} onChange={e=>update('taskCreatorId',e.target.value)}>{employeeOptions(draft.taskCreatorId,draft.taskCreatorName)}</select></label>
+          <label><span className="tm-field-label">Status</span><select className="tm-form-select" value={draft.status||''} disabled={saving} onChange={e=>update('status',e.target.value)}><option value="">Select Status</option>{draft.status==='Mixed'&&<option value="Mixed" disabled>Mixed statuses</option>}{WORK_STATUS_OPTIONS.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
+          <label><span className="tm-field-label">Assign Date</span><input className="tm-form-input" type="date" value={draft.assignedDate||''} disabled={saving} onChange={e=>update('assignedDate',e.target.value)}/></label>
+          <label><span className="tm-field-label">Due Date</span><input className="tm-form-input" type="date" min={draft.assignedDate||undefined} value={draft.dueDate||''} disabled={saving} onChange={e=>update('dueDate',e.target.value)}/></label>
+        </div>
+        {error&&<div className="tm-form-error" role="alert">{error}</div>}
+      </div>
+      <div className="tm-modal-footer"><button type="button" className="btn-cancel" disabled={saving} onClick={close}>Cancel</button>{!allocate&&<button type="button" className="btn-cancel" disabled={saving} onClick={applyToRow}>Apply to Row</button>}<button type="button" className="btn-create-task" disabled={saving} onClick={save}>{saving?'Saving...':allocate?'Create Task':'Save'}</button></div>
+    </div></div>,document.body);
+};
+
+const WorkDetailsDeleteModal = ({ row, saving, error, onClose, onDelete, sourceFile=false }) => {
+  const cancelRef=React.useRef(null);
+  useEffect(()=>{
+    const previous=document.activeElement;
+    cancelRef.current?.focus();
+    return ()=>previous?.focus();
+  },[]);
+  return createPortal(<div className="modal-overlay">
+    <div className="tm-modal tm-modal--confirm" role="dialog" aria-modal="true" aria-labelledby="prod-work-delete-title" onKeyDown={e=>{
+      if(e.key==='Escape'&&!saving){e.preventDefault();onClose();}
+      if(e.key==='Tab'){const buttons=[...e.currentTarget.querySelectorAll('button:not(:disabled)')];if(!buttons.length){e.preventDefault();return;}if(e.shiftKey&&document.activeElement===buttons[0]){e.preventDefault();buttons[buttons.length-1].focus();}else if(!e.shiftKey&&document.activeElement===buttons[buttons.length-1]){e.preventDefault();buttons[0].focus();}}
+    }}>
+      <div className="tm-modal-header">
+        <div className="tm-modal-header-left"><h2 id="prod-work-delete-title" className="tm-modal-title">{sourceFile?'Delete Source File':'Delete Work Details'}</h2></div>
+        <button type="button" className="tm-modal-close" aria-label="Close" disabled={saving} onClick={onClose}>✕</button>
+      </div>
+      <div className="tm-confirm-body">
+        <div className="tm-confirm-icon">🗑️</div>
+        <p className="tm-confirm-text">Are you sure you want to delete<br/><strong>{row.pdfName||row.chapterArticleBatch||'this record'}</strong>?<br/>{sourceFile?'The source registration and its associated Work Details will be removed. Actual PDFs, linked tasks, employee assignments and work history will remain unchanged.':row.taskCreated?'Only Work Details will be removed. Linked tasks, employee assignments and work history will remain in Task Management.':row.assignmentId?'This action cannot be undone.':'This unsaved record will be removed.'}</p>
+        {error&&<p className="error-text" role="alert">{error}</p>}
+      </div>
+      <div className="tm-modal-footer" style={{justifyContent:'center'}}>
+        <button type="button" className="btn-cancel" ref={cancelRef} disabled={saving} onClick={onClose}>Cancel</button>
+        <button type="button" className="btn-danger-modal" disabled={saving} onClick={onDelete}>{saving?'Deleting...':'Delete'}</button>
+      </div>
+    </div>
+  </div>,document.body);
+};
+
+const FileSplitDropdown = ({row,catalog,prefixes,disabled,onSelect}) => {
+  const [open,setOpen]=useState(false),[position,setPosition]=useState(null);
+  const [expandedCategory,setExpandedCategory]=useState('');
+  const trigger=React.useRef(null),menu=React.useRef(null);
+  const state=splitCheckboxState(row.chapterArticleBatch);
+  const close=useCallback(()=>setOpen(false),[]);
+  useEffect(()=>{if(disabled)setOpen(false);},[disabled]);
+  useEffect(()=>{
+    if(!open)return;
+    (menu.current?.querySelector("input:checked:not(:disabled)")||menu.current?.querySelector("input:not(:disabled)"))?.focus({preventScroll:true});
+    const outside=e=>{if(!trigger.current?.contains(e.target)&&!menu.current?.contains(e.target))close();};
+    const escape=e=>{if(e.key==='Escape'){close();trigger.current?.focus();}};
+    // Keep the menu anchored; close when the table scrolls, but not when the menu itself scrolls.
+    const scroll=e=>{if(!menu.current?.contains(e.target))close();};
+    document.addEventListener('mousedown',outside);document.addEventListener('keydown',escape);
+    window.addEventListener('scroll',scroll,true);window.addEventListener('resize',close);
+    return()=>{document.removeEventListener('mousedown',outside);document.removeEventListener('keydown',escape);window.removeEventListener('scroll',scroll,true);window.removeEventListener('resize',close);};
+  },[open,close]);
+  const toggle=()=>{
+    if(open){close();return;}
+    const rect=trigger.current.getBoundingClientRect(), width=190;
+    const below=window.innerHeight-rect.bottom, above=rect.top;
+    const up=below<260&&above>below;
+    setPosition({left:Math.max(4,Math.min(rect.left,window.innerWidth-width-4)),width,maxHeight:Math.max(80,Math.min(340,(up?above:below)-8)),...(up?{bottom:window.innerHeight-rect.top+3}:{top:rect.bottom+3})});
+    setExpandedCategory('');
+    setOpen(true);
+  };
+  const selectParent=category=>{
+    setExpandedCategory(current=>current===category?'':category);
+    // Opening or collapsing an already selected category must preserve its suffix.
+    if(state.category!==category)onSelect(category,'repeat');
+  };
+  const selectChild=(category,option)=>{onSelect(state.category===category&&state.kind===suffixKind(option)?category:suffixFamily(option),option.numbering);};
+  return <>
+    <button ref={trigger} type="button" className="inline-select prod-work-chapter prod-work-split-trigger" data-split={state.category} style={prefixStyle(prefixes,state.category)} title={row.chapterArticleBatch||'Select Split'} aria-label="File Split" aria-haspopup="true" aria-expanded={open&&!disabled} disabled={disabled} onClick={toggle}><span>{state.category||'Select Split'}</span><span aria-hidden="true">▾</span></button>
+    {open&&!disabled&&position&&createPortal(<div ref={menu} className="prod-record-split-menu" style={position} role="group" aria-label="File Split and suffix options">
+      {state.category&&!activeSplitPrefixes(prefixes).some(x=>x.code===state.category)&&<div className="prod-record-split-child">{state.category} (existing)</div>}
+      {activeSplitPrefixes(prefixes).map(({code:category})=>{
+        const expanded=expandedCategory===category;
+        const options=visibleSplitSuffixes(catalog,category);
+        return <div key={category} className="prod-record-split-group" data-split={category} style={{color:prefixes.find(x=>x.code===category)?.color}}>
+          <div className="prod-record-split-heading">
+            <label className="prod-record-split-parent"><input type="checkbox" checked={state.category===category} onChange={()=>selectParent(category)}/><span>{category}</span></label>
+            <button type="button" className="prod-record-split-expand" aria-label={`${expanded?'Collapse':'Expand'} ${category} suffixes`} aria-expanded={expanded} onClick={()=>selectParent(category)}><span aria-hidden="true">{expanded?'▴':'▾'}</span></button>
+          </div>
+          {expanded&&<div className="prod-record-split-children">
+            {options.map(option=><label key={option.id} className="prod-record-split-child"><input type="checkbox" checked={state.category===category&&state.kind===suffixKind(option)} onChange={()=>selectChild(category,option)}/><span>{option.name}</span></label>)}
+            {state.category===category&&state.kind&&!options.some(o=>suffixKind(o)===state.kind)&&<label className="prod-record-split-child"><input type="checkbox" checked disabled/><span>{state.kind} (existing)</span></label>}
+            {row.importedFile&&state.category===category&&<button type="button" className="prod-record-split-clear" onClick={()=>{onSelect('','repeat');setExpandedCategory('');}}>Unclassified</button>}
+          </div>}
+        </div>;
+      })}
+    </div>,document.body)}
+  </>;
+};
+
+const WorkSplitRangeModal = ({rows,prefixes,catalog,isProtected,onClose,onApply}) => {
+  const nextId=React.useRef(1);
+  const [ranges,setRanges]=useState([{id:0,from:'1',to:'',prefix:'',suffix:''}]);
+  const [all,setAll]=useState(false);
+  const protectedCount=rows.filter(isProtected).length;
+  const plan=planWorkSplitRanges(rows,ranges,prefixes,catalog,all,isProtected);
+  const update=(id,field,value)=>setRanges(old=>old.map(r=>r.id===id?{...r,[field]:value,...(field==='prefix'?{suffix:''}:{})}:r));
+  const toggleAll=e=>{const checked=e.target.checked;setAll(checked);if(checked)setRanges(old=>[{...old[0],from:'1',to:String(rows.length)}]);};
+  const addRange=()=>setRanges(old=>[...old,{id:nextId.current++,from:'',to:'',prefix:'',suffix:''}]);
+  useEffect(()=>{const key=e=>{if(e.key==='Escape'){e.stopPropagation();onClose();}};document.addEventListener('keydown',key);return()=>document.removeEventListener('keydown',key);},[onClose]);
+  return createPortal(<div className="modal-overlay prod-work-modal-overlay"><div className="tm-modal prod-work-modal prod-split-range-modal" role="dialog" aria-modal="true" aria-label="Assign File Split" onClick={e=>e.stopPropagation()}>
+    <div className="tm-modal-header"><h2 className="tm-modal-title">Assign File Split</h2><button type="button" className="tm-modal-close" aria-label="Close" onClick={onClose}>✕</button></div>
+    <div className="tm-modal-body">
+      <div className="prod-split-range-meta"><span>Total records: <strong>{rows.length}</strong></span><label><input type="checkbox" checked={all} onChange={toggleAll}/> Select All Records</label></div>
+      <p className="prod-bulk-hint">Use the S.No. values in Work Details, not PDF page numbers. {protectedCount>0?`${protectedCount} linked/protected record(s) cannot be changed in bulk. Select All excludes them.`:''}</p>
+      <div className="prod-split-range-list"><table className="prod-work-table"><thead><tr>{['From','To','File Split','Suffix',''].map((h,i)=><th key={i}>{h}</th>)}</tr></thead><tbody>{ranges.map((r,i)=><tr key={r.id}>
+        <td><input autoFocus={i===0} aria-label={`From record range ${i+1}`} className="tm-form-input" type="number" min="1" max={rows.length} step="1" disabled={all} value={r.from} onChange={e=>update(r.id,'from',e.target.value)}/></td>
+        <td><input aria-label={`To record range ${i+1}`} className="tm-form-input" type="number" min="1" max={rows.length} step="1" disabled={all} value={r.to} onChange={e=>update(r.id,'to',e.target.value)}/></td>
+        <td><select aria-label={`File Split range ${i+1}`} className="tm-form-select" value={r.prefix} style={prefixStyle(prefixes,r.prefix)} onChange={e=>update(r.id,'prefix',e.target.value)}><option value="">Select</option>{activeSplitPrefixes(prefixes).map(p=><option key={p.code} value={p.code}>{p.code}</option>)}</select></td>
+        <td><select aria-label={`Suffix range ${i+1}`} className="tm-form-select" disabled={!r.prefix} value={r.suffix} onChange={e=>update(r.id,'suffix',e.target.value)}><option value="">No suffix</option>{visibleSplitSuffixes(catalog,r.prefix).map(x=><option key={x.id} value={x.code}>{x.name}</option>)}</select></td>
+        <td><button type="button" className="prod-work-icon" aria-label={`Remove range ${i+1}`} title="Remove range" disabled={all||ranges.length===1} onClick={()=>setRanges(old=>old.filter(x=>x.id!==r.id))}>🗑️</button></td>
+      </tr>)}</tbody></table></div>
+      <button type="button" className="prod-bulk-edit-btn prod-split-range-add" disabled={all} onClick={addRange}>+ Add Range</button>
+      {plan.error?<p className="prod-bulk-hint" role="status">{plan.error}</p>:<p className="prod-bulk-hint" role="status">{plan.selectedCount} selected · {plan.changedKeys.length} to update{plan.skipped?` · ${plan.skipped} protected skipped`:''}. Apply locally, then Save All.</p>}
+    </div>
+    <div className="tm-modal-footer"><button type="button" className="btn-cancel" onClick={onClose}>Cancel</button><button type="button" className="btn-create-task" disabled={!!plan.error||!plan.changedKeys.length} onClick={()=>onApply(plan)}>Apply Split</button></div>
+  </div></div>,document.body);
+};
+
+const SourceFileDropdown = ({sources, value, disabled, onSelect, onDelete, onDeleteAll}) => {
+  const [open,setOpen]=useState(false),[position,setPosition]=useState(null);
+  const trigger=React.useRef(null),menu=React.useRef(null);
+  const close=useCallback(()=>setOpen(false),[]);
+  useEffect(()=>{if(disabled)close();},[disabled,close]);
+  useEffect(()=>{
+    if(!open)return;
+    menu.current?.querySelector('button')?.focus({preventScroll:true});
+    const outside=e=>{if(!trigger.current?.contains(e.target)&&!menu.current?.contains(e.target))close();};
+    const escape=e=>{if(e.key==='Escape'){close();trigger.current?.focus();}};
+    const scroll=e=>{if(!menu.current?.contains(e.target))close();};
+    document.addEventListener('mousedown',outside);document.addEventListener('keydown',escape);
+    window.addEventListener('scroll',scroll,true);window.addEventListener('resize',close);
+    return()=>{document.removeEventListener('mousedown',outside);document.removeEventListener('keydown',escape);window.removeEventListener('scroll',scroll,true);window.removeEventListener('resize',close);};
+  },[open,close]);
+  const toggle=()=>{
+    if(open){close();return;}
+    const rect=trigger.current.getBoundingClientRect(),width=Math.min(360,Math.max(240,rect.width),window.innerWidth-8);
+    const below=window.innerHeight-rect.bottom,above=rect.top,up=below<260&&above>below;
+    setPosition({width,left:Math.max(4,Math.min(rect.left,window.innerWidth-width-4)),maxHeight:Math.max(80,Math.min(340,(up?above:below)-8)),...(up?{bottom:window.innerHeight-rect.top+3}:{top:rect.bottom+3})});setOpen(true);
+  };
+  const label=f=>f.filename+(f.pageCount?` (${f.pageCount} pages)`:'');
+  const selected=sources.find(f=>f.id===value);
+  return <>
+    <button type="button" ref={trigger} className="inline-select prod-source-trigger" disabled={disabled} aria-label="Source file" aria-haspopup="true" aria-expanded={open&&!disabled} onClick={toggle}><span>{selected?label(selected):'Legacy / manual filename'}</span><span aria-hidden="true">▾</span></button>
+    {open&&!disabled&&position&&createPortal(<div ref={menu} className="prod-record-split-menu prod-source-menu" role="group" aria-label="Source files" style={position}>
+      <button type="button" className="prod-source-choice" aria-pressed={!value} onClick={()=>{onSelect('');close();}}>Legacy / manual filename</button>
+      {sources.map(f=><div key={f.id} className="prod-source-option"><button type="button" className="prod-source-choice" aria-pressed={value===f.id} title={label(f)} onClick={()=>{onSelect(f.id);close();}}>{label(f)}</button><button type="button" className="prod-work-icon prod-source-delete" title={`Delete ${f.filename}`} aria-label={`Delete source file ${f.filename}`} onClick={()=>{close();onDelete(f);}}>🗑️</button></div>)}
+      {!!sources.length&&<button type="button" className="prod-source-delete-all" onClick={()=>{close();onDeleteAll();}}>🗑️ Delete All</button>}
+    </div>,document.body)}
+  </>;
+};
+
+const ManagePrefixModal=({catalog,onChange,onClose})=>{
+ const empty={code:'',color:'#0f766e',active:true};
+ const [form,setForm]=useState(empty),[editing,setEditing]=useState(null),[remove,setRemove]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const code=form.code.trim().toUpperCase(), duplicate=catalog.some(x=>!x.deleted&&x.code===code&&x.code!==editing), valid=/^[A-Z]{1,12}$/.test(code)&&!duplicate;
+ const path='/jobs/production/work-details/prefixes';
+ const reset=()=>{setForm(empty);setEditing(null);setError('');};
+ const submit=async()=>{if(busy||(!remove&&!valid))return;setBusy(true);setError('');try{const result=await apiCall(remove?`${path}/${remove}`:editing?`${path}/${editing}`:path,remove?'DELETE':editing?'PUT':'POST',remove?undefined:{...form,code});await onChange(result);setRemove(null);reset();}catch(e){setError(e.message);}finally{setBusy(false);}};
+ return createPortal(<div className="modal-overlay prod-work-modal-overlay"><div className="tm-modal prod-work-modal" role="dialog" aria-modal="true" aria-label="Manage Split Prefix" onKeyDown={e=>{if(e.key==='Escape'&&!busy){if(remove)setRemove(null);else onClose();}}}><div className="tm-modal-header"><h2 className="tm-modal-title">Manage Split Prefix</h2><button className="tm-modal-close" disabled={busy} onClick={onClose}>✕</button></div><div className="tm-modal-body">
+ <div className="prod-suffix-list" tabIndex={0}><table className="prod-work-table"><thead><tr>{['Prefix Name','Colour','Status','Edit','Delete'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{catalog.filter(x=>!x.deleted).map(x=><tr key={x.code}><td><span style={prefixStyle(catalog,x.code)}>{x.code}</span></td><td><span style={{color:x.color}}>● {x.color}</span></td><td>{x.active?'Active':'Inactive'}</td><td><button type="button" className="prod-work-icon" disabled={busy} aria-label={`Edit ${x.code}`} onClick={()=>{setEditing(x.code);setForm(x);setRemove(null);setError('');}}>✏️</button></td><td><button type="button" className="prod-work-icon" disabled={busy} aria-label={`Delete ${x.code}`} onClick={()=>setRemove(x.code)}>🗑️</button></td></tr>)}</tbody></table></div>
+ {remove?<p role="alert">Delete {remove}? Existing records and tasks will remain unchanged.</p>:<><h3>{editing?'Edit Prefix':'Add New Prefix'}</h3><div className="tm-two-col"><label><span className="tm-field-label">Prefix Name</span><input className="tm-form-input" maxLength={12} value={form.code} onChange={e=>setForm(f=>({...f,code:e.target.value.toUpperCase()}))}/></label><label><span className="tm-field-label">Prefix Colour</span><input className="prod-prefix-color-picker" type="color" value={form.color} title="Choose prefix colour" onChange={e=>setForm(f=>({...f,color:e.target.value}))}/></label></div><label className="prod-suffix-active"><input type="checkbox" checked={form.active} onChange={e=>setForm(f=>({...f,active:e.target.checked}))}/> Active</label>{duplicate&&<p className="error-text">Prefix already exists.</p>}</>}{error&&<p className="error-text" role="alert">{error}</p>}</div><div className="tm-modal-footer"><button className="btn-cancel" disabled={busy} onClick={()=>remove?setRemove(null):editing?reset():onClose()}>{remove||editing?'Cancel':'Close'}</button><button className="btn-create-task" disabled={busy||(!remove&&!valid)} onClick={submit}>{busy?'Saving...':remove?'Delete':editing?'Save':'+ Add Prefix'}</button></div></div></div>,document.body);
+};
+
+const ManageSuffixModal = ({catalog,prefixes,onChange,onClose}) => {
+  const [category,setCategory]=useState(prefixes[0]?.code||'');
+  const [form,setForm]=useState({id:null,name:'',numbering:'repeat',active:true});
+  const [busy,setBusy]=useState(false), [error,setError]=useState(''), [remove,setRemove]=useState(null);
+  const reset=()=>{setForm({id:null,name:'',numbering:'repeat',active:true});setError('');};
+  const changeCategory=c=>{setCategory(c);reset();};
+  const valid=!!category&&/^[A-Za-z]{1,30}$/.test(form.name.trim())&&!(category==='FM'&&form.name.trim().toLowerCase()==='fm');
+  const code=form.name.trim().toLowerCase();
+  const duplicate=managedSplitSuffixes(catalog,category).some(x=>x.code===code&&x.id!==form.id);
+  const path='/jobs/production/work-details/suffixes';
+  const submit=async()=>{
+    if(busy||!valid||duplicate)return;
+    setBusy(true);setError('');
+    try{const result=await apiCall(form.id?`${path}/${form.id}`:path,form.id?'PUT':'POST',{category,name:form.name.trim(),numbering:form.numbering,active:form.active});onChange(result);reset();}
+    catch(e){setError(e.message);}finally{setBusy(false);}
+  };
+  const deleteSuffix=async()=>{
+    if(busy||!remove)return;
+    setBusy(true);setError('');
+    try{const result=await apiCall(`${path}/${remove.id}`,'DELETE');onChange(result);setRemove(null);reset();}
+    catch(e){setError(e.message);}finally{setBusy(false);}
+  };
+  return createPortal(<div className="modal-overlay prod-work-modal-overlay"><div className={`tm-modal ${remove?'tm-modal--confirm':'prod-work-modal'}`} role="dialog" aria-modal="true" aria-label={remove?'Delete Split Suffix':'Manage Split Suffix'} onKeyDown={e=>{if(e.key==='Escape'&&!busy){if(remove)setRemove(null);else onClose();}}}>
+    <div className="tm-modal-header"><h2 className="tm-modal-title">{remove?'Delete Split Suffix':'Manage Split Suffix'}</h2><button type="button" className="tm-modal-close" disabled={busy} aria-label="Close" onClick={()=>remove?setRemove(null):onClose()}>✕</button></div>
+    {remove?<><div className="tm-confirm-body"><div className="tm-confirm-icon">🗑️</div><p className="tm-confirm-text">Are you sure you want to remove <strong>{remove.name}</strong> from {remove.category}?<br/>Existing records and task names will remain unchanged. You can add the same suffix again later.</p>{error&&<p className="error-text" role="alert">{error}</p>}</div><div className="tm-modal-footer" style={{justifyContent:'center'}}><button type="button" className="btn-cancel" disabled={busy} onClick={()=>{setRemove(null);setError('');}}>Cancel</button><button type="button" className="btn-danger-modal" disabled={busy} onClick={deleteSuffix}>{busy?'Deleting...':'Delete'}</button></div></>:<>
+      <div className="tm-modal-body"><div className="prod-work-toolbar prod-suffix-tabs">{prefixes.map(({code:c})=><button key={c} type="button" className={c===category?'prod-bulk-edit-btn prod-suffix-tab-selected':'prod-bulk-deselect-btn'} data-split={c} style={c===category?prefixStyle(prefixes,c):undefined} disabled={busy} onClick={()=>changeCategory(c)} aria-pressed={category===c}>{c}</button>)}</div>
+      <div key={category} className="prod-suffix-list" role="region" aria-label={`${category} suffix table`} tabIndex={0}><table className="prod-work-table"><thead><tr>{['Suffix Name','Numbering','Status','Edit','Delete'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{managedSplitSuffixes(catalog,category).map(x=><tr key={x.id}><td>{x.name}</td><td>{x.numbering==='always'?'From 1':'On repeat'}</td><td>{x.active?'Active':'Inactive'}</td><td><button type="button" className="prod-work-icon" aria-label={`Edit ${x.name}`} disabled={busy} onClick={()=>{setForm({id:x.id,name:x.name,numbering:x.numbering,active:x.active});setError('');}}>✏️</button></td><td><button type="button" className="prod-work-icon" aria-label={`Delete ${x.name}`} disabled={busy} onClick={()=>{setRemove(x);setError('');}}>🗑️</button></td></tr>)}</tbody></table></div>
+      <h3>{form.id?'Edit Suffix':'Add New Suffix'}</h3><div className="tm-two-col"><label><span className="tm-field-label">Suffix Name</span><input className="tm-form-input" maxLength={30} placeholder="e.g. Pref" value={form.name} disabled={busy} onChange={e=>setForm(f=>({...f,name:e.target.value}))}/></label><label><span className="tm-field-label">Numbering Type</span><select className="tm-form-select" value={form.numbering} disabled={busy} onChange={e=>setForm(f=>({...f,numbering:e.target.value}))}><option value="repeat">Number only when repeated</option><option value="always">Start numbering from 1</option></select></label></div>
+      <label className="prod-suffix-active"><input type="checkbox" checked={form.active} disabled={busy} onChange={e=>setForm(f=>({...f,active:e.target.checked}))}/> Active</label>
+      {valid&&<p className="prod-work-meta">Example: {sourceArticleName(sourceSplitLabel([],{id:'example',filename:'Book'},category,category==='FM'&&code==='fm'?'':code,false,form.numbering),'Book')}</p>}
+      {duplicate&&<p className="error-text" role="alert">This suffix already exists. Edit or reactivate it instead.</p>}{!valid&&form.name&&<p className="error-text">Use 1–30 letters and select an existing prefix.</p>}{error&&<p className="error-text" role="alert">{error}</p>}</div>
+      <div className="tm-modal-footer"><button type="button" className="btn-cancel" disabled={busy} onClick={form.id?reset:onClose}>{form.id?'Cancel Edit':'Close'}</button><button type="button" className="btn-create-task" disabled={busy||!valid||duplicate} onClick={submit}>{busy?'Saving...':form.id?'Save':'+ Add Suffix'}</button></div></>}
+  </div></div>,document.body);
+};
+
+// Download only the saved report returned by the existing authenticated API.
+const downloadWorkDetailsReport = ({filename,contentType,base64}) => {
+  if(!filename||!contentType||!base64) throw new Error('The server did not return a report file.');
+  const binary=window.atob(base64);
+  const bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
+  const url=URL.createObjectURL(new Blob([bytes],{type:contentType}));
+  const link=document.createElement('a');
+  link.href=url;link.download=filename;
+  document.body.appendChild(link);
+  try {link.click();} finally {link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+};
+
+const WorkDetailsReportModal = ({jobId,unsaved,onClose}) => {
+  const [format,setFormat]=useState('xlsx');
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const downloading=React.useRef(false);
+  const download=async()=>{
+    if(unsaved||downloading.current)return;
+    downloading.current=true;setBusy(true);setError('');
+    try {
+      const result=await apiCall(`/jobs/${jobId}/production/work-details/report?format=${format}`);
+      downloadWorkDetailsReport(result);
+      onClose();
+    } catch(e) {setError(e.message||'Could not download the report. Please try again.');}
+    finally {downloading.current=false;setBusy(false);}
+  };
+  return createPortal(<div className="modal-overlay prod-work-modal-overlay" onClick={()=>{if(!downloading.current)onClose();}}>
+    <div className="tm-modal prod-work-report-modal" role="dialog" aria-modal="true" aria-label="Save Work Details Report" onClick={e=>e.stopPropagation()} onKeyDown={e=>{if(e.key==='Escape'&&!downloading.current)onClose();}}>
+      <div className="tm-modal-header"><h2 className="tm-modal-title">Save Work Details Report</h2><button type="button" className="tm-modal-close" disabled={busy} onClick={onClose} aria-label="Close">✕</button></div>
+      <div className="tm-modal-body">
+        <p className="prod-bulk-hint">Download the book details summary and all saved Work Details records for this book.</p>
+        {unsaved&&<p className="tm-form-error" role="alert">There are unsaved Work Details changes. Close this popup and click Save All (or save the changed records) before downloading.</p>}
+        <div className="prod-report-formats" role="radiogroup" aria-label="Report format">
+          {[['xlsx','Excel (.xlsx)','Editable spreadsheet with the book summary and records','📊'],['pdf','PDF (.pdf)','Printable report with the existing Production colours','📄']].map(([value,label,description,icon])=><label key={value} className={`prod-report-format ${format===value?'selected':''}`}>
+            <input type="radio" name="work-report-format" value={value} checked={format===value} disabled={busy} onChange={()=>setFormat(value)} autoFocus={value==='xlsx'}/><span className="prod-report-format-icon" aria-hidden="true">{icon}</span><span><strong>{label}</strong><small>{description}</small></span>
+          </label>)}
+        </div>
+        {error&&<div className="tm-form-error" role="alert">{error}</div>}
+      </div>
+      <div className="tm-modal-footer"><button type="button" className="btn-cancel" disabled={busy} onClick={onClose}>{unsaved?'Close':'Cancel'}</button><button type="button" className="btn-create-task prod-work-report-btn" disabled={busy||unsaved} onClick={download}>{busy?'Generating...':`Download ${format==='xlsx'?'Excel':'PDF'}`}</button></div>
+    </div>
+  </div>,document.body);
+};
+
+  const getProjectBadgeClass = (projectName) => {
+    if (!projectName) return 'proj-badge-default';
+    let hash = 0;
+    for (let i = 0; i < projectName.length; i++) {
+      hash = projectName.charCodeAt(i) + ((hash << 5) - hash);
+    }
+    const index = Math.abs(hash) % 8;
+    return `proj-badge proj-badge-${index}`;
+  };
+
+const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) => {
+  const panelRef=React.useRef(null),recordAreaRef=React.useRef(null);
+  useLayoutEffect(()=>{
+    const panel=panelRef.current,records=recordAreaRef.current,outer=panel?.closest('.prod-work-scroll');
+    if(!panel||!records||!outer)return;
+    const fit=()=>{
+      const fixedHeight=panel.getBoundingClientRect().height-records.getBoundingClientRect().height;
+      const offset=panel.getBoundingClientRect().top-outer.getBoundingClientRect().top+outer.scrollTop;
+      const height=Math.max(110,Math.floor(outer.clientHeight-offset-fixedHeight-5));
+      const value=`${height}px`;if(records.style.maxHeight!==value)records.style.maxHeight=value;
+    };
+    fit();
+    if(typeof ResizeObserver==='undefined'){window.addEventListener('resize',fit);return()=>window.removeEventListener('resize',fit);}
+    const observer=new ResizeObserver(fit);observer.observe(outer);
+    [...panel.children].filter(x=>x!==records).forEach(x=>observer.observe(x));
+    return()=>observer.disconnect();
+  });
+  const [rows, setRows] = useState([]);
+  const [original, setOriginal] = useState({});
+  const [processes, setProcesses] = useState([]);
+  const [employees, setEmployees] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [retry, setRetry] = useState(0);
+  const [modal, setModal] = useState(null);
+  const [deleteRow,setDeleteRow]=useState(null);
+  const [defaultPdfName, setDefaultPdfName] = useState('');
+  const [suffixCatalog,setSuffixCatalog]=useState([]);
+  const [prefixes,setPrefixes]=useState([]),[managePrefix,setManagePrefix]=useState(false);
+  const [bulkPrefix,setBulkPrefix]=useState(''),[bulkSuffix,setBulkSuffix]=useState('');
+  const [finalStatus,setFinalStatus]=useState(job.qcStatus||'PENDING');
+  const [savedFinalStatus,setSavedFinalStatus]=useState(job.qcStatus||'PENDING');
+  const finalDirty=finalStatus!==savedFinalStatus;
+  const [taskLookups,setTaskLookups]=useState(null);
+  useEffect(()=>{setFinalStatus(job.qcStatus||'PENDING');setSavedFinalStatus(job.qcStatus||'PENDING');},[job.id,job.qcStatus]);
+  const [manageSuffix,setManageSuffix]=useState(false);
+  const [deleteAllOpen,setDeleteAllOpen]=useState(false);
+  const [reportOpen,setReportOpen]=useState(false);
+  const [rangeOpen,setRangeOpen]=useState(false);
+  const [sources,setSources]=useState([]);
+  const [sourceId,setSourceId]=useState('');
+  const [sourceModal,setSourceModal]=useState(null);
+  const [sourceDelete,setSourceDelete]=useState(null);
+  const [sourceText,setSourceText]=useState('');
+  const [sourcePages,setSourcePages]=useState('');
+  const [sourceMode,setSourceMode]=useState('manual');
+  const [selectedPdfs,setSelectedPdfs]=useState([]);
+  const [pdfProgress,setPdfProgress]=useState(null);
+  const pdfReading=React.useRef(false);
+  const pdfInputRef=React.useRef(null);
+  const resetPdfSelection=()=>{setSourceMode('manual');setSelectedPdfs([]);setPdfProgress(null);};
+  const selectSourcePdfs=async files=>{
+    if(pdfReading.current||inFlight.current)return;
+    const list=Array.from(files||[]);
+    if(!list.length)return;
+    if(sourceModal==='single'&&list.length!==1){setError('Select exactly one PDF for Add File.');return;}
+    if(list.length>1000){setError('Select at most 1000 PDFs at a time.');return;}
+    if(list.some(file=>!/\.pdf$/i.test(file.name))){setError('Select PDF files only.');return;}
+    pdfReading.current=true;setSourceMode('pdf');setSelectedPdfs([]);setError('');setPdfProgress({done:0,total:list.length});
+    try {
+      const entries=await readSelectedPdfs(list,(entry,done)=>{
+        setSelectedPdfs(old=>[...old,entry]);setPdfProgress({done,total:list.length});
+      });
+      if(entries.some(x=>x.error))setError('Some PDFs could not be read. Remove those files or enter their counts manually before importing.');
+    }catch(e){setError(e.message||'Could not read the selected PDFs.');}
+    finally{pdfReading.current=false;setPdfProgress(null);}
+  };
+  const closeSourceModal=()=>{if(pdfReading.current||inFlight.current)return;setSourceModal(null);setError('');resetPdfSelection();};
+  const sourcePreview=(()=>{
+    if(!sourceModal)return {entries:[],error:''};
+    try {
+      if(sourceMode==='pdf'){const entries=selectedPdfs.filter(x=>!x.error).map(x=>sourceImportEntry(x.filename,x.pageCount));return {entries:entries.length?validateSourceEntries(entries):[],error:''};}
+      if(!sourceText.trim())return {entries:[],error:''};
+      return {entries:sourceModal==='single'?[parseSingleSource(sourceText,sourcePages)]:parseSourceImport(sourceText),error:''};
+    }catch(e){return {entries:[],error:e.message};}
+  })();
+  const sourcePreviewTotal=sourcePreview.entries.reduce((sum,x)=>sum+(x.pageCount||0),0);
+  const [saveAllSuccess,setSaveAllSuccess]=useState(false);
+  const [savingAll,setSavingAll]=useState(false);
+  useEffect(()=>{if(!saveAllSuccess)return;const timer=setTimeout(()=>setSaveAllSuccess(false),3000);return()=>clearTimeout(timer);},[saveAllSuccess]);
+  const [savingKeys,setSavingKeys]=useState([]);
+  const [successRows,setSuccessRows]=useState({});
+  const successTimers=React.useRef(new Map());
+  useEffect(()=>{const timers=successTimers.current;return()=>{timers.forEach(clearTimeout);timers.clear();};},[]);
+  const clearRowSuccess=key=>{
+    if(successTimers.current.has(key)) {clearTimeout(successTimers.current.get(key));successTimers.current.delete(key);}
+    setSuccessRows(prev=>prev[key]?{...prev,[key]:false}:prev);
+  };
+  const markRowSaved=key=>{
+    clearRowSuccess(key);
+    setSuccessRows(prev=>({...prev,[key]:true}));
+    successTimers.current.set(key,setTimeout(()=>{successTimers.current.delete(key);setSuccessRows(prev=>({...prev,[key]:false}));},3000));
+  };
+  const nextKey = React.useRef(0);
+  const inFlight = React.useRef(false);
+  const normalizeRows = data => (data || []).map(r => ({...allocationDraft(r), assignedDate: r.assignedDate || ''}));
+  const dirty = r => !original[r.key] || JSON.stringify(r) !== JSON.stringify(original[r.key]);
+  const changes = rows.filter(dirty);
+  useEffect(() => {
+    let current = true;
+    setLoading(true); setReady(false); setError(''); setMessage('');
+    Promise.all([apiCall(`/jobs/${job.id}/production/work-details`), apiCall('/processes'), apiCall('/users'), apiCall(`/jobs/${job.id}/production/work-details/pdf-default`),apiCall(`/jobs/${job.id}/production/work-details/source-files`),apiCall('/jobs/production/work-details/suffixes'),apiCall('/jobs/production/work-details/prefixes')])
+      .then(([data, p, e, defaults, sourceList, suffixList, prefixList]) => {
+        if (!current) return;
+        const drafts = normalizeRows(data);
+        // Named PDFs can restart page numbering. Retain their saved sequence.
+        if (!drafts.some(r=>r.pdfName)&&drafts.every(r=>!r.startPage||plainPage(r.startPage))) drafts.sort(pageOrder);
+        else if(drafts.some(r=>r.sourceFileId)) {
+          const sourceOrder=new Map((sourceList||[]).map((f,i)=>[f.id,i]));
+          drafts.sort((a,b)=>a.sourceFileId&&b.sourceFileId?((sourceOrder.get(a.sourceFileId)??Infinity)-(sourceOrder.get(b.sourceFileId)??Infinity)||(drafts.some(r=>r.sourceFileId===a.sourceFileId&&r.startPage&&!plainPage(r.startPage))?0:pageOrder(a,b))||0):a.sourceFileId?1:b.sourceFileId?-1:0);
+        }
+        setDefaultPdfName(cleanArticleDefault(defaults?.pdfName));
+        setSuffixCatalog(suffixList||[]);setPrefixes(prefixList||[]);setSources(sourceList||[]);setSourceId((sourceList||[]).at(-1)?.id||'');
+        if (drafts.some(r=>!r.assignmentId || (!r.draft && !r.pendingTaskChanges && (!r.employeeIds.length || !r.processIds.length)))) throw new Error('Work details are missing assignment identifiers. Restart the updated backend and reload.');
+        setRows(drafts); setOriginal(Object.fromEntries(drafts.map(r=>[r.key,r])));
+        setProcesses((p || []).filter(x=>x.isActive !== false)); setEmployees((e || []).filter(u=>u.isActive !== false)); setReady(true);
+      })
+      .catch(err => { if (current) setError(err.message); })
+      .finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job.id, retry]);
+  const locked = r => {
+    const base = original[r.key] || r;
+    return base.assignmentId && (base.pendingTaskConflict || (base.grouped ? base.groupProtected||base.groupConflict : !base.draft && (base.multiJob || String(base.status).toLowerCase() !== 'pending' || Number(base.pagesCompleted) > 0)));
+  };
+  const statusOnly = r => {
+    const base=original[r.key];
+    return !!base && base.taskCreated && !!r.status && r.status!=='Mixed' && base.status !== r.status && JSON.stringify({...r,status:base.status,pdfName:base.pdfName})===JSON.stringify(base);
+  };
+  const issue = r => {
+    const label = r.chapterArticleBatch || 'New section';
+    if (normalizePdfName(r.pdfName).length > 255) return `${label}: File/Article must be 255 characters or fewer.`;
+    if (pdfNameOnlyChange(r,original[r.key])) return '';
+    if (statusOnly(r)) return '';
+    if (String(r.isbn || '').trim().length > 100) return `${label}: ISBN must be 100 characters or fewer.`;
+    if (String(r.chapterArticleBatch || '').trim().length > 200) return `${label}: file split must be 200 characters or fewer.`;
+    return optionalWorkIssue(r,job.pageCount);
+  };
+  const update = (key,field,value) => {
+    setError(''); setMessage(''); clearRowSuccess(key);setSaveAllSuccess(false);
+    setRows(prev=>prev.map(r=>r.key===key?{...r,[field]:value,...(field==='employeeIds'?{employeeId:value[0]||''}:field==='processIds'?{processId:value[0]||''}:{}),...((field==='startPage'||field==='endPage')?{rangeEdited:true}:{})}:r));
+  };
+  const add = (type, afterKey = null) => {
+    if (inFlight.current || !ready) return;
+    setError(''); setMessage('');
+    const key = `new-${++nextKey.current}`;
+    setSaveAllSuccess(false);
+    setRows(prev=>{
+      const prior=prev.find(r=>r.key===afterKey);
+      const source=sources.find(f=>f.id===(prior?prior.sourceFileId:sourceId));
+      if(!source)return insertWorkSplit(prev,type,key,job.pageCount,afterKey,'',defaultPdfName);
+      const row=sourceRow(source,key,prev,type);
+      const i=afterKey==null?prev.length:prev.findIndex(r=>r.key===afterKey)+1;
+      return [...prev.slice(0,i),row,...prev.slice(i)];
+    });
+  };
+  const registerSources=async()=>{
+    if(inFlight.current||pdfReading.current)return;
+    let inputs;
+    try {
+      if(sourceMode==='pdf'&&selectedPdfs.some(x=>x.error))throw new Error('Remove or correct unreadable PDFs before importing.');
+      if(sourcePreview.error)throw new Error(sourcePreview.error);
+      inputs=validateSourceEntries(sourcePreview.entries);
+    }
+    catch(e){setError(e.message);return;}
+    inFlight.current=true;dirtyRef.current='saving';setSaving(true);setError('');
+    try {
+      const registered=await apiCall(`/jobs/${job.id}/production/work-details/source-files`,'POST',inputs);
+      setSources(old=>[...old.filter(x=>!registered.some(f=>f.id===x.id)),...registered]);
+      setSourceId(registered[registered.length-1].id);
+      setRows(old=>{
+        const next=old.map(r=>{const f=registered.find(x=>x.id===r.sourceFileId);return f?{...r,sourcePageCount:f.pageCount}:r;});
+        for(const f of registered)if(!next.some(r=>r.sourceFileId===f.id)){
+          let row=sourceRow(f,`new-${++nextKey.current}`,next,null,sourceModal==='bulk');
+          if(sourceModal==='bulk')row=initialBulkSplit(row,next,bulkPrefix,bulkSuffix,suffixCatalog);
+          next.push(row);
+        }
+        return next;
+      });
+      setOriginal(old=>Object.fromEntries(Object.entries(old).map(([k,r])=>{const f=registered.find(x=>x.id===r.sourceFileId);return [k,f?{...r,sourcePageCount:f.pageCount}:r];})));
+      setSourceModal(null);setSourceText('');setSourcePages('');resetPdfSelection();setSaveAllSuccess(false);
+      setMessage(sourceModal==='bulk'?(bulkPrefix?'Source files registered and classified. Review pages and Save All.':'Source files registered. Classify the new rows, enter pages and Save All.'):'Source file registered. Select File Split in the new row and enter page numbers.');
+    } catch(e){setError(e.message||'Could not register source files.');}
+    finally{inFlight.current=false;setSaving(false);}
+  };
+  const deleteSources=async(ids)=>{
+    if(inFlight.current||!ready)throw new Error('Work Details is busy. Try again.');
+    inFlight.current=true;dirtyRef.current='saving';setSaving(true);setError('');setMessage('');
+    try {
+      const result=await apiCall(`/jobs/${job.id}/production/work-details/source-files/delete`,'POST',ids);
+      const fresh=normalizeRows(result),next=mergeAfterSourceDelete(rows,original,fresh,ids);
+      const remaining=sources.filter(f=>!ids.includes(f.id));
+      setSources(remaining);setSourceId(old=>ids.includes(old)?remaining[0]?.id||'':old);
+      setRows(next);setOriginal(Object.fromEntries(fresh.map(r=>[r.key,r])));
+      rows.filter(r=>ids.includes(r.sourceFileId)).forEach(r=>clearRowSuccess(r.key));setSaveAllSuccess(false);
+      setMessage('Source files and associated Work Details removed. Linked tasks and work history retained.');
+      dirtyRef.current=next.some(r=>!fresh.some(f=>f.key===r.key&&JSON.stringify(f)===JSON.stringify(r)));
+      onSaved(job.id,job.jobIdCode);
+    } finally {inFlight.current=false;setSaving(false);}
+  };
+  const confirmSourceRemove=async()=>{
+    if(!sourceDelete||sourceDelete.all)return;
+    try{await deleteSources(sourceDelete.ids);setSourceDelete(null);}catch(e){setError(e.message||'Could not delete source file.');}
+  };
+  const payload=(r,deleting=false)=>({
+        assignmentId:r.assignmentId||null,employeeId:workSelection(r.employeeIds,r.employeeId)[0]||null,processId:workSelection(r.processIds,r.processId)[0]||null,
+        employeeIds:workSelection(r.employeeIds,r.employeeId),processIds:workSelection(r.processIds,r.processId),grouped:!!r.grouped,
+        taskCreatorId:r.taskCreatorId||null,taskCreatorSpecified:true,
+        chapterArticleBatch:r.chapterArticleBatch||null,isbn:String(r.isbn||'').trim(),pdfName:normalizePdfName(r.pdfName),pdfNameOnly:!deleting&&pdfNameOnlyChange(r,original[r.key]),...workRangePayload(r,job.pageCount),
+        assignedDate:r.assignedDate||null,dueDate:r.dueDate||null,remarks:r.remarks||null,delete:deleting,
+        draft:!!r.draft,clientKey:r.key,status:r.status||'',statusOnly:!deleting&&statusOnly(r),sourceFileId:r.sourceFileId||null,importedFile:r.sourceFileId?!!r.importedFile:null
+  });
+  const save = async (row, deleting=false, candidateRows=rows, extraKeys=[]) => {
+    if (inFlight.current || !ready) return false;
+    const keys=new Set([row.key,...extraKeys]);
+    const selected=deleting?[row]:candidateRows.filter(r=>keys.has(r.key)&&dirty(r));
+    if (!selected.length) {setError('');setMessage('Record is already saved.');return true;}
+    const problem=deleting?'':selected.map(r=>articleDuplicate(r,candidateRows)?`${r.pdfName}: File/Article already exists in this book.`:issue(r)).find(Boolean);
+    if (problem) {setError(problem);return false;}
+    inFlight.current=true; dirtyRef.current='saving'; setSaving(true); setError(''); setMessage('');
+    setSavingKeys(deleting?[]:selected.map(r=>r.key));
+    selected.forEach(r=>clearRowSuccess(r.key));
+    try {
+      const result=await apiCall(`/jobs/${job.id}/production/work-details`,'PUT',selected.map(r=>payload(r,deleting)));
+      const fresh=normalizeRows(result), byKey=new Map(fresh.map(r=>[r.key,r]));
+      const savedKeys=new Map((result||[]).filter(r=>r.clientKey).map(r=>[r.clientKey,r.assignmentId]));
+      const selectedKeys=new Set(selected.map(r=>r.key));
+      const next=candidateRows.flatMap(r=>{
+        if(selectedKeys.has(r.key)) {const x=deleting?null:byKey.get(savedKeys.get(r.key)||r.key);return x?[x]:[];}
+        if(dirty(r)) return [r];
+        const x=byKey.get(r.key);return x?[x]:[];
+      });
+      const displayed=new Set(next.map(r=>r.key));
+      fresh.forEach(r=>{if(!displayed.has(r.key))next.push(r);});
+      setRows(next); setOriginal(Object.fromEntries(fresh.map(r=>[r.key,r])));
+      if(!deleting) selected.forEach(r=>{const savedKey=savedKeys.get(r.key)||r.key;if(byKey.has(savedKey))markRowSaved(savedKey);});
+      if(!deleting) {
+        const latest=selected.filter(x=>!x.sourceFileId&&(!original[x.key]||articleBase(x)!==articleBase(original[x.key]))).at(-1);
+        if(latest)setDefaultPdfName(cleanArticleDefault(articleBase(latest)));
+      }
+      setMessage(deleting?(row.taskCreated?'Work Details removed. Linked tasks and work history retained.':'Record deleted.'):row.taskCreated?'Saved in Work Details only. Task updates are separate.':'Saved in Work Details. Click Create Task when ready.');
+      dirtyRef.current=next.some(r=>!byKey.has(r.key)||JSON.stringify(r)!==JSON.stringify(byKey.get(r.key)));
+      await onSaved(job.id,job.jobIdCode);
+      return true;
+    } catch(err) {setError(err.message||'Could not save work details.');return false;}
+    finally {inFlight.current=false;setSaving(false);setSavingKeys([]);}
+  };
+  const sendTask = async (r, discard=false, allocation=null, taskOptions=null) => {
+    if(inFlight.current || !ready || changes.length || (modal&&!allocation) || !r.assignmentId) return;
+    if(!discard && (workTaskUpdateBlocked(r) || (r.taskCreated && !r.pendingTaskChanges))) return;
+    if(discard && !window.confirm('Discard saved changes that have not been sent to Task Management?')) return;
+    inFlight.current=true; dirtyRef.current='saving'; setSaving(true); setError(''); setMessage('');
+    try {
+      const endpoint=`/jobs/${job.id}/production/work-details/${r.assignmentId}/${discard?'pending':'create-task'}`;
+      const result=await apiCall(endpoint,discard?'DELETE':'POST',allocation?{...payload(allocation),pdfNameOnly:false,taskOptions}:undefined);
+      const fresh=normalizeRows(result), byKey=new Map(fresh.map(x=>[x.key,x]));
+      const replacement=(result||[]).find(x=>x.clientKey===r.key);
+      const next=rows.flatMap(x=>{const y=byKey.get(x.key)|| (x.key===r.key&&replacement?byKey.get(replacement.assignmentId):null);return y?[y]:[];});
+      const shown=new Set(next.map(x=>x.key)); fresh.forEach(x=>{if(!shown.has(x.key))next.push(x);});
+      setRows(next); setOriginal(Object.fromEntries(fresh.map(x=>[x.key,x]))); dirtyRef.current=false;
+      setMessage(discard?'Saved task changes discarded.':r.taskCreated?'Task Management updated.':'Task created successfully.');
+      onSaved(job.id,job.jobIdCode);
+      if(allocation)setModal(null);
+      return true;
+    } catch(err) {setError(err.message||'Could not send task to Task Management.');if(taskOptions)throw err;return false;}
+    finally {inFlight.current=false;setSaving(false);}
+  };
+  const openTaskForm=async row=>{
+    if(inFlight.current)return;
+    setError('');inFlight.current=true;dirtyRef.current='saving';setSaving(true);
+    try{const [projects,clients,workflows]=await Promise.all([apiCall('/projects'),apiCall('/clients'),apiCall('/projects/workflows')]);setTaskLookups({projects,clients,workflows});setModal({row,allocate:true});}
+    catch(e){setError(e.message||'Could not load Add Task.');}finally{inFlight.current=false;setSaving(false);}
+  };
+  const saveOriginalTask=async form=>{
+    const row=modal.row;
+    const next={...row,employeeIds:form.employeeAssignments.map(x=>x.userId),processIds:form.processIds,employeeId:form.employeeAssignments[0]?.userId||'',processId:form.processIds[0]||'',taskCreatorId:form.assignedBy||'',assignedDate:form.assignedDate||'',dueDate:form.dueDate||'',status:({PENDING:'Pending',WIP:'In Progress',FINISH:'Completed'})[form.status]||''};
+    const problem=taskAllocationIssue(next,job.pageCount);if(problem)throw new Error(problem);
+    const ok=await sendTask(row,false,next,{title:form.taskTitle,description:form.description,estimateHours:form.estimateHours,serverPath:form.serverPath,complexity:form.complexity});if(!ok)throw new Error('Task was not created. Reload Work Details and try again.');
+  };
+  const saveRecord = async (input,isNew=false,afterKey=null) => {
+    if(inFlight.current) return false;
+    const row={...input,pdfName:normalizePdfName(input.pdfName)};
+    let candidate=rows.map(r=>r.key===row.key?row:r);
+    if(isNew){const i=afterKey==null?candidate.length:candidate.findIndex(r=>r.key===afterKey)+1;candidate.splice(i,0,row);}
+    const plan=prepareWorkBoundaries(candidate,[row.key],original,job.pageCount,locked);
+    if(await save(row,false,plan.rows,plan.keys)) {
+      if(plan.blocked)setMessage('Saved. Previous section could not be adjusted automatically; check its allocation.');
+      return true;
+    }
+    return false;
+  };
+  const saveAll=async()=>{
+    if((!changes.length&&!finalDirty)||inFlight.current)return;
+    setSaveAllSuccess(false);setSavingAll(true);
+    try {
+      const plan=prepareWorkBoundaries(rows,changes.map(r=>r.key),original,job.pageCount,locked);
+      if(!changes.length||await save(changes[0],false,plan.rows,plan.keys)){
+        if(finalDirty){inFlight.current=true;dirtyRef.current='saving';setSaving(true);try{const latest=await apiCall(`/jobs/${job.id}`);const updated=await apiCall(`/jobs/${job.id}/production`,'PUT',{qcStatus:finalStatus,processStatus:finalStatus==='UPLOADED'?'FINISH':latest.processStatus,endDate:finalStatus==='UPLOADED'?latest.endDate||null:null,startMonth:latest.startMonth,refType:latest.referenceType});setSavedFinalStatus(finalStatus);onFinalStatusSaved(updated);}catch(e){setError('Could not save File Status: '+e.message+(changes.length?' (Work Details records were saved.)':''));return;}finally{inFlight.current=false;setSaving(false);}}
+
+        setSaveAllSuccess(true);
+        setMessage(plan.blocked?'All changes saved. Check any protected or invalid previous page boundaries.':finalDirty?'File Status and Work Details saved.':'All Work Details changes saved. No tasks created.');
+      }
+    } finally {setSavingAll(false);}
+  };
+  const saveModal = async () => {
+    if(!modal)return;
+    if(modal.allocate){const problem=taskAllocationIssue(modal.row,job.pageCount);if(problem){setError(problem);return;}await sendTask(modal.row,false,modal.row);return;}
+    if(await saveRecord(modal.row,modal.isNew,modal.afterKey))setModal(null);
+  };
+  const applyModalToRow = () => {
+    if(!modal||inFlight.current) return;
+    const row={...modal.row,pdfName:normalizePdfName(modal.row.pdfName)};
+    let candidate=rows.map(r=>r.key===row.key?row:r);
+    if(modal.isNew){const i=modal.afterKey==null?candidate.length:candidate.findIndex(r=>r.key===modal.afterKey)+1;candidate.splice(i,0,row);}
+    const problem=articleDuplicate(row,candidate)?`${row.pdfName}: File/Article already exists in this book.`:issue(row);
+    if(problem){setError(problem);return;}
+    clearRowSuccess(row.key);setRows(candidate);setModal(null);setError('');setMessage('Applied to row. Click its Save button to store the changes.');
+  };
+  const remove = r => {
+    if (inFlight.current || !ready) return;
+    setError(''); setDeleteRow(r);
+  };
+  const confirmRemove = async () => {
+    if(!deleteRow||inFlight.current||!ready) return;
+    if(!deleteRow.assignmentId){setRows(prev=>prev.filter(x=>x.key!==deleteRow.key));setDeleteRow(null);return;}
+    if(await save(original[deleteRow.key]||deleteRow,true)) setDeleteRow(null);
+  };
+  const confirmDeleteAll=async()=>{
+    if(inFlight.current||!ready)throw new Error('Work Details is busy. Try again.');
+    const selected=savedWorkDeleteRows(original);
+    if(selected.length>1000)throw new Error('The existing batch endpoint supports at most 1000 records. No records were removed.');
+    inFlight.current=true;dirtyRef.current='saving';setSaving(true);setError('');setMessage('');
+    try {
+      const result=selected.length?await apiCall(`/jobs/${job.id}/production/work-details`,'PUT',selected.map(r=>payload(r,true))):[];
+      const fresh=normalizeRows(result);
+      // If another user added a record meanwhile, keep it rather than deleting an unseen record.
+      setRows(fresh);setOriginal(Object.fromEntries(fresh.map(r=>[r.key,r])));
+      successTimers.current.forEach(clearTimeout);successTimers.current.clear();setSuccessRows({});setSaveAllSuccess(false);
+      dirtyRef.current=false;
+      setMessage(fresh.length?'Selected records removed. Other newly saved records were retained.':'All Work Details removed. Source files, linked tasks and work history retained.');
+      if(selected.length)onSaved(job.id,job.jobIdCode);
+    } finally {inFlight.current=false;setSaving(false);}
+  };
+  useLayoutEffect(()=>{dirtyRef.current=inFlight.current?'saving':!!modal||!!sourceModal||deleteAllOpen||!!sourceDelete||managePrefix||manageSuffix||rangeOpen||finalDirty||changes.length>0;return()=>{dirtyRef.current=false;};});
+  const employeeName=(id,name)=>name||employees.find(u=>String(u.id)===String(id))?.fullName||employees.find(u=>String(u.id)===String(id))?.userCode||'—';
+  const activeSource=sources.find(f=>f.id===sourceId);
+  const coverage=activeSource?sourceCoverage(activeSource,rows):null;
+  const info=[['Client',job.clientName],['Project',job.projectName],['Task Name',job.workflowName],['Receive Date',fmtDate(job.receiveDate)],['Job ID',job.jobIdCode],['ISBN',job.xmlIsbn],['Batch',job.batch],['Title Name',job.titleName],['Page',job.pageCount],['PDF Type',job.pdfInputType],['Complexity',job.complexity]];
+  const pageTotals=workPageTotals(rows,job.pageCount);
+  const combinedPages=workCombinedPageCount(rows,job.pageCount,pageTotals,sources);
+  const summaryColors=[['f0fdf4','16a34a'],['ede9fe','6d28d9'],['e0f2fe','0369a1'],['fef3c7','92400e'],['dbeafe','1d4ed8'],['e0e7ff','4338ca'],['ffedd5','9a3412'],['fce7f3','be185d'],['ccfbf1','0f766e'],['fae8ff','86198f'],['ecfccb','3f6212']];
+  return <section ref={panelRef} className="prod-work-panel" id={`production-work-${job.id}`} aria-label={`Work allocation — ${job.jobIdCode}`}>
+    <div className="prod-wds-summary-wrap"><table className="prod-wds-summary-table" aria-label="Book Details Summary">
+      <colgroup>{[8,9,10,11,8,12,5,15,4,8,10].map((width,i)=><col key={i} style={{width:`${width}%`}}/>)}</colgroup>
+      <thead><tr>{info.map(([label])=><th scope="col" key={label}>{label}</th>)}</tr></thead>
+      <tbody><tr>{info.map(([label,value],i)=>{
+        const populated=value!=null&&String(value).trim()!==''&&!['—','-'].includes(String(value).trim());
+        const [bg,fg]=summaryColors[i];
+        const special=populated&&label==='Project'?getProjectBadgeClass(value):'';
+        return <td key={label}><strong className={`prod-wds-value ${special}`} style={!special?{backgroundColor:populated?`#${bg}`:'transparent',color:populated?`#${fg}`:'#64748b'}:undefined} title={String(value??'')}>{populated?value:'—'}</strong></td>;
+      })}</tr></tbody>
+    </table></div>
+    {loading?<div className="prod-work-state" role="status"><span className="row-spinner"/> Loading work details...</div>:<>
+      <div className="prod-work-toolbar prod-work-source-toolbar">
+        <strong>Source File :</strong><SourceFileDropdown sources={sources} value={sourceId} disabled={saving||!ready} onSelect={setSourceId} onDelete={f=>{setError('');setSourceDelete({file:f,ids:[f.id]});}} onDeleteAll={()=>{setError('');setSourceDelete({all:true,ids:sources.map(f=>f.id)});}}/>
+        <button type="button" className="prod-bulk-edit-btn prod-source-add-btn" disabled={saving||!ready} onClick={()=>{const empty=activeSource&&!rows.some(r=>r.sourceFileId===activeSource.id);setSourceText(empty?(activeSource.pageCount==null&&/ [0-9]+$/.test(activeSource.filename)?`"${activeSource.filename}"`:activeSource.filename):'');setSourcePages(empty?String(activeSource.pageCount??''):'');setError('');resetPdfSelection();setSourceModal('single');}}>Add File</button>
+        <button type="button" className="prod-bulk-edit-btn prod-source-import-btn" disabled={saving||!ready} onClick={()=>{setSourceText('');setSourcePages('');setBulkPrefix('');setBulkSuffix('');setError('');resetPdfSelection();setSourceModal('bulk');}}>Bulk Import</button>
+        <button type="button" className="prod-bulk-edit-btn prod-manage-prefix-btn" disabled={saving||!ready} onClick={()=>setManagePrefix(true)}>⚙ Manage Prefix</button><button type="button" className="prod-bulk-edit-btn prod-manage-suffix-btn" disabled={saving||!ready} onClick={()=>setManageSuffix(true)}>⚙ Manage Suffix</button>
+      </div>
+      {coverage&&<div className="prod-work-source-coverage" role="status">{activeSource.filename}: {coverage.covered}{activeSource.pageCount?` / ${activeSource.pageCount}`:''} distinct pages covered{coverage.incomplete?` · ${coverage.incomplete} incomplete range(s)`:''}{coverage.uncovered?` · ${coverage.uncovered} uncovered pages`:''}{coverage.overlap?' · Overlapping ranges: review page entries':''}{coverage.outOfRange?' · Range exceeds source page count':''}</div>}
+      {error&&<div className="prod-work-state" role="alert"><span className="error-text">{error}</span>{!ready&&<button type="button" className="btn-retry" onClick={()=>setRetry(n=>n+1)}>Try Again</button>}</div>}
+      <div ref={recordAreaRef} className="prod-work-table-wrap"><table className="prod-work-table" aria-label="Book section assignments"><thead><tr>{['S.No.','File Split','ISBN','File/Article','Start Page','End Page','Total Pages','Employee Assigned','Process','QC / VALID Employee','Task Creator','Assign Date','Due Date','Status','Create Task','Edit','Save','Delete'].map(h=><th key={h}>{h==='File Split'?<span className="prod-split-range-heading">{h}<button type="button" className="prod-split-range-trigger" title="Assign File Split by record range" aria-label="Assign File Split by record range" aria-haspopup="dialog" disabled={saving||!ready||!rows.length} onClick={()=>setRangeOpen(true)}><svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M3 3h2v5M3 8h4M3 12h4l-4 5h4M10 5h7M10 10h7M10 15h7"/></svg></button></span>:h}</th>)}</tr></thead>
+        <tbody>{rows.length===0&&<tr><td colSpan={18}>Use Add File or Bulk Import to create a Work Details record.</td></tr>}{rows.map((r,i)=>{
+          const disabled=saving||!ready;
+          const splitType=splitCategory(r.chapterArticleBatch), shortcut=recordSuffix(suffixCatalog,r.chapterArticleBatch,'chap');
+          const rowEmployee=id=>employeeName(id,r.employeeNames?.[id]||(id===r.employeeId?r.employeeName:''));
+          const rowProcess=id=>r.processNames?.[id]||(id===r.processId?r.processName:'')||processes.find(p=>String(p.id)===id)?.name||'—';
+          const qcEmployees=workQcEmployees(r,rowProcess,rowEmployee);
+          return <tr key={r.key}>
+            <td>{i+1}</td>
+            <td><div className="prod-work-chapter-cell"><FileSplitDropdown row={r} catalog={suffixCatalog} prefixes={prefixes} disabled={disabled} onSelect={(choice,numbering)=>{clearRowSuccess(r.key);setSaveAllSuccess(false);setError('');setMessage('');setRows(old=>old.map(x=>x.key===r.key?classifyWorkRow(x,choice,old,numbering):x));}}/><button type="button" className="prod-bulk-edit-btn prod-work-add-split" data-split={splitType} style={prefixStyle(prefixes,splitType)} title={shortcut.active===false?'This suffix is inactive':`Add ${r.chapterArticleBatch} below`} aria-label={`Add ${shortcut.prefix} below row ${i+1}`} disabled={disabled||!activeSplitPrefixes(prefixes).some(x=>x.code===splitType)||!r.chapterArticleBatch||shortcut.active===false||(splitType==='BDM'&&!splitCheckboxState(r.chapterArticleBatch).kind)} onClick={()=>add(shortcut,r.key)}>+</button></div></td>
+            <td title={r.isbn||''}><span className="prod-work-isbn-text">{r.isbn||'—'}</span></td>
+            <td title={r.sourceFileName?`Source: ${r.sourceFileName}`:r.pdfName||''}><ArticleNameCell row={r} disabled={disabled} onChange={value=>{setError('');setMessage('');clearRowSuccess(r.key);setSaveAllSuccess(false);setRows(prev=>prev.map(x=>x.key===r.key?(x.sourceFileId?{...x,pdfName:normalizePdfName(value)}:changeArticleBase(x,value,prev,!x.assignmentId,recordSuffix(suffixCatalog,x.chapterArticleBatch).numbering)):x));}}/></td>
+            <td><input className="inline-select prod-work-page-input" aria-label={`Start Page row ${i+1}`} placeholder={untouchedWholeBook(r)?'All':undefined} type="text" maxLength={48} value={r.startPage||''} disabled={disabled} onChange={e=>update(r.key,'startPage',e.target.value)}/></td>
+            <td><div className="prod-work-end-cell"><input className="inline-select prod-work-page-input" aria-label={`End Page row ${i+1}`} placeholder={untouchedWholeBook(r)?'All':undefined} type="text" maxLength={48} value={r.endPage||''} disabled={disabled} onChange={e=>update(r.key,'endPage',e.target.value)}/>{r.sourcePageCount&&!r.endPage&&(!r.startPage||plainPage(r.startPage))&&<button type="button" className="prod-work-icon" title="Use source file last page" disabled={disabled} onClick={()=>update(r.key,'endPage',String(r.sourcePageCount))}>↧</button>}</div></td>
+            <td title={r.sourceFileId&&!r.startPage&&!r.endPage&&pageTotals[i]!=null?'Source file page count':undefined}>{pageTotals[i]??'—'}</td>
+            <td><div className="employee-input-wrapper prod-work-employee-display"><input type="text" className="inline-employee-input" aria-label={`Assigned employees row ${i+1}`} readOnly value={workSelection(r.employeeIds,r.employeeId).map(rowEmployee).join(' | ')||'—'} /></div></td>
+            <td><div className="employee-input-wrapper prod-work-employee-display prod-work-process-display"><input type="text" className="inline-employee-input" aria-label={`Processes row ${i+1}`} readOnly value={workSelection(r.processIds,r.processId).map(rowProcess).join(' | ')||'—'} /></div></td>
+            <td><div className="employee-input-wrapper prod-work-employee-display"><input type="text" className="inline-employee-input" aria-label={`QC / VALID employees row ${i+1}`} readOnly value={qcEmployees||'—'} /></div></td>
+            <td><div className="employee-input-wrapper prod-work-employee-display prod-work-creator-display"><input type="text" className="inline-employee-input" aria-label={`Task creator row ${i+1}`} readOnly value={employeeName(r.taskCreatorId,r.taskCreatorName)} /></div></td>
+            <td>{fmtDate(r.assignedDate)||'—'}</td><td>{fmtDate(r.dueDate)||'—'}</td>
+            <td><select className={`inline-select prod-work-status ${workStatusClass(r.status)}`} aria-label={`Status for work details row ${i+1}`} value={r.status||''} disabled={disabled} onChange={e=>update(r.key,'status',e.target.value)}>{workStatusOptions(r.status).map(([value,label,unavailable])=><option key={value} value={value} disabled={unavailable}>{label}</option>)}</select>{r.groupConflict&&!r.pendingTaskChanges&&<small title="Linked assignments changed in Tasks. Local editing is allowed; task updates require review.">Review Tasks</small>}</td>
+            <td><div className="prod-work-task-actions">
+              <button type="button" className="prod-bulk-edit-btn prod-work-create-task" data-created={r.taskCreated&&!r.pendingTaskChanges?'true':'false'}
+                disabled={saving||!ready||changes.length>0||!r.assignmentId||workTaskUpdateBlocked(r)||(r.taskCreated&&!r.pendingTaskChanges)}
+                title={workTaskUpdateBlocked(r)?'Local edits are saved. Review protected or changed allocations in Task Management.':r.taskCreated&&!r.pendingTaskChanges?'Already sent to Task Management':changes.length?'Save unsaved edits first':'Send the saved allocation to Task Management'}
+                onClick={()=>{if(r.taskCreated)sendTask(r);else{if(!r.chapterArticleBatch||!r.startPage||!r.endPage||optionalWorkIssue(r,job.pageCount)){setError('Select File Split and enter a valid Start and End Page before creating tasks.');return;}setError('');openTaskForm({...r,assignedDate:r.assignedDate||localWorkDate(),status:r.status||'Pending'});}}}>{workTaskAction(r)}</button>
+              {r.pendingTaskChanges&&<button type="button" className="prod-work-icon" disabled={saving||changes.length>0} title="Discard pending task changes" aria-label={`Discard pending task changes row ${i+1}`} onClick={()=>sendTask(r,true)}>↶</button>}
+              {r.pendingTaskChanges&&workTaskUpdateBlocked(r)&&<small>Saved locally · Review Tasks</small>}
+            </div></td>
+            <td><button type="button" className="prod-work-icon" title="Edit work details" aria-label={`Edit work details row ${i+1}`} disabled={saving||!ready} onClick={()=>{setError('');setModal({row:{...r},isNew:false});}}>✏️</button></td>
+            <td className="actions-col"><ProductionRowSave isSaving={savingKeys.includes(r.key)} isSuccess={!!successRows[r.key]} isModified={dirty(r)} busy={disabled} label={`Save work details row ${i+1}`} onSave={()=>saveRecord(r)}/></td>
+            <td><button type="button" className="prod-work-icon" title={r.taskCreated?'Remove Work Details only; keep linked tasks and history':'Delete allocation'} aria-label={`Delete allocation row ${i+1}`} disabled={disabled} onClick={()=>remove(r)}>🗑️</button></td>
+          </tr>;
+        })}</tbody><tfoot><tr><td colSpan={6} className="prod-work-total-label">Total Page Count</td><td className="prod-work-total-number" aria-label="Total Page Count">{combinedPages}</td><td colSpan={11}></td></tr></tfoot></table></div>
+      <div className="prod-work-toolbar"><label className="prod-final-status"><span>File Status</span><select aria-label="File Status" className={`inline-select qc-status-pill qc-sp-${finalStatus.toLowerCase()}`} value={finalStatus} disabled={saving||!ready} onChange={e=>{setFinalStatus(e.target.value);setSaveAllSuccess(false);}}>{QC_STATUS_OPTIONS.map(x=><option key={x} value={x}>{x}</option>)}</select></label><span className="prod-work-meta" role="status">{saving?'Saving...':message|| (changes.length?`${changes.length} unsaved change(s)`:'')}</span><span className="prod-work-meta">{rows.length} records</span>{(changes.length>0||finalDirty)&&<button type="button" className="prod-bulk-deselect-btn" disabled={saving} onClick={()=>{setRows(Object.values(original));setFinalStatus(savedFinalStatus);setError('');setMessage('');}}>Cancel Changes</button>}<ProductionRowSave isSaving={savingAll} isSuccess={saveAllSuccess&&!changes.length&&!finalDirty} isModified={changes.length>0||finalDirty} busy={saving||!ready} label="Save All Work Details" buttonText="Save All" onSave={saveAll}/><button type="button" className="prod-bulk-edit-btn prod-work-report-btn" disabled={saving||!ready} onClick={()=>setReportOpen(true)}>📥 Save Report</button><button type="button" className="prod-bulk-edit-btn prod-work-delete-all" disabled={saving||!ready||!rows.length} onClick={()=>setDeleteAllOpen(true)}>🗑️ Delete All</button></div>
+    </>}
+    {sourceModal&&createPortal(<div className="modal-overlay prod-work-modal-overlay"><div className="tm-modal prod-work-modal" role="dialog" aria-modal="true" aria-label={sourceModal==='single'?'Add Source File':'Bulk Import Source Files'}>
+      <div className="tm-modal-header"><h2 className="tm-modal-title">{sourceModal==='single'?'Add Source File':'Bulk Import Source Files'}</h2><button type="button" className="tm-modal-close" disabled={saving||!!pdfProgress} onClick={closeSourceModal}>✕</button></div>
+      <div className="tm-modal-body">
+        <div className="prod-source-mode" role="group" aria-label="Source import method">
+          <button type="button" aria-pressed={sourceMode==='manual'} disabled={saving||!!pdfProgress} onClick={()=>{setSourceMode('manual');setError('');}}>{sourceModal==='single'?'Manual Entry':'Paste Filenames'}</button>
+          <button type="button" aria-pressed={sourceMode==='pdf'} disabled={saving||!!pdfProgress} onClick={()=>{setSourceMode('pdf');setError('');}}>{sourceModal==='single'?'Select PDF':'Select PDF Files'}</button>
+        </div>
+        {sourceMode==='manual'?(sourceModal==='single'?<>
+          <label><span className="tm-field-label">Filename</span><input className="tm-form-input" value={sourceText} disabled={saving} onChange={e=>{setSourceText(e.target.value);setError('');}} placeholder="Chapter01.pdf"/></label>
+          <label><span className="tm-field-label">Total Pages (optional)</span><input className="tm-form-input" type="number" min="1" step="1" value={sourcePages} disabled={saving} onChange={e=>{setSourcePages(e.target.value);setError('');}} placeholder="25"/></label>
+          <p className="prod-bulk-hint">Enter the filename and page count separately, or enter filename followed by a space and the page count (e.g. Chapter01.pdf 25). Quote a filename ending in a space and digits when no page count is supplied.</p>
+        </>:<>
+          <label><span className="tm-field-label">Paste filenames, one per line</span><textarea className="tm-form-input prod-source-paste" rows={8} value={sourceText} disabled={saving} onChange={e=>{setSourceText(e.target.value);setError('');}} placeholder={'Prelims 20\nChapter01 80'}/></label>
+          <p className="prod-bulk-hint">Optional page count: separate with a space, comma or tab (two Excel columns). For a filename ending in a space and digits with no page count, use quotes, e.g. &quot;Chapter 02&quot;.</p>
+        </>):<>
+          <div className="prod-pdf-dropzone" onDragOver={e=>{e.preventDefault();e.dataTransfer.dropEffect=saving||pdfProgress?'none':'copy';}} onDrop={e=>{e.preventDefault();if(!saving&&!pdfProgress)selectSourcePdfs(e.dataTransfer.files);}}>
+            <strong>{sourceModal==='single'?'Drag and drop a PDF':'Drag and drop PDF files'}</strong>
+            <span className="prod-bulk-hint">Page counts are read on this computer. PDF contents are never uploaded.</span>
+            <input ref={pdfInputRef} type="file" accept=".pdf,application/pdf" multiple={sourceModal==='bulk'} hidden disabled={saving||!!pdfProgress} onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';selectSourcePdfs(files);}}/>
+            <button type="button" className="prod-bulk-edit-btn prod-source-add-btn" disabled={saving||!!pdfProgress} onClick={()=>pdfInputRef.current?.click()}>{sourceModal==='single'?'Browse PDF':'Browse PDF Files'}</button>
+            {pdfProgress&&<span role="status" className="prod-pdf-progress">Reading PDFs: {pdfProgress.done} / {pdfProgress.total}</span>}
+            {!pdfProgress&&selectedPdfs.length>0&&<span className="prod-bulk-hint">Select again to replace the current selection.</span>}
+          </div>
+          {sourceModal==='single'&&selectedPdfs.length===1&&!selectedPdfs[0].error&&<div className="tm-two-col"><label><span className="tm-field-label">Filename</span><input className="tm-form-input" readOnly value={selectedPdfs[0].filename}/></label><label><span className="tm-field-label">Total Pages</span><input className="tm-form-input" readOnly value={selectedPdfs[0].pageCount}/></label></div>}
+        </>}
+        {(sourceMode==='pdf'?selectedPdfs.length>0:sourcePreview.entries.length>0)&&<div className="prod-source-count-preview"><div className="prod-source-count-scroll"><table aria-label="Source import preview"><thead><tr><th>Filename</th><th>Total Pages</th>{sourceMode==='pdf'&&<th>Status / Remove</th>}</tr></thead><tbody>
+          {(sourceMode==='pdf'?selectedPdfs:sourcePreview.entries).map((entry,i)=><tr key={i}><td title={entry.filename}>{entry.filename}</td><td>{entry.error?<input className="tm-form-input" type="number" min="1" step="1" placeholder="Count + Enter" aria-label={`Page count for ${entry.filename}`} disabled={saving||!!pdfProgress} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur();}}} onBlur={e=>{const value=e.target.value;try{const parsed=sourceImportEntry(entry.filename,value);if(parsed.pageCount)setSelectedPdfs(old=>old.map((x,j)=>j===i?{...parsed,error:'',manual:true}:x));setError('');}catch(err){setError(err.message);}}}/>:entry.pageCount??'—'}</td>{sourceMode==='pdf'&&<td><div className="prod-source-preview-actions"><span className={entry.error?'prod-pdf-error':'prod-pdf-success'} title={entry.error||''}>{entry.error|| (entry.manual?'Manual':'Detected')}</span><button type="button" disabled={saving||!!pdfProgress} className="prod-work-icon" title="Remove PDF" aria-label={`Remove ${entry.filename}`} onClick={()=>{setSelectedPdfs(old=>old.filter((_,j)=>j!==i));setError('');}}>✕</button></div></td>}</tr>)}
+        </tbody></table></div><div className="prod-source-count-total"><span>{sourceMode==='pdf'?selectedPdfs.length:sourcePreview.entries.length} file(s){sourceMode==='pdf'&&selectedPdfs.some(x=>x.error)?' · Unreadable files excluded from count':''}</span><strong>Total Page Count: {sourcePreviewTotal}</strong></div></div>}
+        {sourceModal==='bulk'&&<><div className="tm-two-col"><label><span className="tm-field-label">Apply File Split to All Files</span><select className="tm-form-select" disabled={saving||!!pdfProgress} value={bulkPrefix} onChange={e=>{setBulkPrefix(e.target.value);setBulkSuffix('');}}><option value="">None</option>{activeSplitPrefixes(prefixes).map(x=><option key={x.code} value={x.code}>{x.code}</option>)}</select></label><label><span className="tm-field-label">Suffix (optional)</span><select className="tm-form-select" disabled={!bulkPrefix||saving||!!pdfProgress} value={bulkSuffix} onChange={e=>setBulkSuffix(e.target.value)}><option value="">No suffix</option>{visibleSplitSuffixes(suffixCatalog,bulkPrefix).map(x=><option key={x.id} value={x.code}>{x.name}</option>)}</select></label></div><p className="prod-bulk-hint">Classification applies only to new records and can be changed individually.</p></>}
+        <p className="prod-bulk-hint">Only filenames and page counts are saved. Start and End Page remain blank for new files.</p>
+        {(error||sourcePreview.error)&&<div className="tm-form-error" role="alert">{error||sourcePreview.error}</div>}
+      </div>
+      <div className="tm-modal-footer"><button type="button" className="btn-cancel" disabled={saving||!!pdfProgress} onClick={closeSourceModal}>Cancel</button><button type="button" className="btn-create-task" disabled={saving||!!pdfProgress||!!sourcePreview.error||!sourcePreview.entries.length||(sourceMode==='pdf'&&selectedPdfs.some(x=>x.error))} onClick={registerSources}>{saving?'Saving...':sourceModal==='bulk'?'Import Files':'Add File'}</button></div>
+    </div></div>,document.body)}
+    {sourceDelete?.all&&createPortal(<BulkReconfirmDeleteProductionModal selectedIds={sourceDelete.ids} selectedCount={sourceDelete.ids.length} sourceFiles onClose={()=>{if(!inFlight.current)setSourceDelete(null);}} onDelete={deleteSources}/>,document.body)}
+    {sourceDelete&&!sourceDelete.all&&<WorkDetailsDeleteModal sourceFile row={{pdfName:sourceDelete.file.filename}} saving={saving} error={error} onClose={()=>{if(!inFlight.current){setSourceDelete(null);setError('');}}} onDelete={confirmSourceRemove}/>}
+    {rangeOpen&&<WorkSplitRangeModal rows={rows} prefixes={prefixes} catalog={suffixCatalog} isProtected={r=>!!r.taskCreated||!!locked(r)} onClose={()=>setRangeOpen(false)} onApply={plan=>{if(inFlight.current||!ready)return;plan.changedKeys.forEach(clearRowSuccess);setRows(plan.rows);setSaveAllSuccess(false);setError('');setMessage(`${plan.changedKeys.length} record(s) classified. Save All to persist changes.`);setRangeOpen(false);}}/>}
+    {reportOpen&&<WorkDetailsReportModal jobId={job.id} unsaved={changes.length>0||finalDirty} onClose={()=>setReportOpen(false)}/>}
+    {deleteAllOpen&&createPortal(<BulkReconfirmDeleteProductionModal selectedCount={rows.length} workDetails onClose={()=>{if(!inFlight.current)setDeleteAllOpen(false);}} onDelete={confirmDeleteAll}/>,document.body)}
+    {managePrefix&&<ManagePrefixModal catalog={prefixes} onChange={async list=>{setPrefixes(list);setSuffixCatalog(await apiCall('/jobs/production/work-details/suffixes'));}} onClose={()=>setManagePrefix(false)}/>}
+    {manageSuffix&&<ManageSuffixModal catalog={suffixCatalog} prefixes={prefixes.filter(x=>!x.deleted)} onChange={setSuffixCatalog} onClose={()=>setManageSuffix(false)}/>}
+    {deleteRow&&<WorkDetailsDeleteModal row={deleteRow} saving={saving} error={error} onClose={()=>{if(!inFlight.current){setDeleteRow(null);setError('');}}} onDelete={confirmRemove}/>}
+    {modal?.allocate&&taskLookups&&createPortal(<TaskModal mode="add" productionJob={job} task={{projectId:job.projectId,jobs:[{id:job.id}],processIds:workSelection(modal.row.processIds,modal.row.processId),employees:workSelection(modal.row.employeeIds,modal.row.employeeId).map(id=>({id})),title:'',description:modal.row.pdfName||modal.row.chapterArticleBatch,status:({Pending:'PENDING','In Progress':'WIP',Completed:'FINISH'})[modal.row.status]||'PENDING',date:modal.row.assignedDate,dueDate:modal.row.dueDate||'',estimateHours:'0.0',pages:`${modal.row.startPage} - ${modal.row.endPage}`,chapter:modal.row.chapterArticleBatch,assignedById:modal.row.taskCreatorId||null,totalPages:job.pageCount,complexity:job.complexity||'',serverPath:''}} {...taskLookups} employees={employees} processes={processes} onClose={()=>{if(!inFlight.current){setModal(null);setError('');}}} onSave={saveOriginalTask}/>,document.body)}
+    {modal&&!modal.allocate&&<WorkDetailsModal draft={modal.row} allocate={!!modal.allocate} job={job} employees={employees} processes={processes} saving={saving} error={error} update={(field,value)=>{setError('');setModal(m=>({...m,row:field==='articleBase'?changeArticleBase(m.row,value,rows,m.isNew||!m.row.assignmentId,recordSuffix(suffixCatalog,m.row.chapterArticleBatch).numbering):{...m.row,[field]:value,...(field==='employeeIds'?{employeeId:value[0]||''}:field==='processIds'?{processId:value[0]||''}:{}),...((field==='startPage'||field==='endPage')?{rangeEdited:true}:{})}}));}} close={()=>{if(!inFlight.current){setModal(null);setError('');}}} save={saveModal} applyToRow={applyModalToRow}/>}
+  </section>;
+};
+
 const Production = () => {
   // Lists
   const [projects, setProjects] = useState([]);
@@ -309,6 +1500,46 @@ const Production = () => {
   const canDelete = isAdmin || _perms.includes('jobs.delete');
   const topScrollRef = React.useRef(null);
   const bottomScrollRef = React.useRef(null);
+  const [expandedJobId, setExpandedJobId] = useState(null);
+  const visibleJobs = visibleProductionJobs(jobs, expandedJobId);
+  const [scrollTarget, setScrollTarget] = useState(null);
+  const jobRowRefs = React.useRef(new Map());
+  const scrollSpacerRef = React.useRef(null);
+  const workDetailsDirty = React.useRef(false);
+  const refreshWorkJob = async (id, code) => {
+    try {
+      const data = await apiCall(`/jobs/production/search?${new URLSearchParams({jobIdCode:code, page:0, size:100})}`);
+      const updated = (data.content || []).find(j => j.id === id);
+      if (updated) setJobs(prev => prev.map(j => j.id === id ? {...j, ...updated} : j));
+    } catch (err) { console.warn('Allocation saved; could not refresh production summary:', err.message); }
+  };
+
+  const updateFinalStatusJob=updated=>{
+    setJobs(prev=>prev.map(j=>j.id===updated.id?{...j,...updated}:j));
+    setEdits(prev=>{if(!prev[updated.id])return prev;const next={...prev},row={...next[updated.id]};delete row.qcStatus;if(updated.qcStatus==='UPLOADED')delete row.processStatus;else delete row.endDate;if(Object.keys(row).length)next[updated.id]=row;else delete next[updated.id];return next;});
+  };
+  const canCloseWorkDetails = useCallback(() => {
+    if (workDetailsDirty.current === 'saving') return false;
+    return !workDetailsDirty.current || window.confirm('Discard unsaved Work Details changes?');
+  }, []);
+  const toggleWorkDetails = (id) => {
+    if (!canCloseWorkDetails()) return;
+    const opening = expandedJobId !== id;
+    setExpandedJobId(opening ? id : null);
+    setScrollTarget({ id, smooth: opening });
+  };
+
+  useLayoutEffect(() => {
+    if (!scrollTarget || loading) return;
+    if (expandedJobId != null) {
+      if (scrollSpacerRef.current) scrollSpacerRef.current.style.height = '0px';
+      if (bottomScrollRef.current) bottomScrollRef.current.scrollTop = 0;
+    } else {
+      alignProductionRow(bottomScrollRef.current, jobRowRefs.current.get(scrollTarget.id),
+        scrollSpacerRef.current, false);
+    }
+  }, [scrollTarget, loading, expandedJobId]);
+
 
   // ── Load dropdown reference data ─────────────────────────────────────
   const loadDropdowns = useCallback(async () => {
@@ -335,9 +1566,12 @@ const Production = () => {
 
   // ── Load production jobs ──────────────────────────────────────────
   const loadProductionJobs = useCallback(async (pageNum = 0, size = pageSize) => {
+    if (!canCloseWorkDetails()) return;
     try {
       setLoading(true);
       setError('');
+      setExpandedJobId(null);
+      setScrollTarget(null);
 
       const params = new URLSearchParams({
         page: pageNum,
@@ -366,7 +1600,7 @@ const Production = () => {
     } finally {
       setLoading(false);
     }
-  }, [filters, pageSize]);
+  }, [filters, pageSize, canCloseWorkDetails]);
 
   // Debounced auto-search when filters change
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -386,13 +1620,16 @@ const Production = () => {
     const topEl = topScrollRef.current;
     const bottomEl = bottomScrollRef.current;
     if (!topEl || !bottomEl) return;
-    const ro = new ResizeObserver(() => {
+    const syncWidth = () => {
+      bottomEl.style.setProperty('--prod-viewport-width', `${bottomEl.clientWidth}px`);
       const fc = bottomEl.firstElementChild;
       if (fc) {
         const id = topEl.firstElementChild;
         if (id) id.style.width = `${fc.offsetWidth}px`;
       }
-    });
+    };
+    syncWidth();
+    const ro = new ResizeObserver(syncWidth);
     ro.observe(bottomEl);
     let syncT = false, syncB = false;
     const onTop = () => { if (!syncB) { syncT = true; bottomEl.scrollLeft = topEl.scrollLeft; syncT = false; } };
@@ -404,7 +1641,7 @@ const Production = () => {
       topEl.removeEventListener('scroll', onTop);
       bottomEl.removeEventListener('scroll', onBottom);
     };
-  }, [jobs]);
+  }, [jobs, expandedJobId]);
 
   // ── Search & Reset Handlers ───────────────────────────────────────
   const handleSearch = (e) => {
@@ -492,11 +1729,11 @@ const Production = () => {
       refType: rowEdits.hasOwnProperty('refType') ? rowEdits.refType : (job.referenceType || ''),
       startMonth: rowEdits.hasOwnProperty('startMonth') ? rowEdits.startMonth : job.startMonth,
       employees: rowEdits.hasOwnProperty('employees')
-        ? rowEdits.employees.split(',').map(s => s.trim()).filter(Boolean)
-        : (job.employees || []),
+        ? rowEdits.employees.split(/[,|]/).map(s => s.trim()).filter(Boolean)
+        : undefined,
       qcEmployees: rowEdits.hasOwnProperty('qcEmployees')
         ? rowEdits.qcEmployees.split(/[,|]/).map(s => s.trim()).filter(Boolean)
-        : (job.qcEmployees || []),
+        : undefined,
     };
 
     setSavingRows(prev => ({ ...prev, [jobId]: true }));
@@ -537,15 +1774,6 @@ const Production = () => {
     return `qc-status-pill qc-sp-${status.toLowerCase()}`;
   };
 
-  const getProjectBadgeClass = (projectName) => {
-    if (!projectName) return 'proj-badge-default';
-    let hash = 0;
-    for (let i = 0; i < projectName.length; i++) {
-      hash = projectName.charCodeAt(i) + ((hash << 5) - hash);
-    }
-    const index = Math.abs(hash) % 8;
-    return `proj-badge proj-badge-${index}`;
-  };
 
   // ── Bulk selection handlers ─────────────────────────────────────────
   const toggleRow = id => setSelectedIds(prev => {
@@ -881,7 +2109,7 @@ const Production = () => {
         ) : (
           <>
             {/* Bulk toolbar */}
-            {selectedIds.size > 0 && (
+            {expandedJobId == null && selectedIds.size > 0 && (
               <div className="prod-table-topbar">
                 <div className="prod-bulk-toolbar">
                   <span className="prod-bulk-count">✅ {selectedIds.size} selected</span>
@@ -920,7 +2148,7 @@ const Production = () => {
             <div className="double-scroll-top" ref={topScrollRef}>
               <div className="double-scroll-top-inner" />
             </div>
-            <div className="table-wrapper" ref={bottomScrollRef} style={{ flex: 1, overflowY: 'auto' }}>
+            <div className="table-wrapper prod-work-scroll" ref={bottomScrollRef} style={{ flex: 1, overflowY: 'auto' }}>
               <table className="production-table">
                 <thead>
                   <tr>
@@ -929,6 +2157,7 @@ const Production = () => {
                         type="checkbox"
                         className="prod-row-checkbox"
                         checked={jobs.length > 0 && selectedIds.size === jobs.length}
+                        disabled={expandedJobId != null}
                         onChange={toggleAll}
                         title="Select all on this page"
                       />
@@ -956,7 +2185,7 @@ const Production = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {jobs.map((job) => {
+                  {visibleJobs.map((job) => {
                     const rowEdits = edits[job.id] || {};
                     const isSaving = savingRows[job.id] || false;
                     const isSuccess = successRows[job.id] || false;
@@ -986,12 +2215,14 @@ const Production = () => {
                       : (job.qcEmployees ? job.qcEmployees.join(' | ') : '');
 
                     return (
-                      <tr key={job.id} className={`${isModified ? 'modified-row' : ''} ${selectedIds.has(job.id) ? 'prod-row-selected' : ''}`}>
+                      <React.Fragment key={job.id}>
+                      <tr ref={node => { if (node) jobRowRefs.current.set(job.id, node); else jobRowRefs.current.delete(job.id); }} className={`${isModified ? 'modified-row' : ''} ${selectedIds.has(job.id) ? 'prod-row-selected' : ''}`}>
                         <td className="prod-td-check">
                           <input
                             type="checkbox"
                             className="prod-row-checkbox"
                             checked={selectedIds.has(job.id)}
+                            disabled={expandedJobId != null}
                             onChange={() => toggleRow(job.id)}
                           />
                         </td>
@@ -1026,6 +2257,14 @@ const Production = () => {
                           {fmtDate(job.receiveDate)}
                         </td>
                         <td className="job-code-col">
+                          <button type="button" className="prod-work-toggle"
+                            aria-expanded={expandedJobId === job.id}
+                            aria-controls={expandedJobId === job.id ? `production-work-${job.id}` : undefined}
+                            aria-label={`${expandedJobId === job.id ? 'Collapse' : 'Expand'} work details for ${job.jobIdCode}`}
+                            title={`${expandedJobId === job.id ? 'Hide' : 'Show'} work details`}
+                            onClick={() => toggleWorkDetails(job.id)}>
+                            <span aria-hidden="true">{expandedJobId === job.id ? '▼' : '▶'}</span>
+                          </button>
                           <strong>{job.jobIdCode}</strong>
                         </td>
                         <td className="isbn-col">
@@ -1132,25 +2371,21 @@ const Production = () => {
                           {calculateNoOfDays(currentStartMonth, currentEndDate)}
                         </td>
                         <td className="actions-col">
-                          {isSaving ? (
-                            <span className="row-spinner" />
-                          ) : isSuccess ? (
-                            <span className="save-success-icon" title="Saved Successfully">✅</span>
-                          ) : (
-                            <button
-                              className="btn-save-row"
-                              disabled={!isModified}
-                              onClick={() => handleSaveRow(job.id)}
-                              title="Save Changes"
-                            >
-                              💾 Save
-                            </button>
-                          )}
+                          <ProductionRowSave isSaving={isSaving} isSuccess={isSuccess} isModified={isModified} onSave={()=>handleSaveRow(job.id)}/>
                         </td>
                       </tr>
+                      {expandedJobId === job.id && (
+                        <tr className="prod-work-detail-row">
+                          <td colSpan={21}><ProductionWorkDetails job={job} onSaved={refreshWorkJob} onFinalStatusSaved={updateFinalStatusJob} dirtyRef={workDetailsDirty} /></td>
+                        </tr>
+                      )}
+                      </React.Fragment>
                     );
                   })}
                 </tbody>
+                <tfoot aria-hidden="true" className="prod-work-scroll-footer">
+                  <tr><td colSpan={21}><div ref={scrollSpacerRef} /></td></tr>
+                </tfoot>
               </table>
             </div>
 

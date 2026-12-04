@@ -53,6 +53,7 @@ public class JobService {
     private final TaskJobAssignmentRepository taskJobAssignmentRepository;
     private final TaskRepository taskRepository;
     private final WorkflowRepository workflowRepository;
+    private final ProductionDraftStore productionDraftStore;
 
     private List<String> toSafeList(List<String> list) {
         return (list == null || list.isEmpty()) ? List.of("__ALL__") : list;
@@ -704,6 +705,10 @@ public class JobService {
                 .filter(tja -> tja != null && tja.getJob() != null)
                 .collect(Collectors.groupingBy(tja -> tja.getJob().getId()));
 
+        Map<UUID, List<ProductionDraftStore.EmployeeSelection>> selectionsByJob =
+                productionDraftStore.listEmployeeSelections(jobIds).stream()
+                        .collect(Collectors.groupingBy(ProductionDraftStore.EmployeeSelection::jobId));
+
         List<UUID> projectIds = jobs.getContent().stream()
                 .map(j -> j.getProject() != null ? j.getProject().getId() : null)
                 .filter(Objects::nonNull)
@@ -714,30 +719,8 @@ public class JobService {
         return jobs.map(job -> {
             List<TaskJobAssignment> jobAssignments = assignmentsByJobId.getOrDefault(job.getId(), List.of());
 
-            // Get unique employees assigned to tasks
-            List<String> employees = jobAssignments.stream()
-                    .map(TaskJobAssignment::getTask)
-                    .flatMap(task -> task.getEmployeeAssignments().stream())
-                    .filter(tea -> tea != null && tea.getUser() != null)
-                    .map(tea -> tea.getUser().getEmployeeProfile() != null
-                            ? tea.getUser().getEmployeeProfile().getFullName()
-                            : tea.getUser().getUserCode())
-                    .distinct()
-                    .collect(Collectors.toList());
-
-            // Get employees assigned to tasks where process name matches QC or Valid
-            List<String> qcTaskEmployees = jobAssignments.stream()
-                    .filter(tja -> tja.getTask() != null
-                            && tja.getTask().getProcess() != null
-                            && tja.getTask().getProcess().getName() != null
-                            && tja.getTask().getProcess().getName().matches("(?i).*(qc|valid).*"))
-                    .flatMap(tja -> tja.getTask().getEmployeeAssignments().stream())
-                    .filter(tea -> tea != null && tea.getUser() != null)
-                    .map(tea -> tea.getUser().getEmployeeProfile() != null
-                            ? tea.getUser().getEmployeeProfile().getFullName()
-                            : tea.getUser().getUserCode())
-                    .distinct()
-                    .collect(Collectors.toList());
+            EmployeeSummary summary = summarizeProductionEmployees(job, jobAssignments,
+                    selectionsByJob.getOrDefault(job.getId(), List.of()));
 
             // Earliest assigned date of tasks
             LocalDate productionStartDate = jobAssignments.stream()
@@ -751,9 +734,63 @@ public class JobService {
                     job.getProject() != null ? job.getProject().getId() : null,
                     List.of());
 
-            return toResponse(job, getCombinedEmployees(job, employees), getCombinedQcEmployees(job, qcTaskEmployees),
+            return toResponse(job, summary.employees(), summary.qcEmployees(),
                     productionStartDate, processes);
         });
+    }
+
+    // ─────────────────────────────────────────────
+    // READ PRODUCTION WORK DETAILS
+    // ─────────────────────────────────────────────
+    @Transactional(readOnly = true)
+    public List<ProductionWorkDetailResponse> getProductionWorkDetails(UUID id) {
+        findJob(id);
+        return taskJobAssignmentRepository.findAssignmentsByJobIds(List.of(id)).stream()
+                .filter(link -> link != null && link.getTask() != null)
+                .flatMap(link -> {
+                    Task task = link.getTask();
+                    // Page ranges and progress are stored at task/employee level, not job level.
+                    boolean multiJob = task.getJobAssignments().size() > 1;
+                    boolean sharedAssignment = task.getEmployeeAssignments().size() > 1;
+                    return task.getEmployeeAssignments().stream()
+                            .filter(assignment -> assignment != null && assignment.getUser() != null)
+                            .map(assignment -> {
+                                User user = assignment.getUser();
+                                String name = user.getEmployeeProfile() != null
+                                        ? user.getEmployeeProfile().getFullName() : user.getUserCode();
+                                return ProductionWorkDetailResponse.builder()
+                                        .taskId(task.getId())
+                                        .assignmentId(assignment.getId())
+                                        .employeeId(user.getId())
+                                        .taskCreatorId(task.getAssignedBy() == null ? null : task.getAssignedBy().getId())
+                                        .taskCreatorName(task.getAssignedBy() == null ? null : (task.getAssignedBy().getEmployeeProfile() != null && task.getAssignedBy().getEmployeeProfile().getFullName() != null ? task.getAssignedBy().getEmployeeProfile().getFullName() : task.getAssignedBy().getUserCode()))
+                                        .processId(task.getProcess() != null ? task.getProcess().getId() : null)
+                                        .dueDate(task.getDueDate())
+                                        .completedDate(assignment.getCompletedDate())
+                                        .completedPageRange(assignment.getCompletedPageRange())
+                                        .remarks(assignment.getProductionRemarks())
+                                        .employeeName(name != null && !name.isBlank() ? name : user.getUserCode())
+                                        .processName(task.getProcess() != null ? task.getProcess().getName() : null)
+                                        .chapterArticleBatch(task.getChapterArticleBatch())
+                                        .isbn(assignment.getProductionIsbn())
+                                        .assignedPagesStr(task.getAssignedPagesStr())
+                                        .assignedPages(assignment.getAssignedPages())
+                                        .pagesCompleted(assignment.getPagesCompleted())
+                                        .status(assignment.getStatus())
+                                        .assignedDate(task.getAssignedDate())
+                                        .multiJob(multiJob)
+                                        .sharedAssignment(sharedAssignment)
+                                        .build();
+                            });
+                })
+                .sorted(Comparator.comparing(ProductionWorkDetailResponse::getAssignedDate,
+                                Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(ProductionWorkDetailResponse::getProcessName,
+                                Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER))
+                        .thenComparing(ProductionWorkDetailResponse::getEmployeeName,
+                                Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER))
+                        .thenComparing(ProductionWorkDetailResponse::getAssignmentId))
+                .collect(Collectors.toList());
     }
 
     // ─────────────────────────────────────────────
@@ -825,28 +862,8 @@ public class JobService {
         // Fetch task-job assignments for this job to compute employees and start date
         List<TaskJobAssignment> assignments = taskJobAssignmentRepository.findAssignmentsByJobIds(List.of(job.getId()));
 
-        List<String> employees = assignments.stream()
-                .map(TaskJobAssignment::getTask)
-                .flatMap(task -> task.getEmployeeAssignments().stream())
-                .filter(tea -> tea != null && tea.getUser() != null)
-                .map(tea -> tea.getUser().getEmployeeProfile() != null
-                        ? tea.getUser().getEmployeeProfile().getFullName()
-                        : tea.getUser().getUserCode())
-                .distinct()
-                .collect(Collectors.toList());
-
-        List<String> qcTaskEmployees = assignments.stream()
-                .filter(tja -> tja.getTask() != null
-                        && tja.getTask().getProcess() != null
-                        && tja.getTask().getProcess().getName() != null
-                        && tja.getTask().getProcess().getName().matches("(?i).*(qc|valid).*"))
-                .flatMap(tja -> tja.getTask().getEmployeeAssignments().stream())
-                .filter(tea -> tea != null && tea.getUser() != null)
-                .map(tea -> tea.getUser().getEmployeeProfile() != null
-                        ? tea.getUser().getEmployeeProfile().getFullName()
-                        : tea.getUser().getUserCode())
-                .distinct()
-                .collect(Collectors.toList());
+        EmployeeSummary summary = summarizeProductionEmployees(job, assignments,
+                productionDraftStore.listEmployeeSelections(List.of(job.getId())));
 
         LocalDate productionStartDate = assignments.stream()
                 .map(TaskJobAssignment::getTask)
@@ -860,7 +877,7 @@ public class JobService {
             processes = taskRepository.findProcessNamesByProjectId(job.getProject().getId());
         }
 
-        return toResponse(job, getCombinedEmployees(job, employees), getCombinedQcEmployees(job, qcTaskEmployees),
+        return toResponse(job, summary.employees(), summary.qcEmployees(),
                 productionStartDate, processes);
     }
 
@@ -1004,6 +1021,49 @@ public class JobService {
         return jobRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Job", "id", id));
+    }
+
+    private record EmployeeSummary(List<String> employees, List<String> qcEmployees) {}
+
+    static boolean isQcProductionProcess(String name) {
+        return name != null && name.matches("(?i).*(qc|valid|\\bprocess\\b).*");
+    }
+
+    private static void addEmployeeName(Map<String, String> names, String name) {
+        if (name != null && !name.isBlank()) {
+            String clean = name.trim();
+            names.putIfAbsent(clean.toLowerCase(Locale.ROOT), clean);
+        }
+    }
+
+    private EmployeeSummary summarizeProductionEmployees(Job job, List<TaskJobAssignment> assignments,
+            List<ProductionDraftStore.EmployeeSelection> selections) {
+        Map<String, String> employees = new LinkedHashMap<>();
+        Map<String, String> qcEmployees = new LinkedHashMap<>();
+        // Include all live assignments, including tasks created outside Production.
+        for (TaskJobAssignment link : assignments) {
+            Task task = link.getTask();
+            if (task == null || task.getEmployeeAssignments() == null) continue;
+            boolean qc = task.getProcess() != null && isQcProductionProcess(task.getProcess().getName());
+            for (var assignment : task.getEmployeeAssignments()) {
+                if (assignment == null || assignment.getUser() == null) continue;
+                User user = assignment.getUser();
+                String name = user.getEmployeeProfile() == null ? null : user.getEmployeeProfile().getFullName();
+                if (name == null || name.isBlank()) name = user.getUserCode();
+                addEmployeeName(employees, name);
+                if (qc) addEmployeeName(qcEmployees, name);
+            }
+        }
+        // Also include saved, not-yet-executable split selections for this book only.
+        for (var selection : selections) {
+            if (!Objects.equals(job.getId(), selection.jobId())) continue;
+            addEmployeeName(employees, selection.employeeName());
+            if (isQcProductionProcess(selection.processName())) addEmployeeName(qcEmployees, selection.employeeName());
+        }
+        // Keep the original manually entered names without persisting derived names.
+        getCombinedEmployees(job, List.of()).forEach(name -> addEmployeeName(employees, name));
+        getCombinedQcEmployees(job, List.of()).forEach(name -> addEmployeeName(qcEmployees, name));
+        return new EmployeeSummary(new ArrayList<>(employees.values()), new ArrayList<>(qcEmployees.values()));
     }
 
     private List<String> getCombinedEmployees(Job job, List<String> taskEmployees) {

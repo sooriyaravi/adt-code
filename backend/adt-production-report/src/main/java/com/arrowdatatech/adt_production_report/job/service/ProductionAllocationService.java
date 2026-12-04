@@ -1,0 +1,845 @@
+package com.arrowdatatech.adt_production_report.job.service;
+
+import com.arrowdatatech.adt_production_report.common.exception.BadRequestException;
+import com.arrowdatatech.adt_production_report.common.util.SecurityUtils;
+import com.arrowdatatech.adt_production_report.job.dto.ProductionWorkChange;
+import com.arrowdatatech.adt_production_report.job.dto.ProductionSourceFile;
+import com.arrowdatatech.adt_production_report.job.dto.ProductionWorkDetailResponse;
+import com.arrowdatatech.adt_production_report.job.entity.Job;
+import com.arrowdatatech.adt_production_report.job.repository.JobRepository;
+import com.arrowdatatech.adt_production_report.process.entity.Process;
+import com.arrowdatatech.adt_production_report.process.repository.ProcessRepository;
+import com.arrowdatatech.adt_production_report.task.entity.*;
+import com.arrowdatatech.adt_production_report.task.dto.CreateTaskRequest;
+import com.arrowdatatech.adt_production_report.task.service.TaskService;
+import com.arrowdatatech.adt_production_report.task.repository.*;
+import com.arrowdatatech.adt_production_report.user.entity.User;
+import com.arrowdatatech.adt_production_report.user.repository.UserRepository;
+import com.arrowdatatech.adt_production_report.workwise.repository.TimeLogRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.*;
+
+@Service
+@RequiredArgsConstructor
+public class ProductionAllocationService {
+    private final JobRepository jobs;
+    private final TaskRepository tasks;
+    private final TaskJobAssignmentRepository links;
+    private final TaskEmployeeAssignmentRepository employees;
+    private final ProcessRepository processes;
+    private final UserRepository users;
+    private final TimeLogRepository logs;
+    private final JobService jobService;
+    private final ProductionDraftStore drafts;
+    private final ProductionGroupStore groups;
+    private final com.arrowdatatech.adt_production_report.common.audit.service.ActivityLogService activityLogService;
+
+    @Transactional(readOnly = true)
+    public String getDefaultPdfName(UUID jobId) {
+        if(!jobs.existsById(jobId)) throw new BadRequestException("Job not found.");
+        return Objects.toString(cleanArticleDefault(drafts.defaultPdfName(jobId)), "");
+    }
+
+    @Transactional(readOnly = true)
+    public List<ProductionSourceFile> getSourceFiles(UUID jobId) {
+        if(!jobs.existsById(jobId)) throw new BadRequestException("Job not found.");
+        return drafts.sourceFiles(jobId);
+    }
+
+    @Transactional
+    public List<ProductionSourceFile> registerSourceFiles(UUID jobId,List<ProductionSourceFile> files) {
+        if(files==null||files.isEmpty()||files.size()>1000) throw new BadRequestException("Enter 1 to 1000 source filenames.");
+        drafts.lockJob(jobId);
+        if(!jobs.existsById(jobId)) throw new BadRequestException("Job not found.");
+        List<ProductionSourceFile> result=new ArrayList<>();
+        Set<String> names=new HashSet<>();
+        for(var file:files) {
+            if(file==null) throw new BadRequestException("Invalid source file.");
+            String name=normalizePdfName(file.filename());
+            if(name==null||name.contains("/")||name.contains("\\")) throw new BadRequestException("Enter a filename, not a path.");
+            if(file.pageCount()!=null&&file.pageCount()<1) throw new BadRequestException("Source page count must be positive.");
+            if(!names.add(name.toLowerCase(Locale.ROOT))) throw new BadRequestException("Duplicate source filename: "+name);
+            result.add(drafts.registerSource(jobId,name,file.pageCount()));
+        }
+        return result;
+    }
+
+    /** Remove registered sources and local splits atomically, never executable tasks. */
+    @Transactional
+    public List<ProductionWorkDetailResponse> deleteSourceFiles(UUID jobId,List<UUID> sourceIds) {
+        if(sourceIds==null||sourceIds.isEmpty()||sourceIds.stream().anyMatch(Objects::isNull))
+            throw new BadRequestException("Select at least one source file.");
+        Set<UUID> selected=new HashSet<>(sourceIds);
+        drafts.lockJob(jobId);
+        Job job=jobs.findById(jobId).orElseThrow(()->new BadRequestException("Job not found."));
+        Set<UUID> registered=new HashSet<>();
+        drafts.sourceFiles(jobId).forEach(f->registered.add(f.id()));
+        if(!registered.containsAll(selected)) throw new BadRequestException("Source files changed. Reload Work Details and try again.");
+        var sourceLinks=drafts.sourceLinks(jobId);
+        for(var row:liveWorkDetails(jobId)) {
+            var link=sourceLinks.get(row.getAssignmentId());
+            if(link!=null && selected.contains(link.sourceFileId())) removeLocal(jobId,row);
+        }
+        // Foreign key cascades remove source links, not tasks or work history.
+        for(UUID id:selected) drafts.deleteSource(jobId,id);
+        User actor=users.findById(SecurityUtils.getCurrentUserId()).orElse(null);
+        if(actor!=null) activityLogService.log(actor,"UPDATE","job",jobId,job.getJobIdCode(),null);
+        entityManager.flush();
+        entityManager.clear();
+        return getWorkDetails(jobId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ProductionWorkDetailResponse> getWorkDetails(UUID jobId) {
+        var names = drafts.pdfNames(jobId);
+        var sourceLinks=drafts.sourceLinks(jobId);
+        Map<UUID,ProductionSourceFile> sourceFiles=new HashMap<>();
+        drafts.sourceFiles(jobId).forEach(f->sourceFiles.put(f.id(),f));
+        Map<UUID,Integer> rowOrder=new HashMap<>(); int order=0;
+        for(UUID id:sourceLinks.keySet()) rowOrder.put(id,order++);
+        return liveWorkDetails(jobId).stream().sorted(Comparator.comparingInt(r->rowOrder.getOrDefault(r.getAssignmentId(),-1))).map(row -> {
+            var visible = overlayPending(jobId,row);
+            visible.setPdfName(names.get(visible.getAssignmentId()));
+            var link=sourceLinks.get(visible.getAssignmentId());
+            if(link!=null) {
+                var source=sourceFiles.get(link.sourceFileId());
+                if(source!=null) { visible.setSourceFileId(source.id()); visible.setSourceFileName(source.filename());
+                    visible.setSourcePageCount(source.pageCount()); visible.setImportedFile(link.importedFile()); }
+            }
+            return visible;
+        }).toList();
+    }
+
+    private List<ProductionWorkDetailResponse> liveWorkDetails(UUID jobId) {
+        List<ProductionWorkDetailResponse> actual = jobService.getProductionWorkDetails(jobId);
+        actual.forEach(r -> {
+            r.setTaskCreated(true);
+            r.setTaskUpdateProtected(r.isMultiJob() || !"Pending".equalsIgnoreCase(r.getStatus())
+                || (r.getPagesCompleted()!=null && r.getPagesCompleted()>0)
+                || logs.existsByTaskIdAndUserId(r.getTaskId(),r.getEmployeeId()));
+        });
+        List<ProductionWorkDetailResponse> draftRows = drafts.list(jobId);
+        Map<UUID,ProductionWorkDetailResponse> byId = new HashMap<>();
+        actual.forEach(r -> byId.put(r.getAssignmentId(),r));
+        Map<UUID,ProductionWorkDetailResponse> byDraft = new HashMap<>();
+        draftRows.forEach(r -> byDraft.put(r.getAssignmentId(),r));
+        Set<UUID> hidden = new HashSet<>(drafts.hiddenAssignments(jobId));
+        for (var g : groups.list(jobId)) {
+            var d = byDraft.get(g.id());
+            if (d == null) continue;
+            List<ProductionWorkDetailResponse> members = g.members().stream().map(byId::get).filter(Objects::nonNull).toList();
+            hidden.addAll(g.members());
+            d.setTaskCreated(g.materialized());
+            d.setGrouped(true); d.setEmployeeIds(g.employees()); d.setProcessIds(g.processes());
+            d.setEmployeeNames(groups.employeeNames(g.employees())); d.setProcessNames(groups.processNames(g.processes()));
+            d.setGroupConflict(ProductionGroupStore.conflict(d,g,members));
+            d.setGroupProtected(members.stream().anyMatch(ProductionWorkDetailResponse::isTaskUpdateProtected));
+            d.setTaskUpdateProtected(d.isGroupProtected() || d.isGroupConflict());
+            if (!members.isEmpty()) {
+                Set<String> statuses = new HashSet<>(); members.forEach(m->statuses.add(m.getStatus()));
+                d.setStatus(statuses.size()==1?statuses.iterator().next():"Mixed");
+            }
+        }
+        List<ProductionWorkDetailResponse> result = new ArrayList<>(actual.stream().filter(r->!hidden.contains(r.getAssignmentId())).toList());
+        result.addAll(draftRows);
+        return result;
+    }
+
+    private ProductionWorkDetailResponse overlayPending(UUID jobId, ProductionWorkDetailResponse row) {
+        if (!row.isTaskCreated()) return row;
+        var pending=drafts.pending(jobId,row.getAssignmentId());
+        if (pending==null) return row;
+        var c=pending.change();
+        var es=selection(c.employeeIds(),c.employeeId()); var ps=selection(c.processIds(),c.processId());
+        UUID creator=c.taskCreatorId();
+        return row.toBuilder().pendingTaskChanges(true).pendingTaskStatusOnly(c.statusOnly())
+                .pendingTaskConflict(!Objects.equals(pending.baseline(),drafts.snapshot(row)))
+                .employeeIds(es).processIds(ps).employeeNames(groups.employeeNames(es)).processNames(groups.processNames(ps))
+                .employeeId(es.isEmpty()?null:es.get(0)).processId(ps.isEmpty()?null:ps.get(0))
+                .employeeName(null).processName(null).taskCreatorId(creator)
+                .taskCreatorName(creator==null?null:groups.employeeNames(List.of(creator)).get(creator))
+                .chapterArticleBatch(c.chapterArticleBatch()).isbn(c.isbn()).remarks(c.remarks())
+                .draftStartPage(c.startPage()).draftEndPage(c.endPage()).draftStartPageLabel(c.startPageLabel()).draftEndPageLabel(c.endPageLabel()).assignedPagesStr(null)
+                .assignedDate(c.assignedDate()).dueDate(c.dueDate()).status(c.status()).build();
+    }
+
+    @Transactional
+    public List<ProductionWorkDetailResponse> save(UUID jobId, List<ProductionWorkChange> changes) {
+        return persist(jobId,changes,false);
+    }
+
+    /** Allocate a previously prepared row and publish it in the same transaction. */
+    @Transactional
+    public List<ProductionWorkDetailResponse> createTasksWithAllocation(UUID jobId, UUID recordId, ProductionWorkChange change) {
+        if(change==null||change.delete()||change.pdfNameOnly()||!recordId.equals(change.assignmentId()))
+            throw new BadRequestException("Invalid task allocation for this Work Details record.");
+        drafts.lockJob(jobId);
+        jobs.findById(jobId).orElseThrow(()->new BadRequestException("Job not found."));
+        var row=liveWorkDetails(jobId).stream().filter(r->recordId.equals(r.getAssignmentId())).findFirst()
+                .orElseThrow(()->new BadRequestException("Work Details record no longer exists."));
+        if(row.isTaskCreated()) return getWorkDetails(jobId); // retry must never overwrite an already-created task
+        if(!Objects.equals(row.getChapterArticleBatch(),change.chapterArticleBatch())
+                || !Objects.equals(row.getDraftStartPage(),change.startPage()) || !Objects.equals(row.getDraftEndPage(),change.endPage())
+                || !Objects.equals(row.getDraftStartPageLabel(),change.startPageLabel()) || !Objects.equals(row.getDraftEndPageLabel(),change.endPageLabel())
+                || !Objects.equals(Objects.toString(row.getIsbn(),""),Objects.toString(change.isbn(),""))
+                || !Objects.equals(normalizePdfName(drafts.pdfNames(jobId).get(recordId)),normalizePdfName(change.pdfName())))
+            throw new BadRequestException("Prepared file details changed. Reload Work Details before assigning tasks.");
+        if(change.taskOptions()!=null) {
+            var opt=change.taskOptions();
+            if(opt.estimateHours()!=null && (opt.estimateHours().signum()<0||opt.estimateHours().compareTo(new java.math.BigDecimal("9999.99"))>0)) throw new BadRequestException("Estimate hours must be between 0 and 9999.99.");
+            requireTaskReady(jobs.findById(jobId).orElseThrow(),change);
+            persist(jobId,List.of(change),false);
+            return persist(jobId,List.of(change),true);
+        }
+        persist(jobId,List.of(change),false);
+        return createTasks(jobId,recordId);
+    }
+
+    @Transactional
+    public List<ProductionWorkDetailResponse> createTasks(UUID jobId, UUID recordId) {
+        drafts.lockJob(jobId);
+        Job job=jobs.findById(jobId).orElseThrow(() -> new BadRequestException("Job not found."));
+        var row=liveWorkDetails(jobId).stream().filter(r->recordId.equals(r.getAssignmentId())).findFirst()
+                .orElseThrow(()->new BadRequestException("Work Details record no longer exists."));
+        var pending=drafts.pending(jobId,recordId);
+        if (row.isTaskCreated() && pending==null) return getWorkDetails(jobId); // idempotent retry
+        if (row.isGroupConflict() || row.isMultiJob()) throw new BadRequestException("Review the existing tasks before sending this record.");
+        ProductionWorkChange c;
+        if (pending!=null) {
+            c=pending.change();
+        } else {
+            c=new ProductionWorkChange(recordId,row.getEmployeeId(),row.getProcessId(),row.getChapterArticleBatch(),row.getIsbn(),
+                    row.getDraftStartPage(),row.getDraftEndPage(),row.getAssignedDate(),row.getDueDate(),row.getRemarks(),false,true,
+                    null,row.getStatus(),false,row.getTaskCreatorId(),true,row.getEmployeeIds(),row.getProcessIds(),row.isGrouped()).withPageLabels(row.getDraftStartPageLabel(),row.getDraftEndPageLabel());
+        }
+        if (row.isTaskCreated() && row.isTaskUpdateProtected() && !c.statusOnly())
+            throw new BadRequestException("Work Details is saved, but linked tasks have work history. Allocation updates must be managed in Tasks.");
+        if (!(row.isTaskCreated() && c.statusOnly())) requireTaskReady(job,c);
+        return persist(jobId,List.of(c),true);
+    }
+
+    @Transactional
+    public List<ProductionWorkDetailResponse> discardPending(UUID jobId, UUID recordId) {
+        drafts.lockJob(jobId);
+        jobs.findById(jobId).orElseThrow(()->new BadRequestException("Job not found."));
+        drafts.clearPending(jobId,recordId);
+        return getWorkDetails(jobId);
+    }
+
+    static void requireTaskReady(Job job, ProductionWorkChange c) {
+        List<String> missing=new ArrayList<>();
+        if(trim(c.chapterArticleBatch(),200)==null) missing.add("File Split");
+        if(c.startPage()==null || c.endPage()==null) missing.add("Start and End Page");
+        if(selection(c.employeeIds(),c.employeeId()).isEmpty()) missing.add("Employee Assigned");
+        if(selection(c.processIds(),c.processId()).isEmpty()) missing.add("Process");
+        if(c.assignedDate()==null) missing.add("Assign Date");
+        if(normalizeStatus(c.status())==null) missing.add("Status");
+        if(job.getProject()==null) missing.add("Project");
+        if(!missing.isEmpty()) throw new BadRequestException("Complete before creating tasks: "+String.join(", ",missing)+".");
+        validateOptionalFields(c,job.getPageCount());
+    }
+
+    private List<ProductionWorkDetailResponse> persist(UUID jobId, List<ProductionWorkChange> changes, boolean publish) {
+        Job job = jobs.findById(jobId).orElseThrow(() -> new BadRequestException("Job not found."));
+        if (changes == null || changes.isEmpty() || changes.size() > 1000)
+            throw new BadRequestException("Select 1 to 1000 changes to save.");
+        drafts.lockJob(jobId);
+        // Lock affected tasks in a stable order before inspecting their assignments.
+        Set<UUID> ids = new HashSet<>();
+        Set<UUID> taskIds = new TreeSet<>();
+        for (ProductionWorkChange c : changes) {
+            if (c == null || (c.grouped() && (c.assignmentId()==null || !c.draft()))) throw new BadRequestException("Invalid allocation.");
+            if (c.assignmentId() != null) {
+                if (!ids.add(c.assignmentId())) throw new BadRequestException("Duplicate assignment change.");
+                if (c.grouped()) {
+                    var g=groups.require(jobId,c.assignmentId());
+                    if(publish) for(UUID member:g.members()) taskIds.add(find(member).getTask().getId());
+                } else if (c.draft()) {
+                    drafts.require(jobId,c.assignmentId());
+                    if(groups.isGroup(c.assignmentId()))throw new BadRequestException("Reload the combined Work Details record.");
+                }
+                else {
+                    if(groups.isMember(c.assignmentId()))throw new BadRequestException("Edit the combined Work Details record instead.");
+                    if(publish) taskIds.add(find(c.assignmentId()).getTask().getId());
+                }
+            }
+        }
+        for (UUID id : taskIds) tasks.lockActiveTask(id).orElseThrow(() -> new BadRequestException("Task no longer available."));
+        // Clear pre-lock snapshots so status and membership are read after acquiring locks.
+        entityManager.clear();
+        job = jobs.findById(jobId).orElseThrow(() -> new BadRequestException("Job not found."));
+        Map<UUID,ProductionWorkDetailResponse> current = new HashMap<>();
+        liveWorkDetails(jobId).forEach(r->current.put(r.getAssignmentId(),r));
+        Map<UUID,String> correlation = new HashMap<>();
+        var pdfNames = new HashMap<>(drafts.pdfNames(jobId));
+        var sourceLinks=drafts.sourceLinks(jobId);
+        Map<UUID,ProductionSourceFile> sourceFiles=new HashMap<>();
+        drafts.sourceFiles(jobId).forEach(f->sourceFiles.put(f.id(),f));
+        // Recover defaults written by earlier versions, without renaming saved allocations.
+        if (!publish) {
+            String storedDefault=drafts.defaultPdfName(jobId);
+            String cleanDefault=cleanArticleDefault(storedDefault);
+            if (!Objects.equals(storedDefault,cleanDefault)) drafts.saveDefaultPdfName(jobId,cleanDefault);
+        }
+        // Hidden assignments are not visible Work Details records and do not reserve names.
+        pdfNames.keySet().retainAll(current.keySet());
+        for (ProductionWorkChange input : changes) {
+            ProductionWorkChange c=input;
+            if (publish && c.assignmentId() != null && !c.draft() && !taskIds.contains(find(c.assignmentId()).getTask().getId()))
+                throw new BadRequestException("Assignment changed. Reload work details and try again.");
+            var base=current.get(c.assignmentId());
+            if(c.assignmentId()!=null && base==null) throw new BadRequestException("Work Details record changed. Reload the details.");
+            var oldSource=c.assignmentId()==null?null:sourceLinks.get(c.assignmentId());
+            UUID sourceId=c.sourceFileId()!=null?c.sourceFileId():oldSource==null?null:oldSource.sourceFileId();
+            boolean imported=c.importedFile()!=null?c.importedFile():oldSource!=null&&oldSource.importedFile();
+            if(oldSource!=null && !Objects.equals(oldSource.sourceFileId(),sourceId)) throw new BadRequestException("A saved split cannot change its source PDF.");
+            var source=sourceId==null?null:sourceFiles.get(sourceId);
+            if(sourceId!=null && source==null) throw new BadRequestException("Source file does not belong to this book.");
+            if(source!=null&&!c.delete()) {
+                if(publish && !validSourceSplit(c.chapterArticleBatch())) throw new BadRequestException("Select a valid File Split before creating tasks.");
+                if(!publish && c.chapterArticleBatch()!=null && !c.chapterArticleBatch().isBlank() && !validPreparationSplit(c.chapterArticleBatch())) throw new BadRequestException("Select a valid File Split.");
+                if(!c.pdfNameOnly()&&!c.statusOnly()) validateOptionalFields(c,source.pageCount());
+            }
+            UUID savedId;
+            String previousSplit=base==null?null:overlayPending(jobId,base).getChapterArticleBatch();
+            if(!publish && !c.delete() && !Objects.equals(previousSplit,c.chapterArticleBatch())) {
+                String split=c.chapterArticleBatch();
+                var parsed=ARTICLE_SPLIT.matcher(Objects.toString(split, ""));
+                if(parsed.matches()) {
+                    String category=parsed.group(1), code=Objects.toString(parsed.group(2), "").replaceFirst("[0-9]+$", "");
+                    // Bare FM is the built-in category, independent of the historical catalogue entry.
+                    if(drafts.inactivePrefix(category)) throw new BadRequestException("This split prefix is inactive or unknown. Reload Work Details and select an active prefix.");
+                    if(!code.isEmpty() && drafts.inactiveSuffix(category,code))
+                        throw new BadRequestException("This split suffix is inactive. Reload Work Details and select an active suffix.");
+                }
+            }
+
+            // A filename-only edit must not create or update a task, or replace pending allocation edits.
+            if (!publish && !c.delete() && c.pdfNameOnly() && (source==null || oldSource!=null)) {
+                if (base==null || c.pdfName()==null)
+                    throw new BadRequestException("Select a saved allocation to edit its File/Article name.");
+                String name=source==null?canonicalArticleName(c.pdfName(),c.chapterArticleBatch()):normalizePdfName(c.pdfName());
+                if(source==null) validateArticleName(c.chapterArticleBatch(),name,base.getAssignmentId(),pdfNames);
+                else validateSourceName(name,base.getAssignmentId(),pdfNames);
+                drafts.savePdfName(jobId,base.getAssignmentId(),base.isDraft(),name);
+                String nextDefault=cleanArticleDefault(articleBase(name,c.chapterArticleBatch()));
+                if(source==null&&!Objects.equals(nextDefault,cleanArticleDefault(articleBase(pdfNames.get(base.getAssignmentId()),previousSplit)))) drafts.saveDefaultPdfName(jobId,nextDefault);
+                pdfNames.put(base.getAssignmentId(),name);
+                if(c.clientKey()!=null) correlation.put(base.getAssignmentId(),c.clientKey());
+                continue;
+            }
+            String pdfName = c.pdfName()==null ? (c.assignmentId()==null?null:pdfNames.get(c.assignmentId())) : normalizePdfName(c.pdfName());
+            if(!publish && !c.delete() && c.pdfName()!=null
+                    && (base==null || !Objects.equals(pdfName,pdfNames.get(c.assignmentId())) || !Objects.equals(c.chapterArticleBatch(),previousSplit))) {
+                pdfName=source==null?canonicalArticleName(pdfName,c.chapterArticleBatch()):normalizePdfName(pdfName);
+                if(source==null) validateArticleName(c.chapterArticleBatch(),pdfName,c.assignmentId(),pdfNames);
+                else validateSourceName(pdfName,c.assignmentId(),pdfNames);
+            }
+            if (publish) {
+                if(source!=null && pdfName==null) throw new BadRequestException("Enter File/Article before creating tasks.");
+                // Filename is saved separately from allocation changes; use the current saved value at dispatch.
+                c = new ProductionWorkChange(c.assignmentId(),c.employeeId(),c.processId(),c.chapterArticleBatch(),c.isbn(),c.startPage(),c.endPage(),c.assignedDate(),c.dueDate(),c.remarks(),c.delete(),c.draft(),c.clientKey(),c.status(),c.statusOnly(),c.taskCreatorId(),c.taskCreatorSpecified(),c.employeeIds(),c.processIds(),c.grouped(),pdfName,false,sourceId,imported,c.startPageLabel(),c.endPageLabel(),base!=null&&!base.isTaskCreated()?c.taskOptions():null);
+                if(base!=null && base.isTaskCreated()) {
+                    var pending=drafts.pending(jobId,c.assignmentId());
+                    if(pending==null) continue;
+                    if(!Objects.equals(pending.baseline(),drafts.snapshot(base))) throw new BadRequestException("Linked tasks changed. Discard the saved task changes and review the current allocation.");
+                    drafts.clearPending(jobId,c.assignmentId());
+                }
+                // Even a single selection is materialized as a group, retaining its visible record ID.
+                savedId = c.grouped() || wantsGroup(c) || (base!=null && !base.isTaskCreated()) ? applyGroup(job,c,taskIds) : apply(job,c);
+            } else if(c.delete()) {
+                removeLocal(jobId,base);
+                drafts.deleteSourceLink(jobId,c.assignmentId());
+                pdfNames.remove(c.assignmentId());
+                savedId = null;
+            } else {
+                savedId = storeOnly(job,c,base);
+            }
+            if (savedId != null) {
+                if(source!=null) {
+                    drafts.saveSourceLink(jobId,savedId,source.id(),imported);
+                    if(c.assignmentId()!=null&&!savedId.equals(c.assignmentId())) drafts.deleteSourceLink(jobId,c.assignmentId());
+                }
+                // Publishing a legacy allocation can produce a new record ID. Preserve its filename.
+                if (c.pdfName()!=null || (pdfName!=null && !Objects.equals(savedId,c.assignmentId()))) {
+                    boolean targetDraft = publish ? c.grouped() || wantsGroup(c) || (base!=null && !base.isTaskCreated()) : base==null || base.isDraft();
+                    drafts.savePdfName(jobId,savedId,targetDraft,pdfName);
+                    String nextDefault=cleanArticleDefault(articleBase(pdfName,c.chapterArticleBatch()));
+                    if (source==null && !publish && c.pdfName()!=null && (base==null || !Objects.equals(nextDefault,cleanArticleDefault(articleBase(pdfNames.get(c.assignmentId()),previousSplit)))))
+                        drafts.saveDefaultPdfName(jobId,nextDefault);
+                    pdfNames.put(savedId,pdfName);
+                }
+                if (c.clientKey() != null) correlation.put(savedId, c.clientKey());
+            }
+        }
+        User actor = users.findById(SecurityUtils.getCurrentUserId()).orElse(null);
+        if (actor != null) activityLogService.log(actor, "UPDATE", "job", job.getId(), job.getJobIdCode(), null);
+        entityManager.flush();
+        entityManager.clear();
+        List<ProductionWorkDetailResponse> result = getWorkDetails(jobId);
+        result.forEach(r -> r.setClientKey(correlation.get(r.getAssignmentId())));
+        return result;
+    }
+
+    /** Removal is scoped to this book's Production view, never the executable task. */
+    void removeLocal(UUID jobId, ProductionWorkDetailResponse base) {
+        if(base==null) throw new BadRequestException("Select a saved Work Details record.");
+        UUID id=base.getAssignmentId();
+        drafts.clearPending(jobId,id);
+        if(base.isGrouped()) {
+            for(UUID member:groups.require(jobId,id).members()) {
+                drafts.hideAssignment(jobId,member);
+                drafts.clearPending(jobId,member);
+            }
+        } else if(!base.isDraft()) {
+            drafts.hideAssignment(jobId,id);
+        }
+        if(base.isDraft()) drafts.delete(jobId,id); // cascades group metadata only
+    }
+
+    static String normalizePdfName(String value) {
+        if(value==null) return null;
+        String name=value.strip().replaceFirst("(?i)(?:\\.pdf)+$", "").strip();
+        if(name.length()>255) throw new BadRequestException("File/Article must be 255 characters or fewer.");
+        return name.isEmpty()?null:name;
+    }
+
+    private static final java.util.regex.Pattern ARTICLE_SPLIT = java.util.regex.Pattern.compile(
+            "^([A-Z]{1,12})(?:-([a-z]{1,30}(?:[1-9]\\d*)?|[2-9]|[1-9]\\d+))?$");
+
+    private static final java.util.regex.Pattern ARTICLE_PREFIX = java.util.regex.Pattern.compile("(?i)^(FM|BDM|BKM)_(.*)$");
+
+    /** Recover old full/nested defaults, preserving suffix-like text in an unprefixed base. */
+    static String cleanArticleDefault(String value) {
+        String name=normalizePdfName(value);
+        while(name!=null) {
+            var m=ARTICLE_PREFIX.matcher(name);
+            if(!m.matches()) break;
+            String suffix="FM".equalsIgnoreCase(m.group(1))
+                ? "(?i)-(?:(?:copy|toc|ack|forw|dedi)(?:[1-9]\\d*)?|[2-9]|[1-9]\\d+)$"
+                : "(?i)-(?:(?:ch|chap|part|ref|app|index|con)(?:[1-9]\\d*)?|[2-9]|[1-9]\\d+)$";
+            name=normalizePdfName(m.group(2).replaceFirst(suffix,""));
+        }
+        return name;
+    }
+
+    /** Exact labels disambiguate suffix-like text in the original filename. */
+    static String articleBase(String name, String split) {
+        name=normalizePdfName(name);
+        if(name==null || split==null) return name;
+        var m=ARTICLE_SPLIT.matcher(split.strip());
+        if(!m.matches()) return name;
+        String head=m.group(1)+"_", tail=m.group(2)==null?"":"-"+m.group(2);
+        if(name.startsWith(head) && name.endsWith(tail) && name.length()>=head.length()+tail.length())
+            name=name.substring(head.length(),name.length()-tail.length());
+        return cleanArticleDefault(name);
+    }
+
+    /** New or explicitly edited names are canonicalized; legacy labels stay unchanged. */
+    static String canonicalArticleName(String name,String split) {
+        name=normalizePdfName(name);
+        if(name==null || split==null) return name;
+        var m=ARTICLE_SPLIT.matcher(split.strip());
+        if(!m.matches()) return name;
+        String base=articleBase(name,split);
+        return base==null?null:normalizePdfName(m.group(1)+"_"+base+(m.group(2)==null?"":"-"+m.group(2)));
+    }
+
+    static boolean generatedArticle(String name,String split) {
+        return name!=null && !Objects.equals(normalizePdfName(name),articleBase(name,split));
+    }
+
+    // Prefix-only and suffix-qualified classifications are both valid for preparation and publication.
+    static boolean validPreparationSplit(String split) {
+        return split!=null && ARTICLE_SPLIT.matcher(split.strip()).matches();
+    }
+
+    static boolean validSourceSplit(String split) {
+        return validPreparationSplit(split);
+    }
+
+    static void validateSourceName(String name,UUID self,Map<UUID,String> names) {
+        if(name!=null&&names.entrySet().stream().anyMatch(e->!Objects.equals(e.getKey(),self)&&name.equalsIgnoreCase(e.getValue())))
+            throw new BadRequestException("File/Article already exists in this book: "+name);
+    }
+
+    /** Called under the book's existing transaction lock; a second browser cannot save a duplicate. */
+    static void validateArticleName(String split,String name,UUID self,Map<UUID,String> names) {
+        if(!generatedArticle(name,split)) return;
+        if(names.entrySet().stream().anyMatch(e->!Objects.equals(e.getKey(),self) && name.equalsIgnoreCase(e.getValue())))
+            throw new BadRequestException("File/Article already exists in this book: "+name+". Reload and choose another split.");
+    }
+
+    /** Save planning data only. No task or employee assignment is created or updated here. */
+    private UUID storeOnly(Job job, ProductionWorkChange c, ProductionWorkDetailResponse base) {
+        UUID jobId=job.getId();
+        List<UUID> es=selection(c.employeeIds(),c.employeeId()), ps=selection(c.processIds(),c.processId());
+        if(es.size()>200||ps.size()>200||(long)es.size()*ps.size()>200) throw new BadRequestException("Select at most 200 employee/process combinations per split.");
+        validateOptionalFields(c,job.getPageCount());
+        String chapter=trim(c.chapterArticleBatch(),200),isbn=trim(c.isbn(),100),remarks=trim(c.remarks(),2000),status=base!=null && base.isTaskCreated() && "Mixed".equals(c.status()) ? "Mixed" : normalizeStatus(c.status());
+        for(UUID e:es) if(!users.findById(e).map(u->Boolean.TRUE.equals(u.getIsActive()) || (base!=null && selection(base.getEmployeeIds(),base.getEmployeeId()).contains(e))).orElse(false)) throw new BadRequestException("Select active employees.");
+        for(UUID p:ps) if(!processes.findById(p).map(x->Boolean.TRUE.equals(x.getIsActive()) || (base!=null && selection(base.getProcessIds(),base.getProcessId()).contains(p))).orElse(false)) throw new BadRequestException("Select active processes.");
+        UUID creator=Boolean.TRUE.equals(c.taskCreatorSpecified())?c.taskCreatorId():base!=null?base.getTaskCreatorId():null;
+        if(creator!=null&&!users.findById(creator).map(u->Boolean.TRUE.equals(u.getIsActive())||(base!=null&&Objects.equals(creator,base.getTaskCreatorId()))).orElse(false)) throw new BadRequestException("Select an active task creator.");
+        if(base!=null && base.isTaskCreated()) {
+            var pending=drafts.pending(jobId,base.getAssignmentId());
+            // Even if tasks changed after the original edit, local planning can be saved.
+            // Keep the original baseline; publishing still detects stale or protected tasks.
+            boolean statusOnly=c.statusOnly()&&(pending==null||pending.change().statusOnly());
+            var planned=new ProductionWorkChange(base.getAssignmentId(),es.isEmpty()?null:es.get(0),ps.isEmpty()?null:ps.get(0),chapter,isbn,c.startPage(),c.endPage(),c.assignedDate(),c.dueDate(),remarks,false,base.isDraft(),c.clientKey(),status,statusOnly,creator,true,es,ps,base.isGrouped()).withPageLabels(c.startPageLabel(),c.endPageLabel());
+            drafts.savePending(jobId,base.getAssignmentId(),planned,pending==null?drafts.snapshot(base):pending.baseline());
+            return base.getAssignmentId();
+        }
+        var meta=child(c,null,es.isEmpty()?null:es.get(0),ps.isEmpty()?null:ps.get(0),false,false);
+        UUID id=drafts.save(jobId,base==null?null:base.getAssignmentId(),meta,chapter,isbn,remarks,status,creator);
+        groups.save(id,es,ps,List.of());
+        return id;
+    }
+
+    static boolean wantsGroup(ProductionWorkChange c) {
+        return (c.employeeIds()!=null && c.employeeIds().size()>1) || (c.processIds()!=null && c.processIds().size()>1);
+    }
+    static List<UUID> selection(List<UUID> ids,UUID fallback) {
+        if(ids==null)return fallback==null?List.of():List.of(fallback);
+        if(ids.stream().anyMatch(Objects::isNull))throw new BadRequestException("Invalid employee or process selection.");
+        return List.copyOf(new LinkedHashSet<>(ids));
+    }
+    private ProductionWorkChange child(ProductionWorkChange c,UUID id,UUID employee,UUID process,boolean delete,boolean statusOnly) {
+        return new ProductionWorkChange(id,employee,process,c.chapterArticleBatch(),c.isbn(),c.startPage(),c.endPage(),c.assignedDate(),c.dueDate(),c.remarks(),delete,false,null,c.status(),statusOnly,c.taskCreatorId(),c.taskCreatorSpecified()).withPageLabels(c.startPageLabel(),c.endPageLabel());
+    }
+    private UUID applyGroup(Job job,ProductionWorkChange c,Set<UUID> lockedTasks) {
+        UUID jobId=job.getId();
+        var existing=c.grouped()?groups.require(jobId,c.assignmentId()):null;
+        List<UUID> oldIds=existing!=null?existing.members():c.assignmentId()!=null&&!c.draft()?List.of(c.assignmentId()):List.of();
+        Map<String,UUID> oldPairs=new LinkedHashMap<>();
+        for(UUID id:oldIds) {
+            var a=find(id);
+            if(!lockedTasks.contains(a.getTask().getId()))throw new BadRequestException("Assignment changed. Reload work details.");
+            var jobLinks=links.findByTaskId(a.getTask().getId());
+            if(jobLinks.size()!=1 || jobLinks.get(0).getJob()==null || !jobId.equals(jobLinks.get(0).getJob().getId()))
+                throw new BadRequestException("Multi-job or unrelated tasks must be managed in Tasks.");
+            if(a.getUser()==null||a.getTask().getProcess()==null)throw new BadRequestException("Assignment employee or process is missing.");
+            if(oldPairs.put(ProductionGroupStore.pair(a.getUser().getId(),a.getTask().getProcess().getId()),id)!=null)throw new BadRequestException("Duplicate linked allocation. Review Tasks.");
+        }
+        if(existing!=null) {
+            var d=drafts.list(jobId).stream().filter(r->r.getAssignmentId().equals(existing.id())).findFirst().orElseThrow();
+            var members=jobService.getProductionWorkDetails(jobId).stream().filter(r->oldIds.contains(r.getAssignmentId())).toList();
+            if(ProductionGroupStore.conflict(d,existing,members))throw new BadRequestException("This split has changed in Tasks. Its combined allocation is protected; reload and review the linked tasks.");
+        }
+        boolean protectedGroup=oldIds.stream().map(this::find).anyMatch(a->!"Pending".equalsIgnoreCase(a.getStatus()) || (a.getPagesCompleted()!=null&&a.getPagesCompleted()>0) || logs.existsByTaskIdAndUserId(a.getTask().getId(),a.getUser().getId()));
+        if(protectedGroup&&(c.delete()||!c.statusOnly()||existing==null))throw new BadRequestException("Combined allocation has work history. Only status can be changed.");
+        if(c.delete()) {
+            for(UUID id:oldIds)apply(job,child(c,id,null,null,true,false));
+            if(existing!=null)drafts.delete(jobId,existing.id());
+            return null;
+        }
+        List<UUID> es=selection(c.employeeIds(),c.employeeId()), ps=selection(c.processIds(),c.processId());
+        if(es.size()>200||ps.size()>200||(long)es.size()*ps.size()>200)throw new BadRequestException("Select at most 200 employee/process combinations per split.");
+        validateOptionalFields(c,job.getPageCount());
+        String chapter=trim(c.chapterArticleBatch(),200),isbn=trim(c.isbn(),100),remarks=trim(c.remarks(),2000),status=normalizeStatus(c.status());
+        if(c.statusOnly() && existing!=null && !oldIds.isEmpty()) {
+            if(status==null||!es.equals(existing.employees())||!ps.equals(existing.processes()))throw new BadRequestException("Invalid grouped status change.");
+            for(UUID id:oldIds)apply(job,child(c,id,null,null,false,true));
+            return existing.id(); // status is derived live from member tasks.
+        }
+        for(UUID e:es)if(!users.findById(e).map(u->Boolean.TRUE.equals(u.getIsActive())).orElse(false))throw new BadRequestException("Select active employees.");
+        for(UUID p:ps)if(!processes.findById(p).map(x->Boolean.TRUE.equals(x.getIsActive())).orElse(false))throw new BadRequestException("Select active processes.");
+        UUID creator=c.taskCreatorId();
+        if(creator!=null&&!users.findById(creator).map(u->Boolean.TRUE.equals(u.getIsActive()) || (existing!=null && Objects.equals(creator,drafts.creatorId(jobId,existing.id())))).orElse(false))throw new BadRequestException("Select an active task creator.");
+        boolean complete=!es.isEmpty()&&!ps.isEmpty()&&chapter!=null&&c.assignedDate()!=null&&c.startPage()!=null&&c.endPage()!=null&&status!=null&&job.getProject()!=null;
+        Set<String> desired=new HashSet<>();
+        if(complete)for(UUID e:es)for(UUID p:ps)desired.add(ProductionGroupStore.pair(e,p));
+        for(var entry:oldPairs.entrySet())if(!desired.contains(entry.getKey()))apply(job,child(c,entry.getValue(),null,null,true,false));
+        List<UUID> members=new ArrayList<>();
+        if(complete) {
+            // Match Add Task: a single task/job link per process, with one assignment per employee.
+            // Old unstarted groups may contain one task per pair. Reuse a task owned by this split
+            // and move its retained assignment IDs rather than deleting/recreating them.
+            Set<UUID> owned = new HashSet<>(oldIds);
+            for(UUID p:ps) members.addAll(reconcileProcess(job,c,p,es,oldPairs,owned,chapter,isbn,remarks,status,creator));
+        }
+        UUID parent=existing!=null?existing.id():c.draft()?c.assignmentId():null;
+        var meta=child(c,null,es.isEmpty()?null:es.get(0),ps.isEmpty()?null:ps.get(0),false,false);
+        parent=drafts.save(jobId,parent,meta,chapter,isbn,remarks,status,creator);
+        groups.save(parent,es,ps,members);
+        return parent;
+    }
+
+    /** Only called for complete allocations after locks, ownership and history checks. */
+    private List<UUID> reconcileProcess(Job job, ProductionWorkChange c, UUID processId,
+            List<UUID> selectedEmployees, Map<String,UUID> oldPairs, Set<UUID> owned,
+            String chapter, String isbn, String remarks, String status, UUID creatorId) {
+        Map<UUID,TaskEmployeeAssignment> retained = new LinkedHashMap<>();
+        Map<UUID,Task> sources = new TreeMap<>();
+        for(UUID employeeId:selectedEmployees) {
+            UUID id=oldPairs.get(ProductionGroupStore.pair(employeeId,processId));
+            if(id!=null) {
+                TaskEmployeeAssignment a=find(id);
+                retained.put(employeeId,a);
+                sources.put(a.getTask().getId(),a.getTask());
+            }
+        }
+        // Never change a shared task that also belongs to another visible allocation.
+        Task target=sources.values().stream().filter(t -> employees.findByTaskId(t.getId()).stream()
+                .allMatch(a -> owned.contains(a.getId()))).findFirst().orElse(null);
+        boolean create=target==null;
+        Process process=processes.findById(processId).orElseThrow();
+        User creator=creatorId==null?null:users.findById(creatorId).orElseThrow();
+        int count=c.endPage()-c.startPage()+1;
+        if(create) {
+            Task template=sources.values().stream().findFirst().orElse(null);
+            target=createThroughTaskManagement(job,c,process,creator,chapter,template);
+        } else {
+            target.setAssignedDate(c.assignedDate()); target.setDueDate(c.dueDate());
+            target.setAssignedBy(creator); target.setChapterArticleBatch(chapter);
+            target.setAssignedPages(count); target.setAssignedPagesStr(c.pageRange());
+            target.setTotalPages(job.getPageCount());
+            if(c.sourceFileId()!=null||generatedArticle(c.pdfName(),chapter)) target.setDescription(taskDescription(c.pdfName(),chapter,c.sourceFileId()!=null));
+            if(target.getEstimateHours()==null)target.setEstimateHours(java.math.BigDecimal.ZERO);
+            target=tasks.save(target);
+            TaskJobAssignment link=links.findByTaskId(target.getId()).get(0);
+            link.setAssignedPages(count); links.save(link);
+        }
+        List<UUID> members=new ArrayList<>();
+        for(UUID employeeId:selectedEmployees) {
+            TaskEmployeeAssignment a=retained.get(employeeId);
+            if(a==null) {
+                a=taskService.newPendingAssignment(target,users.findById(employeeId).orElseThrow(),count);
+            } else if(!a.getTask().getId().equals(target.getId())) {
+                // The conflict check may have initialized the inverse collection. Keep it consistent
+                // so cascading a save cannot accidentally restore the former task association.
+                a.getTask().getEmployeeAssignments().remove(a);
+                a.setTask(target);
+            }
+            a.setAssignedPages(count); a.setProductionIsbn(isbn); a.setProductionRemarks(remarks);
+            a.setUpdatedAt(OffsetDateTime.now());
+            a=employees.saveAndFlush(a);
+            target.getEmployeeAssignments().add(a);
+            applyStatus(target,a,status);
+            members.add(a.getId());
+        }
+        for(Task source:sources.values()) {
+            if(source.getId().equals(target.getId()))continue;
+            retireIfEmpty(source);
+        }
+        // Also recalculate when a pending employee was added to a reused task.
+        sync(target);
+        return members;
+    }
+
+    /** Map the split to the original Add Task request. The common routine creates the task
+     * and its job link. Employee membership is reconciled separately to retain existing IDs. */
+    static String taskDescription(String pdfName, String chapter) {
+        String name=normalizePdfName(pdfName);
+        String split=trim(chapter,200);
+        return name==null ? split : split==null || generatedArticle(name,split) ? name : name+"_"+split;
+    }
+
+    static String taskDescription(String pdfName,String chapter,boolean sourceLinked) {
+        String name=normalizePdfName(pdfName);
+        return sourceLinked&&name!=null?name:taskDescription(pdfName,chapter);
+    }
+
+    private Task createThroughTaskManagement(Job job, ProductionWorkChange c, Process process,
+                                              User creator, String chapter, Task template) {
+        int count=c.endPage()-c.startPage()+1;
+        CreateTaskRequest request=new CreateTaskRequest();
+        request.setProjectId(job.getProject().getId());
+        request.setProcessIds(List.of(process.getId()));
+        request.setAssignedBy(creator==null?null:creator.getId());
+        request.setAssignedDate(c.assignedDate());
+        request.setDueDate(c.dueDate());
+        request.setChapterArticleBatch(chapter);
+        request.setAssignedPages(count);
+        request.setAssignedPagesStr(c.pageRange());
+        request.setTotalPages(job.getPageCount());
+        request.setStatus("PENDING");
+        request.setDescription(taskDescription(c.pdfName(),chapter,c.sourceFileId()!=null));
+        if(c.taskOptions()!=null){
+            var opt=c.taskOptions();
+            request.setTaskTitle(trim(opt.title(),300));
+            String description=trim(opt.description(),2000);
+            // Preserve the file identity even when the user adds custom instructions.
+            String fileDescription=request.getDescription();
+            if(description!=null && fileDescription!=null && !description.contains(fileDescription))description=trim(fileDescription+"\n"+description,2000);
+            if(description!=null)request.setDescription(description);
+            request.setEstimateHours(opt.estimateHours());request.setServerPath(trim(opt.serverPath(),1000));request.setComplexity(trim(opt.complexity(),30));
+        } else if(template==null)request.setComplexity(job.getComplexity());
+        if(template!=null) {
+            request.setComplexity(template.getComplexity());
+            request.setServerPath(template.getServerPath());
+            request.setEstimateHours(template.getEstimateHours());
+        }
+        CreateTaskRequest.JobAssignment link=new CreateTaskRequest.JobAssignment();
+        link.setJobId(job.getId()); link.setAssignedPages(count);
+        request.setJobAssignments(List.of(link));
+        return taskService.createTaskRecord(request,job.getProject(),process,creator,"PENDING");
+    }
+
+    private final jakarta.persistence.EntityManager entityManager;
+    private final TaskService taskService;
+
+    private TaskEmployeeAssignment find(UUID id) {
+        return employees.findById(id).orElseThrow(() -> new BadRequestException("Assignment no longer exists. Reload the details."));
+    }
+
+    private UUID apply(Job job, ProductionWorkChange c) {
+        String remarks = trim(c.remarks(), 2000);
+        TaskEmployeeAssignment a = c.assignmentId() == null || c.draft() ? null : find(c.assignmentId());
+        Task old = a == null ? null : a.getTask();
+        List<TaskJobAssignment> jobLinks = old == null ? List.of() : links.findByTaskId(old.getId());
+        if (old != null && jobLinks.stream().noneMatch(l -> l.getJob() != null && job.getId().equals(l.getJob().getId())))
+            throw new BadRequestException("Assignment does not belong to this job.");
+        if (a != null && a.getUser() == null) throw new BadRequestException("Assignment employee is missing.");
+        if (jobLinks.size() > 1) throw new BadRequestException("Multi-job tasks must be managed in Tasks.");
+        boolean hasHistory = a != null && (!"Pending".equalsIgnoreCase(a.getStatus())
+                || (a.getPagesCompleted() != null && a.getPagesCompleted() > 0)
+                || logs.existsByTaskIdAndUserId(old.getId(), a.getUser().getId()));
+        if (c.delete()) {
+            if (c.draft()) { drafts.delete(job.getId(),c.assignmentId()); return null; }
+            if (a == null || hasHistory) throw new BadRequestException("An assignment with work history cannot be removed.");
+            detach(old, a);
+            return null;
+        }
+        String status = c.status() == null && a != null ? a.getStatus() : normalizeStatus(c.status());
+        if (c.statusOnly() && a != null && status != null) {
+            applyStatus(old,a,status);
+            return a.getId();
+        }
+        LocalDate assignedDate = c.assignedDate();
+        String chapter = trim(c.chapterArticleBatch(), 200);
+        String isbn = c.isbn() == null && a != null ? a.getProductionIsbn() : trim(c.isbn(), 100);
+        validateOptionalFields(c,job.getPageCount());
+        Process process = c.processId() == null ? null : processes.findById(c.processId()).orElse(null);
+        if (c.processId()!=null && (process == null || !Boolean.TRUE.equals(process.getIsActive()))) throw new BadRequestException("Select an active process.");
+        User user = c.employeeId() == null ? null : users.findById(c.employeeId()).orElse(null);
+        if (c.employeeId()!=null && (user == null || !Boolean.TRUE.equals(user.getIsActive()))) throw new BadRequestException("Select an active employee.");
+        UUID existingCreator = old != null && old.getAssignedBy() != null ? old.getAssignedBy().getId() : c.draft() ? drafts.creatorId(job.getId(),c.assignmentId()) : null;
+        UUID creatorId = Boolean.TRUE.equals(c.taskCreatorSpecified()) ? c.taskCreatorId() : old != null || c.draft() ? existingCreator : SecurityUtils.getCurrentUserId();
+        User creator = creatorId == null ? null : users.findById(creatorId).orElse(null);
+        if (creatorId != null && (creator == null || (!Objects.equals(existingCreator,creatorId) && !Boolean.TRUE.equals(creator.getIsActive())))) throw new BadRequestException("Select an active task creator.");
+        boolean complete = chapter != null && process != null && user != null && assignedDate != null
+                && c.startPage()!=null && c.endPage()!=null && status!=null && job.getProject()!=null;
+        if (!complete) {
+            if (hasHistory) throw new BadRequestException("Existing work history is protected; required allocation fields cannot be cleared after work starts.");
+            UUID draftId = c.draft() ? c.assignmentId() : a == null ? null : a.getId();
+            if (a != null) detach(old,a);
+            return drafts.save(job.getId(),draftId,c,chapter,isbn,remarks,status,creatorId);
+        }
+        String range = c.pageRange();
+        boolean unchanged = old != null && Objects.equals(a.getUser().getId(), c.employeeId())
+                && Objects.equals(existingCreator, creatorId)
+                && Objects.equals(old.getAssignedDate(), assignedDate)
+                && Objects.equals(old.getProcess().getId(), c.processId())
+                && Objects.equals(normalize(old.getAssignedPagesStr(),job.getPageCount()), normalize(range,job.getPageCount()))
+                && Objects.equals(trim(old.getChapterArticleBatch(),200), chapter)
+                && Objects.equals(old.getDueDate(), c.dueDate());
+        if (unchanged) {
+            if (hasHistory && !Objects.equals(a.getProductionIsbn(), isbn)) throw new BadRequestException("ISBN is locked after work starts.");
+            a.setProductionIsbn(isbn); a.setProductionRemarks(remarks);
+            applyStatus(old,a,status);
+            return a.getId();
+        }
+        if (hasHistory) throw new BadRequestException("Employee, process, dates and allocation are locked after work starts.");
+        int count = c.endPage() - c.startPage() + 1;
+        boolean shared = old != null && employees.findByTaskId(old.getId()).size() > 1;
+        Task target = old;
+        if (old == null || shared) {
+            target = createThroughTaskManagement(job,c,process,creator,chapter,old);
+            if (shared) { // Preserve the assignment UUID; only unstarted work can move.
+                old.getEmployeeAssignments().remove(a);
+                a.setTask(target);
+            } else {
+                a = taskService.newPendingAssignment(target,user,count);
+            }
+        } else {
+            if (!Objects.equals(old.getProcess().getId(), process.getId()))
+                target.setTaskTitle(job.getJobIdCode() + " - " + process.getName());
+            if (Set.of("FINISH", "WIP", "Completed").contains(target.getStatus())) target.setStatus("PENDING");
+            if (target.getEstimateHours() == null) target.setEstimateHours(java.math.BigDecimal.ZERO);
+            target.setProcess(process); target.setAssignedPages(count); target.setAssignedPagesStr(range);
+            target.setAssignedBy(creator); target.setAssignedDate(assignedDate); target.setTotalPages(job.getPageCount());
+            target.setChapterArticleBatch(chapter); target.setDueDate(c.dueDate());
+            target = tasks.save(target);
+            TaskJobAssignment link = jobLinks.get(0);
+            link.setAssignedPages(count); links.save(link);
+        }
+        a.setUser(user); a.setAssignedPages(count); a.setProductionRemarks(remarks); a.setProductionIsbn(isbn); a.setUpdatedAt(OffsetDateTime.now());
+        employees.saveAndFlush(a);
+        if (old == null || shared) target.getEmployeeAssignments().add(a);
+        if (shared) sync(old);
+        applyStatus(target,a,status);
+        if (c.draft()) drafts.delete(job.getId(),c.assignmentId());
+        return a.getId();
+    }
+
+    static String normalizeStatus(String value) {
+        if (value == null || value.isBlank()) return null;
+        return switch (value.trim().toUpperCase(Locale.ROOT)) {
+            case "PENDING" -> "Pending";
+            case "WIP", "IN PROGRESS" -> "In Progress";
+            case "FINISH", "COMPLETED" -> "Completed";
+            default -> throw new BadRequestException("Invalid employee work status.");
+        };
+    }
+
+    static void validateOptionalFields(ProductionWorkChange c, Integer total) {
+        Integer start=c.startPage(),end=c.endPage();
+        if (!ProductionPageLabels.valid(c.startLabel(),c.endLabel(),start,end,total))
+            throw new BadRequestException("Enter a valid page range within the book's total pages.");
+        if (c.dueDate()!=null && c.assignedDate()!=null && c.dueDate().isBefore(c.assignedDate()))
+            throw new BadRequestException("Due date cannot precede assigned date.");
+    }
+
+    private void applyStatus(Task task, TaskEmployeeAssignment a, String status) {
+        boolean changed = !Objects.equals(a.getStatus(),status);
+        if (changed) {
+            if (logs.existsByTaskIdAndUserIdAndStatusIn(task.getId(),a.getUser().getId(),List.of("Running","On Break")))
+                throw new BadRequestException("Stop the active Workwise timer before changing status.");
+            a.setStatus(status);
+            // Status is administrative; never infer completed page counts or ranges.
+            a.setCompletedDate("Completed".equals(status) ? LocalDate.now() : null);
+        }
+        a.setUpdatedAt(OffsetDateTime.now());
+        employees.saveAndFlush(a);
+        if (changed) sync(task);
+    }
+
+    private void detach(Task task, TaskEmployeeAssignment a) {
+        task.getEmployeeAssignments().remove(a);
+        employees.delete(a); employees.flush();
+        retireIfEmpty(task);
+    }
+
+    private void retireIfEmpty(Task task) {
+        if (employees.findByTaskId(task.getId()).isEmpty()) {
+            task.setDeletedAt(OffsetDateTime.now()); tasks.save(task);
+        } else sync(task);
+    }
+
+    private void sync(Task task) {
+        List<TaskEmployeeAssignment> remaining = employees.findByTaskId(task.getId());
+        if (remaining.isEmpty()) return;
+        boolean allDone = remaining.stream().allMatch(x -> "Completed".equals(x.getStatus()));
+        boolean started = remaining.stream().anyMatch(x -> !"Pending".equals(x.getStatus()));
+        if (allDone) task.setStatus("FINISH");
+        else if (started) task.setStatus("WIP");
+        else if (Set.of("FINISH", "WIP", "Completed").contains(task.getStatus())) task.setStatus("PENDING");
+        tasks.save(task);
+    }
+
+    private static String normalize(String range, Integer total) {
+        if (range == null) return "";
+        if ("All Pages".equalsIgnoreCase(range) && total != null) return "1-" + total;
+        return range.replaceAll("\\s+", "").replace('–', '-');
+    }
+    private static String trim(String value, int max) {
+        if (value == null || value.isBlank()) return null;
+        if (value.trim().length() > max) throw new BadRequestException("Text exceeds " + max + " characters.");
+        return value.trim();
+    }
+}

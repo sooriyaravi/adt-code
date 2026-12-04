@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 
-const MultiSelectDropdown = ({ options, value, onChange, label, placeholder = "All", className = "filter-group" }) => {
+const MultiSelectDropdown = ({ options, value, onChange, label, placeholder = "All", className = "filter-group", disabled = false, selectAll = false, optionLabels = {} }) => {
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef(null);
 
@@ -15,6 +15,7 @@ const MultiSelectDropdown = ({ options, value, onChange, label, placeholder = "A
   }, []);
 
   const toggle = (opt) => {
+    if (disabled) return;
     if (value.includes(opt)) {
       onChange(value.filter(v => v !== opt));
     } else {
@@ -22,20 +23,23 @@ const MultiSelectDropdown = ({ options, value, onChange, label, placeholder = "A
     }
   };
 
-  const displayText = value.length === 0 ? placeholder : (value.length <= 2 ? value.join(', ') : `${value.length} selected`);
+  const selectedNames = value.map(v=>optionLabels[v] || v).join(', ');
+  const displayText = value.length === 0 ? placeholder : (selectAll || value.length <= 2 ? selectedNames : `${value.length} selected`);
 
   return (
     <div className={`${className} multi-select-container`} ref={dropdownRef} style={{ position: 'relative', display: 'flex', flexDirection: 'column', textAlign: 'left' }}>
-      <label>{label}</label>
+      {label && <label>{label}</label>}
       <div
         className="multi-select-header"
-        onClick={() => setIsOpen(!isOpen)}
+        role="button" tabIndex={disabled?-1:0} aria-disabled={disabled} aria-expanded={isOpen&&!disabled} aria-label={label||placeholder} title={selectedNames||placeholder}
+        onKeyDown={e=>{if(!disabled&&(e.key==='Enter'||e.key===' ')){e.preventDefault();setIsOpen(v=>!v);}}}
+        onClick={() => !disabled && setIsOpen(!isOpen)}
         style={{
           padding: '7px 12px',
           border: '1.5px solid #cbd5e1',
           borderRadius: '6px',
           background: '#fff',
-          cursor: 'pointer',
+          cursor: disabled ? 'not-allowed' : 'pointer',
           minHeight: '38px',
           display: 'flex',
           alignItems: 'center',
@@ -48,7 +52,7 @@ const MultiSelectDropdown = ({ options, value, onChange, label, placeholder = "A
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, textAlign: 'left' }}>{displayText}</span>
         <span style={{ fontSize: '0.7rem', color: '#94a3b8' }}>▼</span>
       </div>
-      {isOpen && (
+      {isOpen && !disabled && (
         <div
           className="multi-select-options"
           style={{
@@ -66,6 +70,7 @@ const MultiSelectDropdown = ({ options, value, onChange, label, placeholder = "A
             padding: '4px'
           }}
         >
+          {selectAll && options.length>0 && <label style={{display:'flex',alignItems:'center',gap:8,padding:'6px 8px',cursor:'pointer'}}><input type="checkbox" checked={options.every(o=>value.includes(o))} onChange={e=>onChange(e.target.checked?[...new Set([...value,...options])]:value.filter(v=>!options.includes(v)))}/> Select All</label>}
           {options.map(opt => (
             <div
               key={opt}
@@ -90,7 +95,7 @@ const MultiSelectDropdown = ({ options, value, onChange, label, placeholder = "A
                 onChange={() => { }}
                 style={{ cursor: 'pointer', margin: 0, width: 'auto', flexShrink: 0 }}
               />
-              <span>{opt}</span>
+              <span>{optionLabels[opt] || opt}</span>
             </div>
           ))}
         </div>

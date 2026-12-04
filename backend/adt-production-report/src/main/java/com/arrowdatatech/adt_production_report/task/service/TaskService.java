@@ -134,69 +134,7 @@ public class TaskService {
                                 "Process", "id", processId));
             }
 
-            String title = request.getTaskTitle();
-            if (title == null || title.isBlank()) {
-                title = autoGenerateTitle(project, process, request);
-            }
-
-            Task task = Task.builder()
-                    .project(project)
-                    .process(process)
-                    .taskTitle(title)
-                    .description(request.getDescription())
-                    .status(status)
-                    .assignedDate(request.getAssignedDate() != null ? request.getAssignedDate() : LocalDate.now())
-                    .dueDate(request.getDueDate())
-                    .assignedPages(request.getAssignedPages())
-                    .assignedPagesStr(request.getAssignedPagesStr())
-                    .complexity(request.getComplexity())
-                    .chapterArticleBatch(request.getChapterArticleBatch())
-                    .estimateHours(request.getEstimateHours() != null
-                            ? request.getEstimateHours()
-                            : BigDecimal.ZERO)
-                    .serverPath(cleanServerPath(request.getServerPath()))
-                    .assignedBy(assignedBy)
-                    .totalPages(request.getTotalPages())
-                    .build();
-
-            task = taskRepository.save(task);
-
-            // Link jobs to task
-            if (request.getJobAssignments() != null) {
-                for (CreateTaskRequest.JobAssignment ja : request.getJobAssignments()) {
-                    Job job = jobRepository.findById(ja.getJobId())
-                            .orElseThrow(() -> new ResourceNotFoundException(
-                                    "Job", "id", ja.getJobId()));
-                    TaskJobAssignment tja = TaskJobAssignment.builder()
-                            .task(task)
-                            .job(job)
-                            .assignedPages(ja.getAssignedPages())
-                            .build();
-                    taskJobRepository.save(tja);
-                }
-            }
-
-            // Link employees to task
-            if (request.getEmployeeAssignments() != null) {
-                for (CreateTaskRequest.EmployeeAssignment ea : request.getEmployeeAssignments()) {
-                    User user = userRepository
-                            .findByIdWithProfile(ea.getUserId())
-                            .orElseThrow(() -> new ResourceNotFoundException(
-                                    "User", "id", ea.getUserId()));
-                    TaskEmployeeAssignment tea = TaskEmployeeAssignment.builder()
-                            .task(task)
-                            .user(user)
-                            .assignedPages(ea.getAssignedPages())
-                            .status("Pending")
-                            .updatedAt(OffsetDateTime.now())
-                            .build();
-                    taskEmployeeRepository.save(tea);
-                }
-            }
-
-            logAction("CREATE", task);
-            log.info("Task created: {} (process: {})", task.getTaskTitle(),
-                    process != null ? process.getName() : "none");
+            Task task = createTaskRecord(request, project, process, assignedBy, status);
 
             UUID savedId = task.getId();
             createdResponses.add(toResponse(taskRepository.findById(savedId).orElseThrow()));
@@ -205,15 +143,112 @@ public class TaskService {
         return createdResponses;
     }
 
+    /** Original Add Task creation routine, shared by Production. Caller supplies resolved
+     * entities and uses the same transaction as the enclosing allocation operation. */
+    @Transactional
+    public Task createTaskRecord(CreateTaskRequest request, Project project, Process process,
+                                 User assignedBy, String status) {
+        String title = request.getTaskTitle();
+        if (title == null || title.isBlank()) {
+            title = autoGenerateTitle(project, process, request);
+        }
+
+        Task task = Task.builder()
+                .project(project)
+                .process(process)
+                .taskTitle(title)
+                .description(request.getDescription())
+                .status(status)
+                .assignedDate(request.getAssignedDate() != null ? request.getAssignedDate() : LocalDate.now())
+                .dueDate(request.getDueDate())
+                .assignedPages(request.getAssignedPages())
+                .assignedPagesStr(request.getAssignedPagesStr())
+                .complexity(request.getComplexity())
+                .chapterArticleBatch(request.getChapterArticleBatch())
+                .estimateHours(request.getEstimateHours() != null
+                        ? request.getEstimateHours()
+                        : BigDecimal.ZERO)
+                .serverPath(cleanServerPath(request.getServerPath()))
+                .assignedBy(assignedBy)
+                .totalPages(request.getTotalPages())
+                .build();
+
+        task = taskRepository.save(task);
+
+        // Link jobs to task
+        if (request.getJobAssignments() != null) {
+            for (CreateTaskRequest.JobAssignment ja : request.getJobAssignments()) {
+                Job job = jobRepository.findById(ja.getJobId())
+                        .orElseThrow(() -> new ResourceNotFoundException(
+                                "Job", "id", ja.getJobId()));
+                TaskJobAssignment tja = TaskJobAssignment.builder()
+                        .task(task)
+                        .job(job)
+                        .assignedPages(ja.getAssignedPages())
+                        .build();
+                taskJobRepository.save(tja);
+            }
+        }
+
+        // Link employees to task
+        if (request.getEmployeeAssignments() != null) {
+            for (CreateTaskRequest.EmployeeAssignment ea : request.getEmployeeAssignments()) {
+                User user = userRepository
+                        .findByIdWithProfile(ea.getUserId())
+                        .orElseThrow(() -> new ResourceNotFoundException(
+                                "User", "id", ea.getUserId()));
+                TaskEmployeeAssignment tea = newPendingAssignment(task, user, ea.getAssignedPages());
+                taskEmployeeRepository.save(tea);
+            }
+        }
+
+        logAction("CREATE", task);
+        log.info("Task created: {} (process: {})", task.getTaskTitle(),
+                process != null ? process.getName() : "none");
+        return task;
+    }
+
+    /** Shared initial employee assignment defaults; Production may add split metadata before saving. */
+    public TaskEmployeeAssignment newPendingAssignment(Task task, User user, Integer assignedPages) {
+        return TaskEmployeeAssignment.builder()
+                .task(task).user(user).assignedPages(assignedPages)
+                .status("Pending").updatedAt(OffsetDateTime.now()).build();
+    }
+
     // ─────────────────────────────────────────────
     // UPDATE TASK
     // ─────────────────────────────────────────────
     @Transactional
     public TaskResponse updateTask(UUID id, CreateTaskRequest request) {
 
+        taskRepository.lockActiveTask(id).orElseThrow(() -> new ResourceNotFoundException("Task", "id", id));
         Task task = taskRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Task", "id", id));
+
+        // Keep exact completion records and remarks when Tasks edits an allocation.
+        List<TaskEmployeeAssignment> previous = taskEmployeeRepository.findByTaskId(id);
+        boolean hasTrackedHistory = previous.stream().anyMatch(a -> a.getCompletedPageRange() != null || a.getCompletedDate() != null);
+        if (hasTrackedHistory) {
+            boolean processChanged = request.getProcessIds() != null && !request.getProcessIds().isEmpty()
+                    && !java.util.Objects.equals(request.getProcessIds().get(0), task.getProcess().getId());
+            boolean projectChanged = request.getProjectId() != null && !java.util.Objects.equals(request.getProjectId(), task.getProject().getId());
+            boolean jobsChanged = request.getJobAssignments() != null && !request.getJobAssignments().stream()
+                    .map(CreateTaskRequest.JobAssignment::getJobId).collect(Collectors.toSet()).equals(taskJobRepository.findByTaskId(id).stream()
+                            .filter(j -> j.getJob() != null).map(j -> j.getJob().getId()).collect(Collectors.toSet()));
+            boolean employeesChanged = request.getEmployeeAssignments() != null && previous.stream()
+                    .filter(a -> a.getCompletedPageRange() != null || a.getCompletedDate() != null)
+                    .anyMatch(a -> request.getEmployeeAssignments().stream().noneMatch(e -> a.getUser() != null
+                            && java.util.Objects.equals(e.getUserId(), a.getUser().getId())
+                            && java.util.Objects.equals(e.getAssignedPages(), a.getAssignedPages())));
+            if (processChanged || projectChanged || jobsChanged || employeesChanged
+                    || !java.util.Objects.equals(emptyToNull(request.getAssignedPagesStr()), emptyToNull(task.getAssignedPagesStr()))
+                    || !java.util.Objects.equals(request.getAssignedPages(), task.getAssignedPages())
+                    || !java.util.Objects.equals(request.getTotalPages(), task.getTotalPages())
+                    || !java.util.Objects.equals(emptyToNull(request.getChapterArticleBatch()), emptyToNull(task.getChapterArticleBatch()))) {
+                throw new BadRequestException("This task contains recorded completion history. Add a new allocation instead of changing its recorded work.");
+            }
+        }
 
         if (request.getProjectId() != null) {
             Project project = projectRepository
@@ -276,8 +311,30 @@ public class TaskService {
         }
 
         if (request.getEmployeeAssignments() != null) {
-            taskEmployeeRepository.deleteByTaskId(id);
+            boolean preserveDetails = taskEmployeeRepository.hasProductionGroupMembers(id)
+                    || previous.stream().anyMatch(a -> a.getCompletedPageRange() != null
+                    || a.getCompletedDate() != null || a.getProductionRemarks() != null
+                    || a.getProductionIsbn() != null || a.getProductionPdfName() != null);
+            if (!preserveDetails) taskEmployeeRepository.deleteByTaskId(id);
+            else {
+                previous.stream().filter(a -> a.getUser() == null || request.getEmployeeAssignments().stream()
+                        .noneMatch(e -> java.util.Objects.equals(e.getUserId(), a.getUser().getId())))
+                        .forEach(a -> {
+                            task.getEmployeeAssignments().remove(a);
+                            taskEmployeeRepository.delete(a);
+                        });
+                taskEmployeeRepository.flush();
+            }
             for (CreateTaskRequest.EmployeeAssignment ea : request.getEmployeeAssignments()) {
+                if (preserveDetails) {
+                    TaskEmployeeAssignment existing = previous.stream().filter(a -> a.getUser() != null
+                            && java.util.Objects.equals(a.getUser().getId(), ea.getUserId())).findFirst().orElse(null);
+                    if (existing != null) {
+                        existing.setAssignedPages(ea.getAssignedPages());
+                        taskEmployeeRepository.save(existing);
+                        continue;
+                    }
+                }
                 User user = userRepository
                         .findByIdWithProfile(ea.getUserId())
                         .orElseThrow(() -> new ResourceNotFoundException(

@@ -26,3 +26,6 @@ Thumbs.db
 # editor folders
 .vscode
 .idea
+
+# Generated local PDF.js runtime (prepared before start/build)
+/public/pdfjs/

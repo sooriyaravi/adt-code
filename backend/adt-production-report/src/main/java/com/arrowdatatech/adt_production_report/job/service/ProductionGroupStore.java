@@ -1,0 +1,80 @@
+package com.arrowdatatech.adt_production_report.job.service;
+
+import com.arrowdatatech.adt_production_report.common.exception.BadRequestException;
+import com.arrowdatatech.adt_production_report.job.dto.ProductionWorkDetailResponse;
+import com.arrowdatatech.adt_production_report.user.repository.UserRepository;
+import com.arrowdatatech.adt_production_report.process.repository.ProcessRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+import java.util.*;
+import java.util.stream.Collectors;
+
+@Repository
+@RequiredArgsConstructor
+public class ProductionGroupStore {
+    private final JdbcTemplate jdbc;
+    Map<String,String> prefixColors() {
+        Map<String,String> result=new LinkedHashMap<>();
+        jdbc.query("SELECT code,color FROM production_split_prefixes",(org.springframework.jdbc.core.RowCallbackHandler)r->result.put(r.getString(1),r.getString(2)));
+        return result;
+    }
+    private final UserRepository users;
+    private final ProcessRepository processes;
+    record Group(UUID id,List<UUID> employees,List<UUID> processes,List<UUID> members,boolean materialized) {}
+    static List<UUID> parse(String value) {
+        return value == null || value.isBlank() ? List.of() : Arrays.stream(value.split(",")).map(UUID::fromString).toList();
+    }
+    private static String encode(List<UUID> ids) {return ids.stream().map(UUID::toString).collect(Collectors.joining(","));}
+    List<Group> list(UUID jobId) {
+        return jdbc.query("""
+            SELECT g.id,array_to_string(g.employee_ids,',') AS employees,array_to_string(g.process_ids,',') AS processes,g.materialized
+            FROM production_work_groups g JOIN production_work_drafts d ON d.id=g.id WHERE d.job_id=?
+            """,(rs,n)->new Group(rs.getObject("id",UUID.class),parse(rs.getString("employees")),parse(rs.getString("processes")),List.of(),rs.getBoolean("materialized")),jobId)
+            .stream().map(g->new Group(g.id(),g.employees(),g.processes(),jdbc.query(
+                    "SELECT assignment_id FROM production_work_group_members WHERE group_id=? ORDER BY assignment_id",(rs,n)->rs.getObject(1,UUID.class),g.id()),g.materialized())).toList();
+    }
+    Group require(UUID jobId, UUID id) {
+        return list(jobId).stream().filter(g->g.id().equals(id)).findFirst().orElseThrow(()->new BadRequestException("Work group no longer exists. Reload the details."));
+    }
+    boolean isGroup(UUID id) {return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM production_work_groups WHERE id=?)",Boolean.class,id));}
+    boolean isMember(UUID id) {return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM production_work_group_members WHERE assignment_id=?)",Boolean.class,id));}
+    void save(UUID id,List<UUID> employees,List<UUID> processes,List<UUID> members) {
+        jdbc.update("""
+            INSERT INTO production_work_groups(id,employee_ids,process_ids,materialized) VALUES (?,string_to_array(?,',')::uuid[],string_to_array(?,',')::uuid[],?)
+            ON CONFLICT(id) DO UPDATE SET employee_ids=EXCLUDED.employee_ids,process_ids=EXCLUDED.process_ids,materialized=EXCLUDED.materialized
+            """,id,encode(employees),encode(processes),!members.isEmpty());
+        jdbc.update("DELETE FROM production_work_group_members WHERE group_id=?",id);
+        for(UUID member:members) jdbc.update("INSERT INTO production_work_group_members(group_id,assignment_id) VALUES (?,?)",id,member);
+    }
+    Map<UUID,String> employeeNames(List<UUID> ids) {
+        Map<UUID,String> result=new LinkedHashMap<>();
+        for(UUID id:ids) users.findById(id).ifPresent(u->result.put(id,u.getEmployeeProfile()!=null && u.getEmployeeProfile().getFullName()!=null ? u.getEmployeeProfile().getFullName() : u.getUserCode()));
+        return result;
+    }
+    Map<UUID,String> processNames(List<UUID> ids) {
+        Map<UUID,String> result=new LinkedHashMap<>();
+        for(UUID id:ids) processes.findById(id).ifPresent(p->result.put(id,p.getName()));
+        return result;
+    }
+    static String memberRange(ProductionWorkDetailResponse m) {
+        String range=Objects.toString(m.getAssignedPagesStr(), "").trim();
+        if("All Pages".equalsIgnoreCase(range)&&m.getAssignedPages()!=null)return "1-"+m.getAssignedPages();
+        return range.replaceAll("\\s+", "").replace('–','-');
+    }
+    static String pair(UUID employee, UUID process) {return employee+":"+process;}
+    static boolean conflict(ProductionWorkDetailResponse d,Group g,List<ProductionWorkDetailResponse> members) {
+        if(members.size()!=g.members().size())return true;
+        if(members.isEmpty())return g.materialized();
+        if(!g.materialized())return true;
+        Set<String> expected=new HashSet<>();
+        for(UUID e:g.employees())for(UUID p:g.processes())expected.add(pair(e,p));
+        Set<String> actual=new HashSet<>();
+        String range=Objects.toString(d.getDraftStartPageLabel(),Objects.toString(d.getDraftStartPage(),""))+"-"+Objects.toString(d.getDraftEndPageLabel(),Objects.toString(d.getDraftEndPage(),""));
+        for(var m:members) {
+            actual.add(pair(m.getEmployeeId(),m.getProcessId()));
+            if(m.isMultiJob()||!Objects.equals(m.getChapterArticleBatch(),d.getChapterArticleBatch())||!Objects.equals(m.getIsbn(),d.getIsbn())||!Objects.equals(m.getAssignedDate(),d.getAssignedDate())||!Objects.equals(m.getDueDate(),d.getDueDate())||!Objects.equals(m.getTaskCreatorId(),d.getTaskCreatorId())||!range.equals(memberRange(m)))return true;
+        }
+        return actual.size()!=members.size()||!expected.equals(actual);
+    }
+}
