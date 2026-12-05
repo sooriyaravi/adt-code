@@ -70,6 +70,19 @@ It can't be updated safely by this script. Ask your admin to deploy ${IMAGE_NAME
 fi
 ok "Found: ${TARGET_TYPE} '${TARGET_NAME}' in resource group '${TARGET_RG}'"
 
+CURRENT_IMAGE=""; CURRENT_REGISTRY=""
+if [[ "$TARGET_TYPE" == "containerapp" ]]; then
+  CURRENT_IMAGE=$(az containerapp show -g "$TARGET_RG" -n "$TARGET_NAME" \
+      --query "properties.template.containers[0].image" -o tsv)
+  CURRENT_REGISTRY="${CURRENT_IMAGE%%.azurecr.io/*}"
+  echo "Currently running: ${CURRENT_IMAGE}"
+  # Prefer the registry the app already uses, if this account can reach it.
+  if [[ "$CURRENT_IMAGE" == *.azurecr.io/* ]] && az acr show -n "$CURRENT_REGISTRY" -o none 2>/dev/null; then
+    REGISTRY="$CURRENT_REGISTRY"
+  fi
+  FULL_IMAGE="${REGISTRY}.azurecr.io/${IMAGE_NAME}:${TAG}"
+fi
+
 # ---------------------------------------------------------------- 2. build
 say "Step 2/4: Building your code into ${FULL_IMAGE} (about 4 minutes)"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -83,8 +96,17 @@ fi
 
 IMAGES=(--image "${IMAGE_NAME}:${TAG}")
 [[ "$TARGET_TYPE" == "aci" ]] && IMAGES+=(--image "${IMAGE_NAME}:latest")
-az acr build --registry "$REGISTRY" "${IMAGES[@]}" "$SRC" \
-  || fail "The build failed. The live website was NOT changed. Check the error above."
+if ! az acr build --registry "$REGISTRY" "${IMAGES[@]}" "$SRC"; then
+  if [[ "$REGISTRY" != "arrowdatatechacr" ]]; then
+    echo "Could not build in ${REGISTRY} (probably no push permission). Using arrowdatatechacr instead."
+    REGISTRY="arrowdatatechacr"
+    FULL_IMAGE="${REGISTRY}.azurecr.io/${IMAGE_NAME}:${TAG}"
+    az acr build --registry "$REGISTRY" "${IMAGES[@]}" "$SRC" \
+      || fail "The build failed. The live website was NOT changed. Check the error above."
+  else
+    fail "The build failed. The live website was NOT changed. Check the error above."
+  fi
+fi
 ok "Build finished: ${FULL_IMAGE}"
 
 # ---------------------------------------------------------------- 3. deploy
@@ -101,7 +123,15 @@ case "$TARGET_TYPE" in
       --linux-fx-version "DOCKER|${FULL_IMAGE}" -o none
     az webapp restart -g "$TARGET_RG" -n "$TARGET_NAME" ;;
   containerapp)
-    az containerapp update -g "$TARGET_RG" -n "$TARGET_NAME" --image "$FULL_IMAGE" -o none ;;
+    if [[ "$REGISTRY" != "$CURRENT_REGISTRY" ]]; then
+      echo "Giving the app permission to pull from ${REGISTRY}..."
+      pw=$(az acr credential show -n "$REGISTRY" --query 'passwords[0].value' -o tsv)
+      az containerapp registry set -g "$TARGET_RG" -n "$TARGET_NAME" \
+        --server "${REGISTRY}.azurecr.io" --username "$REGISTRY" --password "$pw" -o none
+    fi
+    az containerapp update -g "$TARGET_RG" -n "$TARGET_NAME" --image "$FULL_IMAGE" -o none
+    echo "To go back to the previous version later, run:"
+    echo "  az containerapp update -g $TARGET_RG -n $TARGET_NAME --image $CURRENT_IMAGE" ;;
   aci)
     az container restart -g "$TARGET_RG" -n "$TARGET_NAME" ;;
 esac
