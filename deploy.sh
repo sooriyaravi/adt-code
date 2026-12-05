@@ -42,16 +42,19 @@ done < <(az webapp list --query "[].[name,resourceGroup]" -o tsv 2>/dev/null || 
 # Container Apps
 if [[ -z "$TARGET_TYPE" ]]; then
   az extension add --name containerapp --only-show-errors >/dev/null 2>&1 || true
-  read -r name rg < <(az containerapp list \
-      --query "[?contains(to_string(@), '${IMAGE_NAME}')] | [0].[name,resourceGroup]" -o tsv 2>/dev/null) || true
-  if [[ -n "${name:-}" ]]; then TARGET_TYPE="containerapp"; TARGET_NAME="$name"; TARGET_RG="$rg"; fi
+  read -r name id < <(az containerapp list \
+      --query "[?contains(to_string(@), '${IMAGE_NAME}')] | [0].{n:name, i:id}" -o tsv 2>/dev/null) || true
+  if [[ -n "${name:-}" ]]; then
+    TARGET_TYPE="containerapp"; TARGET_NAME="$name"; TARGET_RG="$(echo "$id" | cut -d/ -f5)"
+  fi
 fi
 
 # Container Instances
 if [[ -z "$TARGET_TYPE" ]]; then
-  read -r name rg < <(az container list \
-      --query "[?contains(to_string(@), '${IMAGE_NAME}')] | [0].[name,resourceGroup]" -o tsv 2>/dev/null) || true
+  read -r name id < <(az container list \
+      --query "[?contains(to_string(@), '${IMAGE_NAME}')] | [0].{n:name, i:id}" -o tsv 2>/dev/null) || true
   if [[ -n "${name:-}" ]]; then
+    rg="$(echo "$id" | cut -d/ -f5)"
     TARGET_TYPE="aci"; TARGET_NAME="$name"; TARGET_RG="$rg"
     imgs=$(az container show -g "$rg" -n "$name" --query "to_string(containers[].image)" -o tsv 2>/dev/null || true)
     [[ "$imgs" == *"${IMAGE_NAME}:latest"* ]] && ACI_USES_LATEST="yes"
@@ -68,6 +71,7 @@ if [[ "$TARGET_TYPE" == "aci" && "$ACI_USES_LATEST" != "yes" ]]; then
   fail "Found Container Instance '${TARGET_NAME}', but it uses a fixed image version.
 It can't be updated safely by this script. Ask your admin to deploy ${IMAGE_NAME}."
 fi
+[[ -n "$TARGET_RG" ]] || fail "Found ${TARGET_NAME} but could not read its resource group."
 ok "Found: ${TARGET_TYPE} '${TARGET_NAME}' in resource group '${TARGET_RG}'"
 
 CURRENT_IMAGE=""; CURRENT_REGISTRY=""
