@@ -1,0 +1,5 @@
+# Copy this file to database.properties and enter the credentials for your local PostgreSQL instance.
+# This file is loaded when the backend is started from backend/adt-production-report.
+spring.datasource.url=${DB_URL:jdbc:postgresql://localhost:5432/adt_production}
+spring.datasource.username=${DB_USERNAME:postgres}
+spring.datasource.password=${DB_PASSWORD:replace-with-your-local-postgres-password}

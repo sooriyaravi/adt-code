@@ -40,6 +40,7 @@ logs/
 
 # Environment files
 .env
+/config/database.properties
 
 # OS files
 .DS_Store
