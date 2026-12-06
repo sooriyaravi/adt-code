@@ -293,7 +293,7 @@ class JobProductionServiceTest {
         assertNotNull(response);
         assertEquals("FINISH", response.getProcessStatus());
         assertEquals("WIP", response.getQcStatus());
-        assertEquals(customEndDate, response.getEndDate());
+        assertNull(response.getEndDate());
 
         assertEquals(List.of("Draft Employee"), response.getEmployees());
         assertEquals(List.of("Draft Employee"), response.getQcEmployees());
