@@ -44,6 +44,9 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/", "/index.html", "/static/**", "/*.ico", "/*.json", "/*.png", "/image/**", "/images/**",
                         "/about", "/services/**", "/contact", "/careers", "/sitemap", "/workwise", "/workwise/**").permitAll()
+                .requestMatchers(HttpMethod.GET,
+                     "/pdfjs/pdf.min.mjs",
+                     "/pdfjs/pdf.worker.min.mjs").permitAll()        
                 
                 // 2. PUBLIC API ENDPOINTS
                 .requestMatchers("/api/auth/login", "/api/auth/refresh", "/api/auth/logout", "/api/users/top-performers", "/api/settings/public").permitAll()

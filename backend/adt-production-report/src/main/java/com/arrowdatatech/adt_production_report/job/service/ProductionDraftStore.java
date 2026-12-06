@@ -34,26 +34,26 @@ public class ProductionDraftStore {
 
 
     List<ProductionSourceFile> sourceFiles(UUID jobId) {
-        return jdbc.query("SELECT id,filename,page_count FROM production_source_files WHERE job_id=? ORDER BY registration_order",
-                (rs,n)->new ProductionSourceFile(rs.getObject(1,UUID.class),rs.getString(2),rs.getObject(3,Integer.class)),jobId);
+        return jdbc.query("SELECT id,filename,page_count,page_count_detected FROM production_source_files WHERE job_id=? ORDER BY registration_order",
+                (rs,n)->new ProductionSourceFile(rs.getObject(1,UUID.class),rs.getString(2),rs.getObject(3,Integer.class),rs.getObject(4,Boolean.class)),jobId);
     }
 
-    ProductionSourceFile registerSource(UUID jobId,String name,Integer pages) {
-        var existing=jdbc.query("SELECT id,filename,page_count FROM production_source_files WHERE job_id=? AND LOWER(filename)=LOWER(?)",
-                (rs,n)->new ProductionSourceFile(rs.getObject(1,UUID.class),rs.getString(2),rs.getObject(3,Integer.class)),jobId,name);
+    ProductionSourceFile registerSource(UUID jobId,String name,Integer pages,Boolean detected) {
+        var existing=jdbc.query("SELECT id,filename,page_count,page_count_detected FROM production_source_files WHERE job_id=? AND LOWER(filename)=LOWER(?)",
+                (rs,n)->new ProductionSourceFile(rs.getObject(1,UUID.class),rs.getString(2),rs.getObject(3,Integer.class),rs.getObject(4,Boolean.class)),jobId,name);
         if(!existing.isEmpty()) {
             var f=existing.get(0);
-            if(pages!=null && f.pageCount()!=null && !pages.equals(f.pageCount()))
+            if(pages!=null && f.pageCount()!=null && !pages.equals(f.pageCount()) && !(Boolean.TRUE.equals(detected)&&!Boolean.TRUE.equals(f.detected())))
                 throw new BadRequestException("Source file already registered with a different page count: "+name);
-            if(pages!=null && f.pageCount()==null) {
-                jdbc.update("UPDATE production_source_files SET page_count=? WHERE job_id=? AND id=?",pages,jobId,f.id());
-                return new ProductionSourceFile(f.id(),f.filename(),pages);
+            if(pages!=null && (f.pageCount()==null || (Boolean.TRUE.equals(detected)&&!Boolean.TRUE.equals(f.detected())))) {
+                jdbc.update("UPDATE production_source_files SET page_count=?,page_count_detected=? WHERE job_id=? AND id=?",pages,Boolean.TRUE.equals(detected),jobId,f.id());
+                return new ProductionSourceFile(f.id(),f.filename(),pages,Boolean.TRUE.equals(detected));
             }
             return f;
         }
         UUID id=UUID.randomUUID();
-        jdbc.update("INSERT INTO production_source_files(id,job_id,filename,page_count) VALUES (?,?,?,?)",id,jobId,name,pages);
-        return new ProductionSourceFile(id,name,pages);
+        jdbc.update("INSERT INTO production_source_files(id,job_id,filename,page_count,page_count_detected) VALUES (?,?,?,?,?)",id,jobId,name,pages,pages!=null&&Boolean.TRUE.equals(detected));
+        return new ProductionSourceFile(id,name,pages,pages!=null&&Boolean.TRUE.equals(detected));
     }
 
     void deleteSource(UUID jobId,UUID sourceId) {
@@ -86,7 +86,7 @@ public class ProductionDraftStore {
         // PDF Name is Production-only metadata, not part of the task conflict baseline.
         snapshot.remove("pdfName");
         snapshot.remove("sourceFileId"); snapshot.remove("sourceFileName");
-        snapshot.remove("sourcePageCount"); snapshot.remove("importedFile");
+        snapshot.remove("sourcePageCount"); snapshot.remove("sourcePageCountDetected"); snapshot.remove("importedFile");
         snapshot.remove("taskUpdateProtected");
         snapshot.remove("pendingTaskStatusOnly");
         // Keep existing pending-task baselines compatible with rows predating page labels.

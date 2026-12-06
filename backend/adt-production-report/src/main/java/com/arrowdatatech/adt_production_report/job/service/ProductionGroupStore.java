@@ -21,18 +21,22 @@ public class ProductionGroupStore {
     }
     private final UserRepository users;
     private final ProcessRepository processes;
-    record Group(UUID id,List<UUID> employees,List<UUID> processes,List<UUID> members,boolean materialized) {}
+    record Group(UUID id,List<UUID> employees,List<UUID> processes,List<UUID> members,boolean materialized,String taskScope) {
+        Group(UUID id,List<UUID> employees,List<UUID> processes,List<UUID> members,boolean materialized) {
+            this(id,employees,processes,members,materialized,null);
+        }
+    }
     static List<UUID> parse(String value) {
         return value == null || value.isBlank() ? List.of() : Arrays.stream(value.split(",")).map(UUID::fromString).toList();
     }
     private static String encode(List<UUID> ids) {return ids.stream().map(UUID::toString).collect(Collectors.joining(","));}
     List<Group> list(UUID jobId) {
         return jdbc.query("""
-            SELECT g.id,array_to_string(g.employee_ids,',') AS employees,array_to_string(g.process_ids,',') AS processes,g.materialized
+            SELECT g.id,array_to_string(g.employee_ids,',') AS employees,array_to_string(g.process_ids,',') AS processes,g.materialized,g.task_scope
             FROM production_work_groups g JOIN production_work_drafts d ON d.id=g.id WHERE d.job_id=?
-            """,(rs,n)->new Group(rs.getObject("id",UUID.class),parse(rs.getString("employees")),parse(rs.getString("processes")),List.of(),rs.getBoolean("materialized")),jobId)
+            """,(rs,n)->new Group(rs.getObject("id",UUID.class),parse(rs.getString("employees")),parse(rs.getString("processes")),List.of(),rs.getBoolean("materialized"),rs.getString("task_scope")),jobId)
             .stream().map(g->new Group(g.id(),g.employees(),g.processes(),jdbc.query(
-                    "SELECT assignment_id FROM production_work_group_members WHERE group_id=? ORDER BY assignment_id",(rs,n)->rs.getObject(1,UUID.class),g.id()),g.materialized())).toList();
+                    "SELECT assignment_id FROM production_work_group_members WHERE group_id=? ORDER BY assignment_id",(rs,n)->rs.getObject(1,UUID.class),g.id()),g.materialized(),g.taskScope())).toList();
     }
     Group require(UUID jobId, UUID id) {
         return list(jobId).stream().filter(g->g.id().equals(id)).findFirst().orElseThrow(()->new BadRequestException("Work group no longer exists. Reload the details."));
@@ -42,10 +46,13 @@ public class ProductionGroupStore {
     void save(UUID id,List<UUID> employees,List<UUID> processes,List<UUID> members) {
         jdbc.update("""
             INSERT INTO production_work_groups(id,employee_ids,process_ids,materialized) VALUES (?,string_to_array(?,',')::uuid[],string_to_array(?,',')::uuid[],?)
-            ON CONFLICT(id) DO UPDATE SET employee_ids=EXCLUDED.employee_ids,process_ids=EXCLUDED.process_ids,materialized=EXCLUDED.materialized
+            ON CONFLICT(id) DO UPDATE SET employee_ids=EXCLUDED.employee_ids,process_ids=EXCLUDED.process_ids,materialized=EXCLUDED.materialized,task_scope=NULL
             """,id,encode(employees),encode(processes),!members.isEmpty());
         jdbc.update("DELETE FROM production_work_group_members WHERE group_id=?",id);
         for(UUID member:members) jdbc.update("INSERT INTO production_work_group_members(group_id,assignment_id) VALUES (?,?)",id,member);
+    }
+    void setTaskScope(UUID id,String scope) {
+        jdbc.update("UPDATE production_work_groups SET task_scope=? WHERE id=?",scope,id);
     }
     Map<UUID,String> employeeNames(List<UUID> ids) {
         Map<UUID,String> result=new LinkedHashMap<>();
@@ -71,9 +78,12 @@ public class ProductionGroupStore {
         for(UUID e:g.employees())for(UUID p:g.processes())expected.add(pair(e,p));
         Set<String> actual=new HashSet<>();
         String range=Objects.toString(d.getDraftStartPageLabel(),Objects.toString(d.getDraftStartPage(),""))+"-"+Objects.toString(d.getDraftEndPageLabel(),Objects.toString(d.getDraftEndPage(),""));
+        // Legacy groups stored the split as the task scope; new groups store the
+        // last published filename, not the current (possibly locally edited) filename.
+        String expectedScope=g.taskScope()==null?d.getChapterArticleBatch():g.taskScope();
         for(var m:members) {
             actual.add(pair(m.getEmployeeId(),m.getProcessId()));
-            if(m.isMultiJob()||!Objects.equals(m.getChapterArticleBatch(),d.getChapterArticleBatch())||!Objects.equals(m.getIsbn(),d.getIsbn())||!Objects.equals(m.getAssignedDate(),d.getAssignedDate())||!Objects.equals(m.getDueDate(),d.getDueDate())||!Objects.equals(m.getTaskCreatorId(),d.getTaskCreatorId())||!range.equals(memberRange(m)))return true;
+            if(m.isMultiJob()||!Objects.equals(m.getChapterArticleBatch(),expectedScope)||!Objects.equals(m.getIsbn(),d.getIsbn())||!Objects.equals(m.getAssignedDate(),d.getAssignedDate())||!Objects.equals(m.getDueDate(),d.getDueDate())||!Objects.equals(m.getTaskCreatorId(),d.getTaskCreatorId())||!range.equals(memberRange(m)))return true;
         }
         return actual.size()!=members.size()||!expected.equals(actual);
     }

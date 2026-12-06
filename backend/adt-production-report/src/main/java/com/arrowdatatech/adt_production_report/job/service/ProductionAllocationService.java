@@ -63,7 +63,7 @@ public class ProductionAllocationService {
             if(name==null||name.contains("/")||name.contains("\\")) throw new BadRequestException("Enter a filename, not a path.");
             if(file.pageCount()!=null&&file.pageCount()<1) throw new BadRequestException("Source page count must be positive.");
             if(!names.add(name.toLowerCase(Locale.ROOT))) throw new BadRequestException("Duplicate source filename: "+name);
-            result.add(drafts.registerSource(jobId,name,file.pageCount()));
+            result.add(drafts.registerSource(jobId,name,file.pageCount(),file.detected()));
         }
         return result;
     }
@@ -108,7 +108,7 @@ public class ProductionAllocationService {
             if(link!=null) {
                 var source=sourceFiles.get(link.sourceFileId());
                 if(source!=null) { visible.setSourceFileId(source.id()); visible.setSourceFileName(source.filename());
-                    visible.setSourcePageCount(source.pageCount()); visible.setImportedFile(link.importedFile()); }
+                    visible.setSourcePageCount(source.pageCount()); visible.setSourcePageCountDetected(source.detected()); visible.setImportedFile(link.importedFile()); }
             }
             return visible;
         }).toList();
@@ -191,7 +191,7 @@ public class ProductionAllocationService {
         if(change.taskOptions()!=null) {
             var opt=change.taskOptions();
             if(opt.estimateHours()!=null && (opt.estimateHours().signum()<0||opt.estimateHours().compareTo(new java.math.BigDecimal("9999.99"))>0)) throw new BadRequestException("Estimate hours must be between 0 and 9999.99.");
-            requireTaskReady(jobs.findById(jobId).orElseThrow(),change);
+            requireTaskReadyForRecord(jobs.findById(jobId).orElseThrow(),change,recordId);
             persist(jobId,List.of(change),false);
             return persist(jobId,List.of(change),true);
         }
@@ -218,7 +218,7 @@ public class ProductionAllocationService {
         }
         if (row.isTaskCreated() && row.isTaskUpdateProtected() && !c.statusOnly())
             throw new BadRequestException("Work Details is saved, but linked tasks have work history. Allocation updates must be managed in Tasks.");
-        if (!(row.isTaskCreated() && c.statusOnly())) requireTaskReady(job,c);
+        if (!(row.isTaskCreated() && c.statusOnly())) requireTaskReadyForRecord(job,c,recordId);
         return persist(jobId,List.of(c),true);
     }
 
@@ -230,7 +230,13 @@ public class ProductionAllocationService {
         return getWorkDetails(jobId);
     }
 
-    static void requireTaskReady(Job job, ProductionWorkChange c) {
+    private void requireTaskReadyForRecord(Job job, ProductionWorkChange c, UUID recordId) {
+        var link=drafts.sourceLinks(job.getId()).get(recordId);
+        var source=link==null?null:drafts.sourceFiles(job.getId()).stream().filter(f->f.id().equals(link.sourceFileId())).findFirst().orElse(null);
+        requireTaskReady(job,c,source);
+    }
+    static void requireTaskReady(Job job, ProductionWorkChange c) { requireTaskReady(job,c,null); }
+    static void requireTaskReady(Job job, ProductionWorkChange c, ProductionSourceFile source) {
         List<String> missing=new ArrayList<>();
         if(trim(c.chapterArticleBatch(),200)==null) missing.add("File Split");
         if(c.startPage()==null || c.endPage()==null) missing.add("Start and End Page");
@@ -240,7 +246,7 @@ public class ProductionAllocationService {
         if(normalizeStatus(c.status())==null) missing.add("Status");
         if(job.getProject()==null) missing.add("Project");
         if(!missing.isEmpty()) throw new BadRequestException("Complete before creating tasks: "+String.join(", ",missing)+".");
-        validateOptionalFields(c,job.getPageCount());
+        validateOptionalFields(c,source!=null?source.pageCount():job.getPageCount(),source!=null);
     }
 
     private List<ProductionWorkDetailResponse> persist(UUID jobId, List<ProductionWorkChange> changes, boolean publish) {
@@ -302,8 +308,9 @@ public class ProductionAllocationService {
             if(source!=null&&!c.delete()) {
                 if(publish && !validSourceSplit(c.chapterArticleBatch())) throw new BadRequestException("Select a valid File Split before creating tasks.");
                 if(!publish && c.chapterArticleBatch()!=null && !c.chapterArticleBatch().isBlank() && !validPreparationSplit(c.chapterArticleBatch())) throw new BadRequestException("Select a valid File Split.");
-                if(!c.pdfNameOnly()&&!c.statusOnly()) validateOptionalFields(c,source.pageCount());
+                if(!c.pdfNameOnly()&&!c.statusOnly()) validateOptionalFields(c,source.pageCount(),true);
             }
+            if(source==null&&!c.delete()&&!c.pdfNameOnly()&&!c.statusOnly()) validateOptionalFields(c,job.getPageCount());
             UUID savedId;
             String previousSplit=base==null?null:overlayPending(jobId,base).getChapterArticleBatch();
             if(!publish && !c.delete() && !Objects.equals(previousSplit,c.chapterArticleBatch())) {
@@ -434,7 +441,7 @@ public class ProductionAllocationService {
         var m=ARTICLE_SPLIT.matcher(split.strip());
         if(!m.matches()) return name;
         String head=m.group(1)+"_", tail=m.group(2)==null?"":"-"+m.group(2);
-        if(name.startsWith(head) && name.endsWith(tail) && name.length()>=head.length()+tail.length())
+        if(name.startsWith(head) && name.length()>=head.length()+tail.length() && name.regionMatches(true,name.length()-tail.length(),tail,0,tail.length()))
             name=name.substring(head.length(),name.length()-tail.length());
         return cleanArticleDefault(name);
     }
@@ -446,7 +453,7 @@ public class ProductionAllocationService {
         var m=ARTICLE_SPLIT.matcher(split.strip());
         if(!m.matches()) return name;
         String base=articleBase(name,split);
-        return base==null?null:normalizePdfName(m.group(1)+"_"+base+(m.group(2)==null?"":"-"+m.group(2)));
+        return base==null?null:normalizePdfName(m.group(1)+"_"+base+(m.group(2)==null?"":"-"+m.group(2).toUpperCase(Locale.ROOT)));
     }
 
     static boolean generatedArticle(String name,String split) {
@@ -479,7 +486,6 @@ public class ProductionAllocationService {
         UUID jobId=job.getId();
         List<UUID> es=selection(c.employeeIds(),c.employeeId()), ps=selection(c.processIds(),c.processId());
         if(es.size()>200||ps.size()>200||(long)es.size()*ps.size()>200) throw new BadRequestException("Select at most 200 employee/process combinations per split.");
-        validateOptionalFields(c,job.getPageCount());
         String chapter=trim(c.chapterArticleBatch(),200),isbn=trim(c.isbn(),100),remarks=trim(c.remarks(),2000),status=base!=null && base.isTaskCreated() && "Mixed".equals(c.status()) ? "Mixed" : normalizeStatus(c.status());
         for(UUID e:es) if(!users.findById(e).map(u->Boolean.TRUE.equals(u.getIsActive()) || (base!=null && selection(base.getEmployeeIds(),base.getEmployeeId()).contains(e))).orElse(false)) throw new BadRequestException("Select active employees.");
         for(UUID p:ps) if(!processes.findById(p).map(x->Boolean.TRUE.equals(x.getIsActive()) || (base!=null && selection(base.getProcessIds(),base.getProcessId()).contains(p))).orElse(false)) throw new BadRequestException("Select active processes.");
@@ -539,7 +545,6 @@ public class ProductionAllocationService {
         }
         List<UUID> es=selection(c.employeeIds(),c.employeeId()), ps=selection(c.processIds(),c.processId());
         if(es.size()>200||ps.size()>200||(long)es.size()*ps.size()>200)throw new BadRequestException("Select at most 200 employee/process combinations per split.");
-        validateOptionalFields(c,job.getPageCount());
         String chapter=trim(c.chapterArticleBatch(),200),isbn=trim(c.isbn(),100),remarks=trim(c.remarks(),2000),status=normalizeStatus(c.status());
         if(c.statusOnly() && existing!=null && !oldIds.isEmpty()) {
             if(status==null||!es.equals(existing.employees())||!ps.equals(existing.processes()))throw new BadRequestException("Invalid grouped status change.");
@@ -566,6 +571,7 @@ public class ProductionAllocationService {
         var meta=child(c,null,es.isEmpty()?null:es.get(0),ps.isEmpty()?null:ps.get(0),false,false);
         parent=drafts.save(jobId,parent,meta,chapter,isbn,remarks,status,creator);
         groups.save(parent,es,ps,members);
+        if (!members.isEmpty()) groups.setTaskScope(parent,taskScope(c.pdfName(),chapter));
         return parent;
     }
 
@@ -592,12 +598,12 @@ public class ProductionAllocationService {
         int count=c.endPage()-c.startPage()+1;
         if(create) {
             Task template=sources.values().stream().findFirst().orElse(null);
-            target=createThroughTaskManagement(job,c,process,creator,chapter,template);
+            target=createThroughTaskManagement(job,c,process,creator,chapter,taskScope(c.pdfName(),chapter),template);
         } else {
             target.setAssignedDate(c.assignedDate()); target.setDueDate(c.dueDate());
-            target.setAssignedBy(creator); target.setChapterArticleBatch(chapter);
+            target.setAssignedBy(creator); target.setChapterArticleBatch(taskScope(c.pdfName(),chapter));
             target.setAssignedPages(count); target.setAssignedPagesStr(c.pageRange());
-            target.setTotalPages(job.getPageCount());
+            target.setTotalPages(count);
             if(c.sourceFileId()!=null||generatedArticle(c.pdfName(),chapter)) target.setDescription(taskDescription(c.pdfName(),chapter,c.sourceFileId()!=null));
             if(target.getEstimateHours()==null)target.setEstimateHours(java.math.BigDecimal.ZERO);
             target=tasks.save(target);
@@ -633,6 +639,12 @@ public class ProductionAllocationService {
 
     /** Map the split to the original Add Task request. The common routine creates the task
      * and its job link. Employee membership is reconciled separately to retain existing IDs. */
+    // The published task scope is separate from the planning row's File Split.
+    static String taskScope(String pdfName, String chapter) {
+        String name=normalizePdfName(pdfName);
+        return name==null?trim(chapter,200):name;
+    }
+
     static String taskDescription(String pdfName, String chapter) {
         String name=normalizePdfName(pdfName);
         String split=trim(chapter,200);
@@ -645,7 +657,7 @@ public class ProductionAllocationService {
     }
 
     private Task createThroughTaskManagement(Job job, ProductionWorkChange c, Process process,
-                                              User creator, String chapter, Task template) {
+                                              User creator, String chapter, String scope, Task template) {
         int count=c.endPage()-c.startPage()+1;
         CreateTaskRequest request=new CreateTaskRequest();
         request.setProjectId(job.getProject().getId());
@@ -653,10 +665,10 @@ public class ProductionAllocationService {
         request.setAssignedBy(creator==null?null:creator.getId());
         request.setAssignedDate(c.assignedDate());
         request.setDueDate(c.dueDate());
-        request.setChapterArticleBatch(chapter);
+        request.setChapterArticleBatch(scope);
         request.setAssignedPages(count);
         request.setAssignedPagesStr(c.pageRange());
-        request.setTotalPages(job.getPageCount());
+        request.setTotalPages(count);
         request.setStatus("PENDING");
         request.setDescription(taskDescription(c.pdfName(),chapter,c.sourceFileId()!=null));
         if(c.taskOptions()!=null){
@@ -713,7 +725,6 @@ public class ProductionAllocationService {
         LocalDate assignedDate = c.assignedDate();
         String chapter = trim(c.chapterArticleBatch(), 200);
         String isbn = c.isbn() == null && a != null ? a.getProductionIsbn() : trim(c.isbn(), 100);
-        validateOptionalFields(c,job.getPageCount());
         Process process = c.processId() == null ? null : processes.findById(c.processId()).orElse(null);
         if (c.processId()!=null && (process == null || !Boolean.TRUE.equals(process.getIsActive()))) throw new BadRequestException("Select an active process.");
         User user = c.employeeId() == null ? null : users.findById(c.employeeId()).orElse(null);
@@ -749,7 +760,7 @@ public class ProductionAllocationService {
         boolean shared = old != null && employees.findByTaskId(old.getId()).size() > 1;
         Task target = old;
         if (old == null || shared) {
-            target = createThroughTaskManagement(job,c,process,creator,chapter,old);
+            target = createThroughTaskManagement(job,c,process,creator,chapter,chapter,old);
             if (shared) { // Preserve the assignment UUID; only unstarted work can move.
                 old.getEmployeeAssignments().remove(a);
                 a.setTask(target);
@@ -762,7 +773,7 @@ public class ProductionAllocationService {
             if (Set.of("FINISH", "WIP", "Completed").contains(target.getStatus())) target.setStatus("PENDING");
             if (target.getEstimateHours() == null) target.setEstimateHours(java.math.BigDecimal.ZERO);
             target.setProcess(process); target.setAssignedPages(count); target.setAssignedPagesStr(range);
-            target.setAssignedBy(creator); target.setAssignedDate(assignedDate); target.setTotalPages(job.getPageCount());
+            target.setAssignedBy(creator); target.setAssignedDate(assignedDate); target.setTotalPages(count);
             target.setChapterArticleBatch(chapter); target.setDueDate(c.dueDate());
             target = tasks.save(target);
             TaskJobAssignment link = jobLinks.get(0);
@@ -787,9 +798,10 @@ public class ProductionAllocationService {
         };
     }
 
-    static void validateOptionalFields(ProductionWorkChange c, Integer total) {
+    static void validateOptionalFields(ProductionWorkChange c, Integer total) { validateOptionalFields(c,total,false); }
+    static void validateOptionalFields(ProductionWorkChange c, Integer total, boolean printedOffset) {
         Integer start=c.startPage(),end=c.endPage();
-        if (!ProductionPageLabels.valid(c.startLabel(),c.endLabel(),start,end,total))
+        if (!ProductionPageLabels.valid(c.startLabel(),c.endLabel(),start,end,total,printedOffset))
             throw new BadRequestException("Enter a valid page range within the book's total pages.");
         if (c.dueDate()!=null && c.assignedDate()!=null && c.dueDate().isBefore(c.assignedDate()))
             throw new BadRequestException("Due date cannot precede assigned date.");

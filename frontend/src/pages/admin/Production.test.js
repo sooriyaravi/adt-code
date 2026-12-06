@@ -1,7 +1,8 @@
-import { rowSaveState, workStatusOptions, toolbarSplitChoice } from './Production';
+import { productionPaginationItems } from './Production';
+import { rowSaveState, workStatusOptions, defaultWorkStatus, toolbarSplitChoice } from './Production';
 import { cleanArticleDefault, articleParts, articleBase, articleInputBase, articleName, nextArticleSplit, articleDuplicate, changeArticleBase, splitShortcut } from "./Production";
 import { normalizePdfName, pdfNameOnlyChange } from './Production';
-import { workQcEmployees, workSelection, workTaskAction, workTaskUpdateBlocked } from './Production';
+import { workQcEmployees, workSelection, workTaskAction, workTaskIconState, workTaskUpdateBlocked } from './Production';
 import { previousSection, workSplitType, insertWorkSplit, formatWorkRange, visibleProductionJobs, optionalWorkIssue, allocationDraft, untouchedWholeBook, workRangePayload, workBoundary, workTotalPages } from './Production';
 
 const fm = { chapterArticleBatch: 'F/M', startPage: '1', endPage: '10' };
@@ -100,7 +101,7 @@ test('legacy whole-book tasks do not prefill either editor input', () => {
   const row=allocationDraft({assignmentId:'old',assignedPagesStr:'All Pages'});
   expect(row).toMatchObject({startPage:'',endPage:''});
   expect(untouchedWholeBook(row)).toBe(true);
-  expect(workRangePayload(row,200)).toEqual({startPage:1,endPage:200});
+  expect(workRangePayload(row,200)).toEqual({startPage:null,endPage:null});
   expect(workRangePayload({...row,rangeEdited:true,startPage:'31'},200)).toEqual({startPage:31,endPage:null});
   expect(workRangePayload({...row,rangeEdited:true},200)).toEqual({startPage:null,endPage:null});
 });
@@ -139,7 +140,7 @@ test('total pages is inclusive and automatically reflects new boundaries', () =>
   expect(workTotalPages({startPage:'',endPage:''},200)).toBeNull();
   expect(workTotalPages({startPage:'31',endPage:'10'},200)).toBeNull();
   expect(workTotalPages({multiJob:true,startPage:'1',endPage:'30'},200)).toBeNull();
-  expect(workTotalPages(allocationDraft({assignedPagesStr:'All Pages'}),200)).toBe(200);
+  expect(workTotalPages(allocationDraft({assignedPagesStr:'All Pages'}),200)).toBeNull();
 });
 test('task creator is retained on existing rows and blank on new splits', () => {
   expect(allocationDraft({taskCreatorId:'creator-1'}).taskCreatorId).toBe('creator-1');
@@ -225,34 +226,34 @@ test('local range edits can display page totals even on shared tasks', () => {
 const newArticle = (rows,prefix,kind,key,base='Book',afterKey=null) => insertWorkSplit(rows,{prefix,kind},key,200,afterKey,'2026-12-03',base).find(r=>r.key===key);
 test('FM and BKM support plain names; BDM defaults to chapter',()=>{
   expect(newArticle([],'FM','','a').pdfName).toBe('FM_Book');
-  expect(newArticle([],'BDM','','a').pdfName).toBe('BDM_Book-ch1');
+  expect(newArticle([],'BDM','','a').pdfName).toBe('BDM_Book-CH1');
   expect(newArticle([],'BKM','','a').pdfName).toBe('BKM_Book');
   expect(articleParts('FM-copy')).toEqual({prefix:'FM',suffix:'copy'});
 });
 test('chapter numbers increment independently for each prefix and base filename',()=>{
   const a=newArticle([],'BDM','ch','a');const b=newArticle([a],'BDM','ch','b');
-  expect(a.pdfName).toBe('BDM_Book-ch1');expect(b.pdfName).toBe('BDM_Book-ch2');
-  expect(newArticle([a,b],'BKM','ch','c').pdfName).toBe('BKM_Book-ch1');
-  expect(newArticle([a,b],'BDM','ch','d','Other').pdfName).toBe('BDM_Other-ch1');
-  expect(newArticle([b],'BDM','ch','e').pdfName).toBe('BDM_Book-ch3');
+  expect(a.pdfName).toBe('BDM_Book-CH1');expect(b.pdfName).toBe('BDM_Book-CH2');
+  expect(newArticle([a,b],'BKM','ch','c').pdfName).toBe('BKM_Book-CH1');
+  expect(newArticle([a,b],'BDM','ch','d','Other').pdfName).toBe('BDM_Other-CH1');
+  expect(newArticle([b],'BDM','ch','e').pdfName).toBe('BDM_Book-CH3');
 });
 test('first Ref/Index are unnumbered and repeated records receive suffix numbers',()=>{
   for(const prefix of ['BDM','BKM']) for(const kind of ['ref','index']){
     const a=newArticle([],prefix,kind,'a'),b=newArticle([a],prefix,kind,'b'),c=newArticle([a,b],prefix,kind,'c');
-    expect([a.pdfName,b.pdfName,c.pdfName]).toEqual([`${prefix}_Book-${kind}`,`${prefix}_Book-${kind}2`,`${prefix}_Book-${kind}3`]);
+    expect([a.pdfName,b.pdfName,c.pdfName]).toEqual([`${prefix}_Book-${kind.toUpperCase()}`,`${prefix}_Book-${kind.toUpperCase()}2`,`${prefix}_Book-${kind.toUpperCase()}3`]);
   }
 });
 test('base filename is inherited without duplicating prefix/suffix and strips extension',()=>{
   const a=newArticle([],'BDM','ch','a','Book.v2.PDF');
   expect(articleBase(a)).toBe('Book.v2');
-  expect(newArticle([a],'BKM','ref','b',articleBase(a)).pdfName).toBe('BKM_Book.v2-ref');
+  expect(newArticle([a],'BKM','ref','b',articleBase(a)).pdfName).toBe('BKM_Book.v2-REF');
   expect(articleBase({chapterArticleBatch:'Chapter 1',pdfName:'Legacy'})).toBe('Legacy');
   expect(articleName('BDM-ch1','')).toBe('');
 });
 test('new modal base edit recalculates suffix for that base; saved record keeps its suffix',()=>{
   const a=newArticle([],'BDM','ch','a','Old');const b=newArticle([],'BDM','ch','b','New');
-  expect(changeArticleBase(a,'New',[b],true).pdfName).toBe('BDM_New-ch2');
-  expect(changeArticleBase(a,'New',[b],false).pdfName).toBe('BDM_New-ch1');
+  expect(changeArticleBase(a,'New',[b],true).pdfName).toBe('BDM_New-CH2');
+  expect(changeArticleBase(a,'New',[b],false).pdfName).toBe('BDM_New-CH1');
   expect(articleDuplicate(changeArticleBase(a,'New',[b],false),[b])).toBe(true);
   expect(articleDuplicate(a,[a])).toBe(false);
 });
@@ -269,7 +270,7 @@ test('row shortcut uses the same new name numbering as toolbar and preserves pos
   const a=newArticle([],'BDM','ch','a');const b=newArticle([a],'BDM','ch','b');
   const result=insertWorkSplit([a,b],{prefix:'BDM',kind:'ch'},'c',200,'a','2026-12-03','Book');
   expect(result.map(r=>r.key)).toEqual(['a','c','b']);
-  expect(result[1].pdfName).toBe('BDM_Book-ch3');
+  expect(result[1].pdfName).toBe('BDM_Book-CH3');
 });
 
 // The popup shows the entire File/Article, but the base still drives generated names.
@@ -281,7 +282,7 @@ test('full File/Article input extracts base without duplicating prefix or suffix
 });
 test('full-name edits preserve split numbering and accept a plain base name',()=>{
   const row={chapterArticleBatch:'BDM-ch2',pdfName:'BDM_Old-ch2'};
-  expect(changeArticleBase(row,articleInputBase(row.chapterArticleBatch,'BDM_New-ch2'),[]).pdfName).toBe('BDM_New-ch2');
+  expect(changeArticleBase(row,articleInputBase(row.chapterArticleBatch,'BDM_New-ch2'),[]).pdfName).toBe('BDM_New-CH2');
   expect(articleInputBase('BDM-ch2','New.pdf')).toBe('New');
   expect(articleInputBase('Chapter 1','Legacy.pdf')).toBe('Legacy');
   expect(articleInputBase('BDM-ch2','')).toBe('');
@@ -296,14 +297,21 @@ test('row Save uses the original clean, dirty, saving and saved states',()=>{
   expect(rowSaveState({isSuccess:true,isModified:true})).toBe('ready');
   expect(rowSaveState({isModified:true,busy:true})).toBe('disabled');
 });
-test('inline status options use backend values and preserve empty status',()=>{
-  expect(workStatusOptions('Pending')).toEqual([['','Select Status',false],['Pending','PENDING',false],['In Progress','WIP',false],['Completed','FINISH',false]]);
-  expect(workStatusOptions('')).toEqual(workStatusOptions('Pending'));
+test('inline status options have Pending first and no blank choice',()=>{
+  expect(workStatusOptions('Pending')).toEqual([['Pending','PENDING',false],['In Progress','WIP',false],['Completed','FINISH',false]]);
+  for(const status of ['',null,undefined,'   ']) {
+    expect(workStatusOptions(status)).toEqual(workStatusOptions('Pending'));
+    expect(defaultWorkStatus(status)).toBe('Pending');
+    expect(allocationDraft({status}).status).toBe('Pending');
+  }
 });
 test('mixed and legacy statuses remain visible without becoming selectable values',()=>{
-  expect(workStatusOptions('Mixed')[1]).toEqual(['Mixed','Mixed statuses',true]);
-  expect(workStatusOptions('Archived')[1]).toEqual(['Archived','Archived',true]);
-  expect(workStatusOptions('Mixed').slice(2)).toEqual(workStatusOptions('Pending').slice(1));
+  expect(workStatusOptions('Mixed')[0]).toEqual(['Mixed','Mixed statuses',true]);
+  expect(workStatusOptions('Archived')[0]).toEqual(['Archived','Archived',true]);
+  expect(workStatusOptions('Mixed').slice(1)).toEqual(workStatusOptions('Pending'));
+  for(const status of ['Pending','In Progress','Completed','Mixed','Archived']) {
+    expect(allocationDraft({status}).status).toBe(status);
+  }
 });
 
 // Both toolbar and row plus use the same allocator; plain repeats have numeric suffixes.
@@ -320,15 +328,15 @@ test('Plain FM mini plus increments without adding a suffix to the first name',(
 test('BDM direct button uses chapter by default and never creates a plain BDM',()=>{
   expect(toolbarSplitChoice('BDM')).toEqual({prefix:'BDM',kind:'ch'});
   const a=newArticle([],'BDM','','a'), b=newArticle([a],'BDM','','b');
-  expect([a.pdfName,b.pdfName]).toEqual(['BDM_Book-ch1','BDM_Book-ch2']);
+  expect([a.pdfName,b.pdfName]).toEqual(['BDM_Book-CH1','BDM_Book-CH2']);
   expect(toolbarSplitChoice('BDM','invalid')).toEqual({prefix:'BDM',kind:'ch'});
 });
 test('BDM uses the selected suffix for later direct clicks and increments it',()=>{
   for(const kind of ['ch','ref','index']) {
     const type=toolbarSplitChoice('BDM',kind);
     const a=newArticle([],type.prefix,type.kind,'a'), b=newArticle([a],type.prefix,type.kind,'b');
-    expect(a.pdfName).toBe(`BDM_Book-${kind}${kind==='ch'?'1':''}`);
-    expect(b.pdfName).toBe(`BDM_Book-${kind}2`);
+    expect(a.pdfName).toBe(`BDM_Book-${kind.toUpperCase()}${kind==='ch'?'1':''}`);
+    expect(b.pdfName).toBe(`BDM_Book-${kind.toUpperCase()}2`);
     expect(splitShortcut(a.chapterArticleBatch,'index')).toEqual(type);
   }
 });
@@ -338,7 +346,7 @@ test('legacy standalone BDM plus uses selected suffix without renaming the old r
   expect(splitShortcut('BDM-2','index')).toEqual({prefix:'BDM',kind:'index'});
   const result=insertWorkSplit([a],splitShortcut(a.chapterArticleBatch,'ref'),'b',200,'a','','Book');
   expect(result[0]).toBe(a);
-  expect(result[1].pdfName).toBe('BDM_Book-ref');
+  expect(result[1].pdfName).toBe('BDM_Book-REF');
 });
 test('FM and BKM direct button behaviour remains unchanged',()=>{
   expect(toolbarSplitChoice('FM','ref')).toEqual({prefix:'FM',kind:''});
@@ -349,7 +357,7 @@ test('FM and BKM direct button behaviour remains unchanged',()=>{
 test('numbering survives reloaded rows and double digit suffixes',()=>{
   for(const [prefix,kind,last] of [['FM','','9'],['BDM','ch','ch9'],['BKM','ref','ref9'],['BKM','index','index9']]) {
     const row=allocationDraft({assignmentId:'a',chapterArticleBatch:`${prefix}-${last}`,pdfName:`${prefix}_Book-${last}`});
-    expect(newArticle([row],prefix,kind,'b','book').pdfName).toBe(`${prefix}_book-${kind}10`);
+    expect(newArticle([row],prefix,kind,'b','book').pdfName).toBe(`${prefix}_book-${kind.toUpperCase()}10`);
   }
 });
 test('numbered FM keeps base filename for page boundaries and independent numbering',()=>{
@@ -367,7 +375,7 @@ test('next name skips collisions with legacy labels and other generated names',(
   const a=newArticle([legacy],'FM','','a');
   expect(a.pdfName).toBe('FM_Book-2');
   expect(articleDuplicate(a,[legacy])).toBe(false);
-  expect(newArticle([{key:'old',chapterArticleBatch:'Chapter 1',pdfName:'BDM_Book-ch1'}],'BDM','ch','a').pdfName).toBe('BDM_Book-ch2');
+  expect(newArticle([{key:'old',chapterArticleBatch:'Chapter 1',pdfName:'BDM_Book-ch1'}],'BDM','ch','a').pdfName).toBe('BDM_Book-CH2');
 });
 test('unsaved unnamed splits can increment and acquire the next available name',()=>{
   const a=newArticle([],'FM','','a',''),b=newArticle([a],'FM','','b','');
@@ -381,7 +389,7 @@ test('unsaved unnamed splits can increment and acquire the next available name',
 test('recovers full and repeatedly nested saved defaults before creating a split',()=>{
   for(const value of ['57676','BDM_57676-ch2','BKM_BDM_57676-ch2-ref','FM_BKM_BDM_57676-ch2-ref','bkm_BDM_57676-ch2-INDEX2.PDF']) {
     expect(cleanArticleDefault(value)).toBe('57676');
-    expect(newArticle([],'BKM','ref','a',value).pdfName).toBe('BKM_57676-ref');
+    expect(newArticle([],'BKM','ref','a',value).pdfName).toBe('BKM_57676-REF');
   }
 });
 test('switching split families uses a single prefix and independently increments each suffix',()=>{
@@ -391,20 +399,20 @@ test('switching split families uses a single prefix and independently increments
   const d=newArticle([a,b,c],'BKM','ref','d',c.pdfName);
   const e=newArticle([a,b,c,d],'FM','','e',d.pdfName);
   const f=newArticle([a,b,c,d,e],'BDM','ch','f',e.pdfName);
-  expect([a,b,c,d,e,f].map(r=>r.pdfName)).toEqual(['BDM_57676-ch1','BDM_57676-ch2','BKM_57676-ref','BKM_57676-ref2','FM_57676','BDM_57676-ch3']);
+  expect([a,b,c,d,e,f].map(r=>r.pdfName)).toEqual(['BDM_57676-CH1','BDM_57676-CH2','BKM_57676-REF','BKM_57676-REF2','FM_57676','BDM_57676-CH3']);
 });
 test('full-name input corrects a pasted different split or an accumulated prefix',()=>{
   expect(articleInputBase('BKM-ref','BDM_57676-ch2')).toBe('57676');
   expect(articleInputBase('BKM-ref','BKM_BDM_57676-ch2-ref')).toBe('57676');
   expect(articleInputBase('BDM-ch3','BDM_57676-ref2')).toBe('57676');
   const row={key:'a',chapterArticleBatch:'BKM-ref',pdfName:'BKM_BDM_57676-ch2-ref'};
-  expect(changeArticleBase(row,articleInputBase(row.chapterArticleBatch,row.pdfName),[],false).pdfName).toBe('BKM_57676-ref');
+  expect(changeArticleBase(row,articleInputBase(row.chapterArticleBatch,row.pdfName),[],false).pdfName).toBe('BKM_57676-REF');
 });
 test('nested names do not reset numbering or break the same PDF page boundary',()=>{
   const a={key:'a',chapterArticleBatch:'BDM-ch2',pdfName:'BDM_BKM_57676-ref-ch2',startPage:'1',endPage:''};
   const b={...newArticle([a],'BDM','ch','b','BDM_57676-ch2'),startPage:'21',endPage:''};
   expect(articleBase(a)).toBe('57676');
-  expect(b.pdfName).toBe('BDM_57676-ch3');
+  expect(b.pdfName).toBe('BDM_57676-CH3');
   expect(workBoundary([a,b],1,200)).toEqual({key:'a',endPage:'20'});
 });
 test('unprefixed filenames and exact suffix-like base text are preserved',()=>{
@@ -426,30 +434,30 @@ test('registered single PDF creates an instant unassigned split with the correct
   expect(a).toMatchObject({sourceFileId:'source-a',sourceFileName:'Book',pdfName:'FM_Book',startPage:'',endPage:'',employeeIds:[],processIds:[],assignedDate:'',importedFile:false});
   const b=sourceRow(sourceA,'b',[a],{prefix:'BDM',kind:'ch'});
   const c=sourceRow(sourceA,'c',[a,b],{prefix:'BDM',kind:'ch'});
-  expect([b.pdfName,c.pdfName]).toEqual(['BDM_Book-ch1','BDM_Book-ch2']);
+  expect([b.pdfName,c.pdfName]).toEqual(['BDM_Book-CH1','BDM_Book-CH2']);
 });
 test('actual source names retain their original prefix-like text',()=>{
-  expect(sourceArticleName('BKM-ref','BDM_57676-ch2.pdf')).toBe('BKM_BDM_57676-ch2-ref');
+  expect(sourceArticleName('BKM-ref','BDM_57676-ch2.pdf')).toBe('BKM_BDM_57676-ch2-REF');
   const r=sourceRow({id:'p',filename:'BDM_57676-ch2'},'a',[],{prefix:'BKM',kind:'ref'});
   expect(articleBase(r)).toBe('BDM_57676-ch2');
 });
 test('multiple file import preserves source names and independent page counts',()=>{
   const a=sourceRow(sourceA,'a',[]),b=sourceRow(sourceB,'b',[a]);
-  expect([a.pdfName,a.startPage,a.endPage,a.chapterArticleBatch]).toEqual(['Book','','','']);
-  expect([b.pdfName,b.startPage,b.endPage]).toEqual(['Chapter01','','']);
+  expect([a.pdfName,a.startPage,a.endPage,a.chapterArticleBatch]).toEqual(['Book','1','600','']);
+  expect([b.pdfName,b.startPage,b.endPage]).toEqual(['Chapter01','1','80']);
   expect(sameWorkSource(a,b)).toBe(false);
   expect(workBoundary([a,b],1,600)).toBeNull();
 });
-test('imported file classifications increment while original names remain unchanged',()=>{
+test('imported file classifications increment and generate File/Article names',()=>{
   const a=classifyWorkRow(sourceRow(sourceA,'a',[]),'BDM-ch',[]);
   const b=classifyWorkRow(sourceRow(sourceB,'b',[a]),'BDM-ch',[a]);
-  expect([a.chapterArticleBatch,b.chapterArticleBatch,a.pdfName,b.pdfName]).toEqual(['BDM-ch1','BDM-ch2','Book','Chapter01']);
-  expect(classifyWorkRow(b,'BKM-ref',[a,b]).pdfName).toBe('Chapter01');
+  expect([a.chapterArticleBatch,b.chapterArticleBatch,a.pdfName,b.pdfName]).toEqual(['BDM-ch1','BDM-ch2','BDM_Book-CH1','BDM_Chapter01-CH2']);
+  expect(classifyWorkRow(b,'BKM-ref',[a,b]).pdfName).toBe('BKM_Chapter01-REF');
 });
 test('manual reclassification keeps the source but generates the new allocation name',()=>{
   const a=sourceRow(sourceA,'a',[],{prefix:'BDM',kind:'ch'});
   const b=classifyWorkRow(a,'BKM-ref',[a]);
-  expect([b.pdfName,b.sourceFileId,b.chapterArticleBatch]).toEqual(['BKM_Book-ref','source-a','BKM-ref']);
+  expect([b.pdfName,b.sourceFileId,b.chapterArticleBatch]).toEqual(['BKM_Book-REF','source-a','BKM-ref']);
 });
 test('save all calculates boundaries for several unsaved rows without overwriting explicit ends',()=>{
   const a={...sourceRow(sourceA,'a',[],{prefix:'FM',kind:''}),startPage:'1'};
@@ -471,7 +479,8 @@ test('distinct source IDs prevent boundary changes even if generated names look 
   const b={...sourceRow({...sourceB,filename:'Book'},'b',[],{prefix:'BDM',kind:'ch'}),startPage:'21'};
   expect(prepareWorkBoundaries([a,b],['a','b'],{},600).rows[0].endPage).toBe('');
   expect(workPageLimit(b,600)).toBe(80);
-  expect(optionalWorkIssue({...b,endPage:'81'},600)).toBe('Enter a valid page range within the source file or book total.');
+  expect(optionalWorkIssue({...b,startPage:'101',endPage:'180'},600)).toBe('');
+  expect(optionalWorkIssue({...b,startPage:'101',endPage:'181'},600)).toBe('Enter a valid page range within the source file or book total.');
 });
 test('source import parses spreadsheet columns without retaining PDF extensions',()=>{
   expect(parseSourceImport('Prelims.pdf\t20\r\nChapter01.PDF\t80\nIndex')).toEqual([{filename:'Prelims',pageCount:20},{filename:'Chapter01',pageCount:80},{filename:'Index',pageCount:null}]);
@@ -483,7 +492,7 @@ test('coverage reports distinct pages, overlap and uncovered pages',()=>{
   expect(sourceCoverage(sourceA,[a,b])).toEqual({covered:100,overlap:true,incomplete:0,uncovered:500,outOfRange:false});
 });
 test('task allocation validates only at the explicit Create Task action',()=>{
-  const r=sourceRow(sourceB,'a',[]);
+  const r=sourceRow(sourceB,'a',[],null,false);
   expect(optionalWorkIssue(r,600)).toBe('');
   expect(taskAllocationIssue(r,600)).toBe('Select File Split.');
   const a=classifyWorkRow(r,'BDM-ch',[]);
@@ -497,7 +506,7 @@ test('a later split completes the preceding range of the same source even after 
   const b=sourceRow(sourceB,'b',[a]);
   const c={...sourceRow(sourceA,'c',[a,b],{prefix:'BDM',kind:'ch'}),startPage:'21'};
   const p=prepareWorkBoundaries([a,b,c],['a','b','c'],{},600);
-  expect(p.rows.map(r=>r.endPage)).toEqual(['20','','']);
+  expect(p.rows.map(r=>r.endPage)).toEqual(['20','80','']);
 });
 
 import { suffixChoice, suffixFamily, splitCategory, currentSuffix, recordSuffix } from './Production';
@@ -508,7 +517,7 @@ test('all requested suffixes generate correct names in both source and legacy wo
     ['BDM','part','always','-part1','-part2'],['BDM','chap','always','-chap1','-chap2'],['BKM','ref','repeat','-ref','-ref2'],['BKM','app','repeat','-app','-app2'],['BKM','index','repeat','-index','-index2'],['BKM','con','repeat','-con','-con2']]){
       const option=catalogOption(prefix,code,numbering), type=suffixChoice(option);
       const a=sourceRow(sourceA,'a',[],type),b=sourceRow(sourceA,'b',[a],type);
-      expect([a.pdfName,b.pdfName]).toEqual([`${prefix}_Book${first}`,`${prefix}_Book${second}`]);
+      expect([a.pdfName,b.pdfName]).toEqual([`${prefix}_Book${first.toUpperCase()}`,`${prefix}_Book${second.toUpperCase()}`]);
       expect(splitCategory(b.chapterArticleBatch)).toBe(prefix);
       const x=insertWorkSplit([],type,'x',600,null,'','Book')[0];
       const y=insertWorkSplit([x],type,'y',600,null,'','Book')[1];
@@ -519,7 +528,7 @@ test('custom always-numbered suffix and mini plus share the stored numbering rul
   const option=catalogOption('FM','pref','always');
   const a=sourceRow(sourceA,'a',[],suffixChoice(option));
   const b=sourceRow(sourceA,'b',[a],recordSuffix([option],a.chapterArticleBatch));
-  expect([a.pdfName,b.pdfName]).toEqual(['FM_Book-pref1','FM_Book-pref2']);
+  expect([a.pdfName,b.pdfName]).toEqual(['FM_Book-PREF1','FM_Book-PREF2']);
   expect(articleBase({chapterArticleBatch:'FM-pref2',pdfName:b.pdfName})).toBe('Book');
   expect(splitCategory(b.chapterArticleBatch)).toBe('FM');
 });
@@ -529,18 +538,18 @@ test('catalogue selects active defaults and deactivated choices cannot be repeat
   expect(recordSuffix([removed,part],'BDM-chap2').active).toBe(false);
   expect(currentSuffix([removed],'BDM','chap')).toBeUndefined();
 });
-test('imported filename remains original while its classification can use a custom suffix',()=>{
+test('imported source remains original while File/Article uses a custom suffix',()=>{
   const option=catalogOption('BKM','gloss','always');
   const row=classifyWorkRow(sourceRow(sourceA,'a',[]),suffixFamily(option),[],option.numbering);
-  expect([row.chapterArticleBatch,row.pdfName,splitCategory(row.chapterArticleBatch)]).toEqual(['BKM-gloss1','Book','BKM']);
+  expect([row.chapterArticleBatch,row.pdfName,splitCategory(row.chapterArticleBatch)]).toEqual(['BKM-gloss1','BKM_Book-GLOSS1','BKM']);
 });
 test('legacy labels display just FM BDM BKM without changing their saved values',()=>{
   expect(['F/M','Chapter 1','Part 2','Ref','Index','FM-2','BDM-ch12','BKM-ref2',''].map(splitCategory)).toEqual(['FM','BDM','BDM','BKM','BKM','FM','BDM','BKM','']);
 });
 test('custom suffix numbering remains isolated by category and source',()=>{
   const o=catalogOption('FM','pref','always'), a=sourceRow(sourceA,'a',[],suffixChoice(o));
-  expect(sourceRow(sourceB,'b',[a],suffixChoice(o)).pdfName).toBe('FM_Chapter01-pref1');
-  expect(sourceRow(sourceA,'c',[a],suffixChoice(catalogOption('BKM','pref','always'))).pdfName).toBe('BKM_Book-pref1');
+  expect(sourceRow(sourceB,'b',[a],suffixChoice(o)).pdfName).toBe('FM_Chapter01-PREF1');
+  expect(sourceRow(sourceA,'c',[a],suffixChoice(catalogOption('BKM','pref','always'))).pdfName).toBe('BKM_Book-PREF1');
 });
 
 import { splitCheckboxState, visibleSplitSuffixes, typedDeleteAllowed, savedWorkDeleteRows } from './Production';
@@ -554,7 +563,7 @@ test('checkbox category change clears old suffix and uses the new parent only',(
   expect(splitCheckboxState(copy.chapterArticleBatch)).toEqual({category:'FM',kind:'copy'});
   const ref=classifyWorkRow(copy,'BKM-ref',[copy]);
   expect(splitCheckboxState(ref.chapterArticleBatch)).toEqual({category:'BKM',kind:'ref'});
-  expect(ref.pdfName).toBe('BKM_Book-ref');
+  expect(ref.pdfName).toBe('BKM_Book-REF');
 });
 test('FM parent is not a duplicate catalogue option and remains available even if old FM option was inactive',()=>{
   const hidden=catalogOption('FM','fm','repeat',false),copy=catalogOption('FM','copy'),toc=catalogOption('FM','toc','repeat',false);
@@ -564,10 +573,10 @@ test('FM parent is not a duplicate catalogue option and remains available even i
 test('new single-file registration creates one unclassified row with empty pages, not a whole-file imported allocation',()=>{
   const a=sourceRow(sourceA,'a',[],null,false),b=sourceRow(sourceB,'b',[],null,true);
   expect(a).toMatchObject({chapterArticleBatch:'',pdfName:'Book',importedFile:false,startPage:'',endPage:''});
-  expect(b).toMatchObject({chapterArticleBatch:'',pdfName:'Chapter01',importedFile:true,startPage:'',endPage:''});
+  expect(b).toMatchObject({chapterArticleBatch:'',pdfName:'Chapter01',importedFile:true,startPage:'1',endPage:'80'});
   const classified=classifyWorkRow(a,'FM',[a]);
   expect(classified.pdfName).toBe('FM_Book');
-  expect(classifyWorkRow(b,'BDM-chap',[b]).pdfName).toBe('Chapter01');
+  expect(classifyWorkRow(b,'BDM-chap',[b]).pdfName).toBe('BDM_Chapter01-CHAP1');
 });
 test('bare BDM can be allocated without a suffix when the other fields are valid',()=>{
   const row=classifyWorkRow(sourceRow(sourceA,'a',[],null,false),'BDM',[]);
@@ -670,29 +679,31 @@ test('custom prefixes are selectable and inactive/deleted prefixes are excluded'
  expect(activeSplitPrefixes(list).map(x=>x.code)).toEqual(['FM','APP']);
  expect(articleParts('APP-notes2')).toEqual({prefix:'APP',suffix:'notes2'});
 });
-test('bulk BDM classification applies to each newly imported file and leaves names unchanged',()=>{
+test('bulk BDM classification generates names for each newly imported file',()=>{
  const rows=[];for(const id of ['one','two','three']){const row=sourceRow({id,filename:id,pageCount:10},id,rows,null,true);rows.push(initialBulkSplit(row,rows,'BDM','',[]));}
  expect(rows.map(x=>splitCheckboxState(x.chapterArticleBatch).category)).toEqual(['BDM','BDM','BDM']);
- expect(rows.map(x=>x.pdfName)).toEqual(['one','two','three']);
- expect(rows.map(x=>x.endPage)).toEqual(['','','']);
+ expect(rows.map(x=>x.pdfName)).toEqual(['BDM_one','BDM_two','BDM_three']);
+ expect(rows.map(x=>x.sourceFileName)).toEqual(['one','two','three']);
+ expect(rows.map(x=>x.endPage)).toEqual(['10','10','10']);
  expect(rows.map(x=>workTotalPages(x,600))).toEqual([10,10,10]);
- const changed=classifyWorkRow(rows[1],'FM-toc',rows,'repeat');expect(splitCheckboxState(changed.chapterArticleBatch)).toEqual({category:'FM',kind:'toc'});expect(changed.pdfName).toBe('two');
+ const changed=classifyWorkRow(rows[1],'FM-toc',rows,'repeat');expect(splitCheckboxState(changed.chapterArticleBatch)).toEqual({category:'FM',kind:'toc'});expect(changed.pdfName).toBe('FM_two-TOC');
 });
 test('bulk custom prefix suffix numbering follows the selected catalog rule',()=>{
  const catalog=[{category:'APP',code:'note',active:true,numbering:'always'}],rows=[];
  for(const id of ['one','two'])rows.push(initialBulkSplit(sourceRow({id,filename:id},id,rows,null,true),rows,'APP','note',catalog));
  expect(rows.map(x=>x.chapterArticleBatch)).toEqual(['APP-note1','APP-note2']);
- expect(rows.map(x=>x.pdfName)).toEqual(['one','two']);
+ expect(rows.map(x=>x.pdfName)).toEqual(['APP_one-NOTE1','APP_two-NOTE2']);
 });
 
 import {planWorkSplitRanges} from './Production';
 const rangePrefixes=[{code:'FM',active:true},{code:'BDM',active:true},{code:'BKM',active:true},{code:'APP',active:true},{code:'OLD',active:false}];
 const rangeCatalog=[{category:'BDM',code:'chap',active:true,numbering:'always'},{category:'BKM',code:'ref',active:true,numbering:'repeat'},{category:'APP',code:'note',active:true,numbering:'always'}];
 const rangeRows=n=>Array.from({length:n},(_,i)=>({...sourceRow({id:`s${i}`,filename:`file${i+1}`,pageCount:10},`r${i}`,[],null,true),employeeId:'emp',processId:'proc'}));
-test('range assignment classifies 1–30 and 31–40 without changing imported names or pages',()=>{
+test('range assignment generates names for 1–30 and 31–40 without changing sources or pages',()=>{
  const rows=rangeRows(40),plan=planWorkSplitRanges(rows,[{from:'1',to:'30',prefix:'BDM',suffix:'chap'},{from:'31',to:'40',prefix:'BKM',suffix:''}],rangePrefixes,rangeCatalog);
  expect(plan.error).toBe('');expect(plan.changedKeys.length).toBe(40);expect(plan.rows.slice(0,30).map(r=>r.chapterArticleBatch)).toEqual(Array.from({length:30},(_,i)=>`BDM-chap${i+1}`));expect(plan.rows.slice(30).every(r=>splitCheckboxState(r.chapterArticleBatch).category==='BKM')).toBe(true);
- expect(plan.rows.map(r=>[r.pdfName,r.startPage,r.endPage,r.employeeId,r.processId])).toEqual(rows.map(r=>[r.pdfName,r.startPage,r.endPage,r.employeeId,r.processId]));expect(rows.every(r=>!r.chapterArticleBatch)).toBe(true);
+ expect(plan.rows.map(r=>r.pdfName)).toEqual(plan.rows.map(r=>sourceArticleName(r.chapterArticleBatch,r.sourceFileName)));
+ expect(plan.rows.map(r=>[r.sourceFileName,r.startPage,r.endPage,r.employeeId,r.processId])).toEqual(rows.map(r=>[r.sourceFileName,r.startPage,r.endPage,r.employeeId,r.processId]));expect(rows.every(r=>!r.chapterArticleBatch)).toBe(true);
 });
 test('overlap, out-of-range, reverse and fractional ranges are rejected atomically',()=>{
  const rows=rangeRows(40);
@@ -706,7 +717,7 @@ test('select all skips linked tasks and explicit ranges reject them',()=>{
 test('custom prefixes use catalog numbering and assignments leave other rows unchanged',()=>{
  const rows=rangeRows(4),plan=planWorkSplitRanges(rows,[{from:'2',to:'3',prefix:'APP',suffix:'note'}],rangePrefixes,rangeCatalog);
  expect(plan.rows.map(r=>r.chapterArticleBatch)).toEqual(['','APP-note1','APP-note2','']);expect(plan.rows[0]===rows[0]).toBe(true);expect(plan.rows[3]===rows[3]).toBe(true);
- const changed=classifyWorkRow(plan.rows[1],'FM',plan.rows,'repeat');expect(splitCheckboxState(changed.chapterArticleBatch).category).toBe('FM');expect(changed.pdfName).toBe('file2');
+ const changed=classifyWorkRow(plan.rows[1],'FM',plan.rows,'repeat');expect(splitCheckboxState(changed.chapterArticleBatch).category).toBe('FM');expect(changed.pdfName).toBe('FM_file2');
 });
 test('inactive prefixes and mismatched suffixes are rejected',()=>{
  const rows=rangeRows(2);
@@ -718,26 +729,26 @@ test('already classified records keep numbering and repeated assignment is a no-
 });
 
 import {workPageTotals,workCombinedPageCount} from './Production';
-test('imported counts populate totals without fabricating page boundaries and survive a saved response',()=>{
+test('bulk imports initialize explicit ranges; saved blank ranges remain blank',()=>{
  const rows=parseSourceImport('12345678901234\t25\nChapter 02    40\nIndex.pdf').map((f,i)=>sourceRow({...f,id:String(i)},String(i),[],null,true));
- expect(rows.map(r=>[r.startPage,r.endPage])).toEqual([['',''],['',''],['','']]);
+ expect(rows.map(r=>[r.startPage,r.endPage])).toEqual([['1','25'],['1','40'],['','']]);
  expect(workPageTotals(rows,600)).toEqual([25,40,null]);
- expect(workRangePayload(rows[0],600)).toEqual({startPage:null,endPage:null});
+ expect(workRangePayload(rows[0],600)).toEqual({startPage:1,endPage:25});
  const saved=allocationDraft({assignmentId:'a',draft:true,sourceFileId:'0',sourcePageCount:25,importedFile:true});
- expect(workTotalPages(saved,600)).toBe(25);
+ expect(workTotalPages(saved,600)).toBeNull();
  expect(workTotalPages({...saved,startPage:'i',endPage:'x'},600)).toBe(10);
  expect(workTotalPages({...saved,startPage:'1'},600)).toBeNull();
 });
 test('source metadata count is not double-counted when an imported file has further splits',()=>{
  const row=sourceRow({id:'s',filename:'Book',pageCount:50},'a',[],null,true);
  const other={...sourceRow({id:'s',filename:'Book',pageCount:50},'b',[row],{prefix:'BDM',kind:'ch'}),startPage:'1',endPage:'10'};
- expect(workPageTotals([row,other],600)).toEqual([null,10]);
+ expect(workPageTotals([row,other],600)).toEqual([50,10]);
  expect(workPageTotals([row],600)).toEqual([50]);
 });
 
 test('single source count uses metadata without changing single-file naming behavior',()=>{
  const row=sourceRow({id:'s',filename:'Book',pageCount:45},'a',[],null,false);
- expect(workPageTotals([row],600)).toEqual([45]);
+ expect(workPageTotals([row],600)).toEqual([null]);
  expect(row.importedFile).toBe(false);
  expect(workTotalPages({...row,startPage:'1'},600)).toBeNull();
  expect(workTotalPages({...row,startPage:'1',endPage:'20'},600)).toBe(20);
@@ -745,8 +756,8 @@ test('single source count uses metadata without changing single-file naming beha
 });
 
 test('physical count stays fixed during page edits and counts a subdivided source only once',()=>{
- const a=sourceRow({id:'a',filename:'A',pageCount:50},'a',[],null,true);
- const b=sourceRow({id:'b',filename:'B',pageCount:80},'b',[],null,true);
+ const a=sourceRow({id:'a',filename:'A',pageCount:50,detected:true},'a',[],null,true);
+ const b=sourceRow({id:'b',filename:'B',pageCount:80,detected:true},'b',[],null,true);
  const unknown=sourceRow({id:'c',filename:'C'},'c',[],null,true);
  expect(workCombinedPageCount([a,b,unknown],600)).toBe(130);
  const edited={...a,startPage:'1',endPage:'30'};
@@ -756,16 +767,125 @@ test('physical count stays fixed during page edits and counts a subdivided sourc
  const child={...a,key:'child',startPage:'31',endPage:'40'};
  expect(workPageTotals([edited,child,b],600)).toEqual([30,10,80]);
  expect(workCombinedPageCount([edited,child,b],600)).toBe(130);
- expect(workCombinedPageCount([edited,child,b,{...unknown,startPage:'1',endPage:'10'}],600)).toBe(140);
+ expect(workCombinedPageCount([edited,child,b,{...unknown,startPage:'1',endPage:'10'}],600)).toBe(130);
  expect(workCombinedPageCount([b],600)).toBe(80);
 });
 
 test('registered source totals remain static even if their work rows are removed',()=>{
- const sources=[{id:'a',pageCount:50},{id:'b',pageCount:80},{id:'c',pageCount:100}];
+ const sources=[{id:'a',pageCount:50,detected:true},{id:'b',pageCount:80,detected:true},{id:'c',pageCount:100,detected:true}];
  const rows=sources.map((f,i)=>({...sourceRow({...f,filename:f.id},f.id,[],null,true),startPage:'1',endPage:String([30,60,90][i])}));
  expect(workPageTotals(rows,600)).toEqual([30,60,90]);
  expect(workCombinedPageCount(rows,600,undefined,sources)).toBe(230);
  expect(workCombinedPageCount(rows.slice(1),600,undefined,sources)).toBe(230);
  expect(workCombinedPageCount(rows.slice(1),600,undefined,sources.slice(1))).toBe(180);
  expect(workTotalPages({...rows[0],startPage:'31',endPage:'10'},600)).toBeNull();
+});
+
+
+// Server-side pagination is zero-based; the numbered UI is one-based.
+test('production pagination shows the first and last four pages', () => {
+  expect(productionPaginationItems(0, 100)).toEqual([1, 2, 3, 4, 'gap-4-97', 97, 98, 99, 100]);
+  expect(productionPaginationItems(99, 100)).toEqual([1, 2, 3, 4, 'gap-4-97', 97, 98, 99, 100]);
+});
+test('production pagination shows the active middle page and its neighbors', () => {
+  expect(productionPaginationItems(49, 100)).toEqual([1, 2, 3, 4, 'gap-4-49', 49, 50, 51, 'gap-51-97', 97, 98, 99, 100]);
+});
+test('production pagination handles short lists and single-page gaps', () => {
+  expect(productionPaginationItems(0, 0)).toEqual([]);
+  expect(productionPaginationItems(0, 1)).toEqual([1]);
+  expect(productionPaginationItems(0, 9)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  expect(productionPaginationItems(2, 5)).toEqual([1, 2, 3, 4, 5]);
+});
+
+ test('old imported row repairs its name on explicit same-family assignment without renumbering',()=>{
+ const row={...sourceRow(sourceB,'b',[]),chapterArticleBatch:'BDM-chap5'};
+ const fixed=classifyWorkRow(row,'BDM-chap',[row],'always');
+ expect(fixed).toMatchObject({pdfName:'BDM_Chapter01-CHAP5',chapterArticleBatch:'BDM-chap5',sourceFileName:'Chapter01',sourcePageCount:80,importedFile:true});
+ expect(classifyWorkRow(fixed,'BDM-chap',[fixed],'always')).toBe(fixed);
+ const edited={...fixed,pdfName:'custom'};expect(classifyWorkRow(edited,'BDM-chap',[edited],'always')).toBe(edited);
+});
+ test('reclassification replaces old decorations and clearing restores original imported filename',()=>{
+ const raw=sourceRow(sourceB,'b',[]), a=classifyWorkRow(raw,'BDM-chap',[raw],'always');
+ const b=classifyWorkRow(a,'BKM-ref',[a],'repeat');
+ expect(b.pdfName).toBe('BKM_Chapter01-REF');
+ expect(classifyWorkRow(b,'',[b])).toEqual(raw);
+});
+ test('imported generated names avoid collisions with other existing File/Article names',()=>{
+ const raw=sourceRow(sourceB,'b',[]), other={key:'other',pdfName:'BDM_Chapter01-chap1'};
+ expect(classifyWorkRow(raw,'BDM-chap',[other,raw],'always').pdfName).toBe('BDM_Chapter01-CHAP2');
+});
+
+
+test('parent-only bulk import does not append numbers for any prefix',()=>{
+ for(const prefix of ['FM','BDM','BKM','WD']){
+  const rows=[];
+  for(const filename of ['mdr_992055','mdr_992056','mdr_992057-3']){
+   const raw=sourceRow({id:filename,filename,pageCount:1},filename,rows,null,true);
+   rows.push(initialBulkSplit(raw,rows,prefix,'',[]));
+  }
+  expect(rows.map(r=>r.chapterArticleBatch)).toEqual([prefix,prefix,prefix]);
+  expect(rows.map(r=>r.pdfName)).toEqual(['mdr_992055','mdr_992056','mdr_992057-3'].map(name=>`${prefix}_${name}`));
+ }
+});
+test('reapplying a parent repairs legacy numbers without touching original source names',()=>{
+ const raw=sourceRow({id:'s',filename:'mdr_992056-11',pageCount:1},'r',[],null,true);
+ const old={...raw,chapterArticleBatch:'BDM-11',pdfName:'BDM_mdr_992056-11-11'};
+ const repaired=classifyWorkRow(old,'BDM',[old]);
+ expect(repaired).toMatchObject({chapterArticleBatch:'BDM',pdfName:'BDM_mdr_992056-11',sourceFileName:'mdr_992056-11',sourcePageCount:1});
+ expect(classifyWorkRow(repaired,'BDM',[repaired])).toBe(repaired);
+ const edited={...old,pdfName:'custom'};
+ expect(classifyWorkRow(edited,'BDM',[edited])).toMatchObject({chapterArticleBatch:'BDM',pdfName:'custom'});
+});
+test('clearing an explicit suffix on imported records leaves only the prefix',()=>{
+ const rows=rangeRows(3);
+ const first=planWorkSplitRanges(rows,[{prefix:'BDM',suffix:'chap'}],rangePrefixes,rangeCatalog,true);
+ const second=planWorkSplitRanges(first.rows,[{prefix:'BDM'}],rangePrefixes,rangeCatalog,true);
+ expect(second.rows.map(r=>r.chapterArticleBatch)).toEqual(['BDM','BDM','BDM']);
+ expect(second.rows.map(r=>r.pdfName)).toEqual(['BDM_file1','BDM_file2','BDM_file3']);
+});
+test('single-source manual splits retain existing suffix numbering and duplicate guard',()=>{
+ const a=sourceRow(sourceA,'a',[],{prefix:'BDM',kind:'ch'});
+ const b=sourceRow(sourceA,'b',[a],{prefix:'BDM',kind:'ch'});
+ expect([a.pdfName,b.pdfName]).toEqual(['BDM_Book-CH1','BDM_Book-CH2']);
+});
+
+
+test('task SVG status follows persisted creation independently of staged changes',()=>{
+  expect(workTaskIconState({draft:true,taskCreated:false})).toEqual({created:false,label:'Create Task'});
+  expect(workTaskIconState({taskCreated:true}).created).toBe(true);
+  expect(workTaskIconState({taskCreated:true,pendingTaskChanges:true}).created).toBe(true);
+  expect(workTaskIconState({taskCreated:true,taskUpdateProtected:true}).created).toBe(true);
+  expect(workTaskIconState({}).created).toBe(false);
+});
+
+test('uppercase suffix preserves the base and existing lower-case split code',()=>{
+ expect(articleName('WD-note2','MyBook-ref')).toBe('WD_MyBook-ref-NOTE2');
+ expect(articleBase({chapterArticleBatch:'WD-note2',pdfName:'WD_MyBook-ref-NOTE2'})).toBe('MyBook-ref');
+ expect(sourceArticleName('BKM-ref','BDM_57676-ch2.pdf')).toBe('BKM_BDM_57676-ch2-REF');
+ const old={...sourceRow(sourceB,'b',[]),chapterArticleBatch:'BDM-chap5',pdfName:'BDM_Chapter01-chap5'};
+ expect(classifyWorkRow(old,'BDM-chap',[old],'always')).toMatchObject({chapterArticleBatch:'BDM-chap5',pdfName:'BDM_Chapter01-CHAP5'});
+ const custom={...old,pdfName:'My custom article'};
+ expect(classifyWorkRow(custom,'BDM-chap',[custom],'always')).toBe(custom);
+});
+
+import {commitWorkStart} from './Production';
+test('committed single source start fills and revises only automatic unsaved ends',()=>{
+ const a={...sourceRow(sourceA,'a',[],{prefix:'FM',kind:''}),startPage:'1'};
+ const b={...sourceRow(sourceA,'b',[a],{prefix:'BDM',kind:'ch'}),startPage:'21'};
+ const next=commitWorkStart([a,b],'b',600);
+ expect(next[0].endPage).toBe('20');
+ expect(prepareWorkBoundaries(next,['b'],{},600).keys).toEqual(['b','a']);
+ expect(commitWorkStart([next[0],{...b,startPage:'31'}],'b',600)[0].endPage).toBe('30');
+ expect(commitWorkStart([{...a,endPage:'19'},b],'b',600)[0].endPage).toBe('19');
+});
+test('footer excludes manual and historical unverified counts, never allocation ranges',()=>{
+ const sources=[{id:'a',pageCount:50,detected:true},{id:'b',pageCount:40,detected:false},{id:'c',pageCount:60}];
+ expect(workCombinedPageCount([{startPage:'1',endPage:'500'}],600,undefined,sources)).toBe(50);
+ expect(workCombinedPageCount([{startPage:'1',endPage:'500'}],600,undefined,[])).toBe(0);
+});
+test('offset numeric pages fit the physical source by span, not absolute labels',()=>{
+ const row={...sourceRow({id:'offset',filename:'Offset',pageCount:50,detected:true},'x',[],null,true),startPage:'101',endPage:'150'};
+ expect(optionalWorkIssue(row,25)).toBe('');expect(workTotalPages(row)).toBe(50);
+ expect(optionalWorkIssue({...row,endPage:'151'},25)).toBe('Enter a valid page range within the source file or book total.');
+ expect(sourceCoverage({id:'offset',pageCount:50},[row])).toEqual({covered:50,overlap:false,incomplete:0,uncovered:0,outOfRange:false});
 });

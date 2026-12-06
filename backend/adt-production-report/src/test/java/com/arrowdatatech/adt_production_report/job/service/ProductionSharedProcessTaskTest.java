@@ -106,7 +106,20 @@ class ProductionSharedProcessTaskTest {
         var c=new ProductionWorkChange(null,people.get(0),stages.get(0),"BDM-ch1",null,1,30,date,null,null,false,false,"row","PENDING",false,null,true,people,stages,false,"BDM_BM0752-ch1",false);
         ReflectionTestUtils.invokeMethod(service,"applyGroup",job,c,Set.of());
         assertEquals(2,activeTasks());
-        taskRows.values().forEach(t->assertEquals("BDM_BM0752-ch1",t.getDescription()));
+        taskRows.values().forEach(t->{
+            assertEquals("BDM_BM0752-ch1",t.getDescription());
+            assertEquals("BDM_BM0752-ch1",t.getChapterArticleBatch());
+        });
+        verify(groups).setTaskScope(parent,"BDM_BM0752-ch1");
+    }
+    @Test void existingGroupReconciliationPublishesTheCurrentFilename() {
+        UUID stage=stages.get(0);
+        List<UUID> first=reconcile(stage,people,Map.of(),Set.of());
+        var c=new ProductionWorkChange(null,people.get(0),stage,"Chapter 1",null,1,30,date,null,null,false,false,"row","PENDING",false,null,true,people,List.of(stage),false,"BDM_newname",false);
+        List<UUID> result=ReflectionTestUtils.invokeMethod(service,"reconcileProcess",job,c,stage,people,pairs(),Set.copyOf(first),"Chapter 1",null,null,"Pending",null);
+        assertEquals(first,result);
+        assertEquals(1,activeTasks());
+        assertEquals("BDM_newname",assignmentRows.get(result.get(0)).getTask().getChapterArticleBatch());
     }
     @Test void singleSplitUsesOriginalTaskTitleAndJobLink() {
         UUID employee=people.get(0),stage=stages.get(0);

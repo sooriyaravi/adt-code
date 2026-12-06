@@ -52,6 +52,27 @@ const EMPTY_FORM = {
   refType: '', status: '', fileStatus: '', uploadDate: '', billing: '', language: '',
 };
 
+// One-based display pages; the API continues to use zero-based page indexes.
+export const booksJobsPaginationItems = (currentPage, totalPages) => {
+  if (totalPages <= 0) return [];
+  const active = Math.max(1, Math.min(totalPages, currentPage + 1));
+  const pages = new Set();
+  for (let n = 1; n <= Math.min(4, totalPages); n++) pages.add(n);
+  for (let n = Math.max(1, totalPages - 3); n <= totalPages; n++) pages.add(n);
+  for (let n = Math.max(1, active - 1); n <= Math.min(totalPages, active + 1); n++) pages.add(n);
+  const sorted = [...pages].sort((a, b) => a - b);
+  const items = [];
+  sorted.forEach((n, i) => {
+    if (i > 0) {
+      const previous = sorted[i - 1];
+      if (n - previous === 2) items.push(previous + 1);
+      else if (n - previous > 2) items.push(`gap-${previous}-${n}`);
+    }
+    items.push(n);
+  });
+  return items;
+};
+
 // ── Helpers ───────────────────────────────────────────────────────
 const getComplexityClass = (value) => {
   if (!value) return '';
@@ -1880,9 +1901,10 @@ const BooksJobs = () => {
         {/* ── Pagination ── */}
         {totalItems > 0 && (
           <div className="bj-pagination">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <label style={{ fontSize: '0.85rem', color: '#4a5568' }}>Items per page:</label>
+            <div className="bj-pagination-size">
+              <label htmlFor="bj-page-size">Items per page:</label>
               <select
+                id="bj-page-size"
                 value={pageSize}
                 onChange={e => {
                   const newSize = Number(e.target.value);
@@ -1894,30 +1916,42 @@ const BooksJobs = () => {
                   <option key={n} value={n}>{n}</option>
                 ))}
               </select>
-              <span style={{ fontSize: '0.85rem', color: '#4a5568', marginLeft: '12px', fontWeight: 500 }}>
-                Showing {page * pageSize + 1} to {Math.min((page + 1) * pageSize, totalItems)} of {totalItems} books
-              </span>
             </div>
 
-            {totalPages > 1 && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <button
-                  className="bj-search-btn"
-                  disabled={page === 0}
-                  onClick={() => loadJobs(page - 1)}
-                  style={{ padding: '6px 14px' }}
-                >‹ Prev</button>
-                <span style={{ padding: '6px 12px', color: '#666', fontSize: '0.85rem' }}>
-                  Page {page + 1} of {totalPages}
-                </span>
-                <button
-                  className="bj-search-btn"
-                  disabled={page >= totalPages - 1}
-                  onClick={() => loadJobs(page + 1)}
-                  style={{ padding: '6px 14px' }}
-                >Next ›</button>
-              </div>
-            )}
+            <nav className="bj-pagination-controls" aria-label="Books and Jobs pages">
+              <button
+                type="button"
+                className="bj-page-button"
+                disabled={page === 0 || loading}
+                onClick={() => loadJobs(page - 1)}
+              >◀ Previous</button>
+              {booksJobsPaginationItems(page, totalPages).map(item =>
+                typeof item === 'number' ? (
+                  <button
+                    key={item}
+                    type="button"
+                    className={`bj-page-button bj-page-number${page + 1 === item ? ' is-current' : ''}`}
+                    aria-label={`Page ${item}`}
+                    aria-current={page + 1 === item ? 'page' : undefined}
+                    disabled={loading || page + 1 === item}
+                    onClick={() => loadJobs(item - 1)}
+                  >{item}</button>
+                ) : (
+                  <span key={item} className="bj-page-gap" aria-hidden="true">…</span>
+                )
+              )}
+              <button
+                type="button"
+                className="bj-page-button"
+                disabled={page >= totalPages - 1 || loading}
+                onClick={() => loadJobs(page + 1)}
+              >Next ▶</button>
+            </nav>
+
+            <div className="bj-pagination-info">
+              <span>Showing page <strong>{page + 1}</strong> of <strong>{totalPages || 1}</strong></span>
+              <span>Showing {page * pageSize + 1} to {Math.min((page + 1) * pageSize, totalItems)} of {totalItems} books</span>
+            </div>
           </div>
         )}
 

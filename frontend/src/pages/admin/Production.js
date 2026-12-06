@@ -5,6 +5,7 @@ import './TaskManagement.css';
 import { createPortal } from 'react-dom';
 import { apiCall, getCurrentUser } from '../../utils/api';
 import productionIcon from '../../img/production.png';
+import workTaskImage from '../../img/work-task.png';
 import {TaskModal} from './TaskManagement';
 import MultiSelectDropdown from '../../components/MultiSelectDropdown';
 import {pageLabelOptions,workPagePair} from '../../utils/productionPageLabels';
@@ -304,19 +305,20 @@ export const pdfNameOnlyChange = (row, base) => !!base && normalizePdfName(row.p
 const plainPage=x=>/^\d+$/.test(String(x??'').trim());
 const readWorkRange=value=>String(value||'').trim().match(/^(.+?)\s+[-–]\s+(.+)$/)||String(value||'').trim().match(/^(\d+)\s*[-–]\s*(\d+)$/);
 
+export const defaultWorkStatus = status => String(status ?? '').trim() ? status : 'Pending';
+
 export const allocationDraft = row => {
   const match = readWorkRange(row.assignedPagesStr);
   const {clientKey, ...record} = row;
   return { ...record, key: row.assignmentId, startPage: row.draft || row.pendingTaskChanges ? String(row.draftStartPageLabel ?? row.draftStartPage ?? '') : match ? match[1] : '',
     endPage: row.draft || row.pendingTaskChanges ? String(row.draftEndPageLabel ?? row.draftEndPage ?? '') : match ? match[2] : '',
-    status: row.status || '', taskCreatorId: row.taskCreatorId || '', employeeId: row.employeeId || '', processId: row.processId || '', employeeIds:workSelection(row.employeeIds,row.employeeId), processIds:workSelection(row.processIds,row.processId),
+    status: defaultWorkStatus(row.status), taskCreatorId: row.taskCreatorId || '', employeeId: row.employeeId || '', processId: row.processId || '', employeeIds:workSelection(row.employeeIds,row.employeeId), processIds:workSelection(row.processIds,row.processId),
     chapterArticleBatch: row.chapterArticleBatch || '', isbn: row.isbn || '', pdfName: normalizePdfName(row.pdfName), dueDate: row.dueDate || '', remarks: row.remarks || '' };
 };
 
 // Legacy whole-book assignments are not a default for editable page inputs.
 export const untouchedWholeBook = row => !row.draft && !row.pendingTaskChanges && !row.rangeEdited && !row.startPage && !row.endPage && /^all pages$/i.test(String(row.assignedPagesStr || '').trim());
 export const workRangePayload = (row,total) => {
-  if(untouchedWholeBook(row)&&Number(total)>0)return {startPage:1,endPage:Number(total)};
   const pair=workPagePair(row.startPage,row.endPage),startPage=pair?.a?.n??null,endPage=pair?.b?.n??null;
   const result={startPage,endPage};
   if(startPage!==null&&String(row.startPage).trim()!==String(startPage))result.startPageLabel=String(row.startPage).trim();
@@ -397,7 +399,7 @@ export const cleanArticleDefault = value => {
 };
 const exactArticleBase = (name,parts) => {
   const head=parts.prefix+'_', tail=parts.suffix?'-'+parts.suffix:'';
-  return name.startsWith(head) && name.endsWith(tail) && name.length>=head.length+tail.length
+  return name.startsWith(head) && name.slice(name.length-tail.length).toLowerCase()===tail.toLowerCase() && name.length>=head.length+tail.length
     ? name.slice(head.length,tail?-tail.length:undefined) : null;
 };
 export const articleBase = row => {
@@ -424,7 +426,7 @@ export const articleInputBase = (label, input) => {
 };
 export const articleName = (label, base) => {
   const parts=articleParts(label), name=parts?cleanArticleDefault(base):normalizePdfName(base);
-  return !name||!parts?name:`${parts.prefix}_${name}${parts.suffix?'-'+parts.suffix:''}`;
+  return !name||!parts?name:`${parts.prefix}_${name}${parts.suffix?'-'+parts.suffix.toUpperCase():''}`;
 };
 export const nextArticleSplit = (rows, prefix, kind, base, numbering) => {
   const family=kind||'';
@@ -489,7 +491,7 @@ export const previousSection = (rows, index) => {
   if (index < 1 || index >= rows.length) return null;
   const current = rows[index];
   const previous = current.sourceFileId?rows.slice(0,index).reverse().find(r=>sameWorkSource(r,current)):rows[index-1];
-  if(!previous)return null;
+  if(!previous||current.importedFile||previous.importedFile)return null;
   const a = workLabel(current), b = workLabel(previous);
   if (!a || !b || !sameWorkSource(current,previous)) return null;
   const sameStart = (x,y) => {const p=workPagePair(x.startPage,y.startPage);return !!(p?.a&&p?.b&&p.a.n===p.b.n);};
@@ -503,14 +505,14 @@ export const previousSection = (rows, index) => {
 export const workBoundary = (rows, index, total, isLocked = () => false) => {
   const current = rows[index];
   total=workPageLimit(current,total);
-  if (!current || !pageLabelOptions(current.startPage).length || (plainPage(current.startPage)&&Number(total)>0&&Number(current.startPage)>Number(total))) return null;
+  if (!current || !pageLabelOptions(current.startPage).length || (!current.sourceFileId&&plainPage(current.startPage)&&Number(total)>0&&Number(current.startPage)>Number(total))) return null;
   const previous=previousSection(rows,index);
   if(!previous||(previous.endPage!=null&&String(previous.endPage).trim()!==''))return null;
   if(!pageLabelOptions(previous.startPage).length)return {blocked:true};
   const pair=workPagePair(previous.startPage,current.startPage);
   if(!pair?.a||!pair?.b)return null; // Different printed sequences need explicit boundaries.
   const end=pair.b.n-1;
-  if(isLocked(previous)||end<pair.a.n)return {blocked:true};
+  if(isLocked(previous)||end<pair.a.n||(total>0&&end-pair.a.n+1>total))return {blocked:true};
   const label=pair.a.format(end);
   return previous.endPage===label?null:{key:previous.key,endPage:label};
 };
@@ -518,39 +520,68 @@ export const workBoundary = (rows, index, total, isLocked = () => false) => {
 export const sameWorkSource = (a,b) => a?.sourceFileId || b?.sourceFileId
   ? !!a?.sourceFileId && a.sourceFileId===b?.sourceFileId : articleBase(a)===articleBase(b);
 export const workPageLimit = (row,bookTotal) => {
-  const limits=[Number(row?.sourcePageCount),Number(bookTotal)].filter(n=>n>0);
-  return limits.length?Math.min(...limits):0;
+  return row?.sourceFileId ? Number(row.sourcePageCount)||0 : Number(bookTotal)||0;
 };
 export const sourceArticleName = (label,name) => {
   const p=articleParts(label), base=normalizePdfName(name);
-  return !p||!base?base:`${p.prefix}_${base}${p.suffix?'-'+p.suffix:''}`;
+  return !p||!base?base:`${p.prefix}_${base}${p.suffix?'-'+p.suffix.toUpperCase():''}`;
 };
 export const splitFamily = label => {
   const p=articleParts(label);
   return p?p.prefix+(p.suffix.replace(/\d+$/,'')?'-'+p.suffix.replace(/\d+$/,''):''):'';
 };
 export const sourceSplitLabel = (rows,source,prefix,kind,imported=false,numbering) => {
-  const family=kind||'', used=rows.filter(r=>imported?r.importedFile:r.sourceFileId===source.id);
+  const family=kind||'';
+  // A whole imported file already has its own filename. A parent-only split
+  // must not introduce a numeric suffix from other imported files.
+  if(imported&&!family)return prefix;
+  const used=rows.filter(r=>imported?r.importedFile:r.sourceFileId===source.id);
   const pattern=family?new RegExp(`^${family}(\\d*)$`):/^(\d*)$/;
   const numbers=used.map(r=>articleParts(r.chapterArticleBatch)).filter(p=>p?.prefix===prefix).map(p=>pattern.exec(p.suffix)).filter(Boolean).map(m=>Number(m[1]||1));
   const names=new Set(rows.map(r=>normalizePdfName(r.pdfName).toLowerCase()));
   let n=Math.max(0,...numbers)+1;
   const label=i=>prefix+(family?'-'+family+(numberedFromOne(family,numbering)||i>1?i:''):i>1?'-'+i:'');
-  while(!imported&&names.has(sourceArticleName(label(n),source.filename).toLowerCase()))n++;
+  while(names.has(sourceArticleName(label(n),source.filename).toLowerCase()))n++;
   return label(n);
 };
 export const sourceRow = (source,key,rows,type=null,imported=!type) => {
   const label=type?sourceSplitLabel(rows,source,type.prefix,type.kind,false,type.numbering):'';
-  return {key,sourceFileId:source.id,sourceFileName:source.filename,sourcePageCount:source.pageCount??null,importedFile:imported,
+  return {key,sourceFileId:source.id,sourceFileName:source.filename,sourcePageCount:source.pageCount??null,sourcePageCountDetected:source.detected===true,importedFile:imported,
     chapterArticleBatch:label,isbn:'',pdfName:type?sourceArticleName(label,source.filename):source.filename,
-    startPage:'',endPage:'',employeeId:'',processId:'',employeeIds:[],processIds:[],taskCreatorId:'',assignedDate:'',dueDate:'',remarks:'',status:'Pending',pagesCompleted:0};
+    startPage:imported&&source.pageCount?'1':'',endPage:imported&&source.pageCount?String(source.pageCount):'',employeeId:'',processId:'',employeeIds:[],processIds:[],taskCreatorId:'',assignedDate:'',dueDate:'',remarks:'',status:'Pending',pagesCompleted:0};
 };
 export const classifyWorkRow = (row,choice,rows,numbering) => {
-  if(!choice)return row.importedFile?{...row,chapterArticleBatch:''}:row;
-  if(splitFamily(row.chapterArticleBatch)===choice)return row;
+  // The registered source stays immutable; File/Article is the derived allocation name.
+  if(!choice)return row.importedFile&&row.chapterArticleBatch?{...row,chapterArticleBatch:'',pdfName:normalizePdfName(row.sourceFileName)}:row;
+  if(splitFamily(row.chapterArticleBatch)===choice){
+    // Repair previously generated numeric-only suffixes on explicit parent
+    // reassignment, but never overwrite an independently edited article name.
+    const parts=articleParts(row.chapterArticleBatch);
+    if(row.importedFile&&row.sourceFileId&&parts?.prefix===choice&&/^\d+$/.test(parts.suffix)){
+      const oldGenerated=sourceArticleName(row.chapterArticleBatch,row.sourceFileName);
+      const current=normalizePdfName(row.pdfName);
+      return {...row,chapterArticleBatch:choice,pdfName:current===oldGenerated||current===normalizePdfName(row.sourceFileName)?sourceArticleName(choice,row.sourceFileName):row.pdfName};
+    }
+    // Repair old imported rows on explicit reassignment without renumbering or
+    // overwriting an intentionally edited File/Article name on a no-op.
+    if(row.importedFile&&row.sourceFileId&&normalizePdfName(row.pdfName)===normalizePdfName(row.sourceFileName)){
+      const pdfName=sourceArticleName(row.chapterArticleBatch,row.sourceFileName);
+      if(pdfName!==row.pdfName)return {...row,pdfName};
+    }
+    // Only change the generated suffix casing, preserving the source and custom names.
+    const generated = row.sourceFileId ? sourceArticleName(row.chapterArticleBatch,row.sourceFileName) : articleName(row.chapterArticleBatch,articleBase(row));
+    const current = normalizePdfName(row.pdfName);
+    if(parts?.suffix && generated && current && current!==generated && current.toLowerCase()===generated.toLowerCase()) {
+      const head=parts.prefix+'_', tail='-'+parts.suffix;
+      if(current.startsWith(head) && current.slice(-tail.length).toLowerCase()===tail.toLowerCase()) {
+        return {...row,pdfName:current.slice(0,-tail.length)+tail.toUpperCase()};
+      }
+    }
+    return row;
+  }
   const [prefix,kind='']=choice.split('-'), others=rows.filter(r=>r.key!==row.key);
   const label=row.sourceFileId?sourceSplitLabel(others,{id:row.sourceFileId,filename:row.sourceFileName},prefix,kind,row.importedFile,numbering):nextArticleSplit(others,prefix,kind,articleBase(row),numbering);
-  return {...row,chapterArticleBatch:label,pdfName:row.importedFile?row.pdfName:row.sourceFileId?sourceArticleName(label,row.sourceFileName):articleName(label,articleBase(row))};
+  return {...row,chapterArticleBatch:label,pdfName:row.sourceFileId?sourceArticleName(label,row.sourceFileName):articleName(label,articleBase(row))};
 };
 export const initialBulkSplit = (row,rows,prefix,suffix,catalog) => {
   if(!prefix)return row;
@@ -588,14 +619,31 @@ export const planWorkSplitRanges = (rows,ranges,prefixes,catalog,all=false,isPro
   }
   return {error:'',rows:next,changedKeys,selectedCount:targets.size,skipped};
 };
-// Reconcile page boundaries once, in displayed row order, before the atomic save.
+// Fill a missing previous end after the start input is committed, not on each keystroke.
+export const commitWorkStart = (rows,key,total,isLocked=()=>false) => {
+  const i=rows.findIndex(r=>r.key===key);
+  if(i<1)return rows;
+  const prev=previousSection(rows,i);
+  if(!prev)return rows.map(r=>r.autoEndFrom===key&&!isLocked(r)?{...r,endPage:'',rangeEdited:true}:r);
+  const generated=prev.autoEndFrom===key&&!isLocked(prev);
+  const candidate=generated?rows.map(r=>r.key===prev.key?{...r,endPage:''}:r):rows;
+  const boundary=workBoundary(candidate,i,total,isLocked);
+  if(boundary&&!boundary.blocked)return rows.map(r=>r.key===boundary.key?{...r,endPage:boundary.endPage,rangeEdited:true,autoEndFrom:key}:r);
+  if(generated)return rows.map(r=>r.key===prev.key?{...r,endPage:'',rangeEdited:true,autoEndFrom:key}:r);
+  return rows;
+};
+// Reconcile page boundaries before the atomic save; include any auto-filled predecessor.
 export const prepareWorkBoundaries = (rows,keys,original,total,isLocked=()=>false) => {
   let next=rows.map(r=>({...r})); const saveKeys=new Set(keys); let blocked=false;
   for(let i=1;i<next.length;i++) {
     const row=next[i];
     const previous=previousSection(next,i);
-    if(!previous)continue;
+    if(!previous){
+      if(saveKeys.has(row.key))next.filter(r=>r.autoEndFrom===row.key&&!isLocked(r)).forEach(r=>saveKeys.add(r.key));
+      continue;
+    }
     if(!(saveKeys.has(row.key)&&row.startPage!==original[row.key]?.startPage)&&!(saveKeys.has(previous.key)&&previous.startPage!==original[previous.key]?.startPage))continue;
+    if(previous.autoEndFrom===row.key&&saveKeys.has(row.key)&&!isLocked(previous))saveKeys.add(previous.key);
     const boundary=workBoundary(next,i,total,isLocked);
     if(boundary?.blocked) {blocked=true;continue;}
     if(boundary) {next=next.map(r=>r.key===boundary.key?{...r,endPage:boundary.endPage,rangeEdited:true}:r);saveKeys.add(boundary.key);}
@@ -608,14 +656,13 @@ export const sourceCoverage = (source,rows) => {
   const groups=new Map();for(const {a,b} of ranges){const list=groups.get(a.sequence)||[];list.push([a.n,b.n]);groups.set(a.sequence,list);}
   let covered=0,overlap=false,outOfRange=false;
   for(const [sequence,list] of groups){let last=0;for(const [start,end] of list.sort((a,b)=>a[0]-b[0])){
-    if(start<=last)overlap=true;const numeric=sequence==='number:';
-    if(source.pageCount&&numeric&&end>source.pageCount)outOfRange=true;
-    covered+=Math.max(0,(numeric?Math.min(end,source.pageCount||end):end)-Math.max(start,last+1)+1);last=Math.max(last,end);
+    if(start<=last)overlap=true;
+    covered+=Math.max(0,end-Math.max(start,last+1)+1);last=Math.max(last,end);
   }}
   if(source.pageCount&&covered>source.pageCount)outOfRange=true;
   return {covered,overlap,incomplete:matching.length-ranges.length,uncovered:source.pageCount?Math.max(0,source.pageCount-covered):null,outOfRange};
 };
-export const taskAllocationIssue = (r,total) => optionalWorkIssue(r,total) || (!r.chapterArticleBatch?'Select File Split.':!r.startPage||!r.endPage?'Enter Start and End Page.':!workSelection(r.employeeIds,r.employeeId).length?'Select Employee Assigned.':!workSelection(r.processIds,r.processId).length?'Select Process.':!r.assignedDate?'Enter Assign Date.':!r.status?'Select Status.':r.sourceFileId&&!r.pdfName?'Enter File/Article.':'');
+export const taskAllocationIssue = (r,total) => optionalWorkIssue(r,total) || (!r.chapterArticleBatch?'Select File Split.':!r.startPage||!r.endPage?'Enter Start and End Page.':!workSelection(r.employeeIds,r.employeeId).length?'Select Employee Assigned.':!workSelection(r.processIds,r.processId).length?'Select Process.':!r.assignedDate?'Enter Assign Date.':r.sourceFileId&&!r.pdfName?'Enter File/Article.':'');
 
 export const formatWorkRange = (start, end) => start || end ? `${start || '…'}-${end || '…'}` : 'Enter range';
 export const visibleProductionJobs = (jobs, expandedId) => expandedId == null ? jobs : jobs.filter(job => job.id === expandedId);
@@ -624,13 +671,16 @@ export const visibleProductionJobs = (jobs, expandedId) => expandedId == null ? 
 export const optionalWorkIssue = (r,total) => {
   total=workPageLimit(r,total);
   const pair=workPagePair(r.startPage,r.endPage);
-  const invalid=value=>value!==''&&value!=null&&(!pageLabelOptions(value).length||(plainPage(value)&&Number(total)>0&&Number(value)>Number(total)));
+  const invalid=value=>value!==''&&value!=null&&(!pageLabelOptions(value).length||(!r.sourceFileId&&plainPage(value)&&Number(total)>0&&Number(value)>Number(total)));
   if(invalid(r.startPage)||invalid(r.endPage)||!pair||(pair.a&&pair.b&&(pair.b.n<pair.a.n||(Number(total)>0&&pair.b.n-pair.a.n+1>Number(total)))))
     return r.sourceFileId?'Enter a valid page range within the source file or book total.':'Enter a valid page range within the book total.';
   if (r.assignedDate && r.dueDate && r.dueDate<r.assignedDate) return 'Due date cannot precede assign date.';
   return '';
 };
 export const workTaskAction = row => row.pendingTaskChanges ? 'Update Tasks' : row.taskCreated ? 'Task Created' : 'Create Task';
+// Creation state is independent of unpublished edits and comes from the saved backend row.
+export const workTaskIconState = row => ({created:!!row.taskCreated, label:row.taskCreated?'Task created — view Work Details':'Create Task'});
+const WorkTaskIcon = () => <img className="prod-work-task-image" src={workTaskImage} alt="" aria-hidden="true" draggable={false}/>;
 // Local editing/removal is independent of publication to executable tasks.
 export const workTaskUpdateBlocked = row => !!(row.multiJob || row.groupConflict || row.pendingTaskConflict || (row.pendingTaskChanges && row.taskUpdateProtected && !row.pendingTaskStatusOnly));
 const WORK_STATUS_OPTIONS = [['Pending','PENDING'],['In Progress','WIP'],['Completed','FINISH']];
@@ -644,8 +694,7 @@ const ProductionRowSave = ({isSaving,isSuccess,isModified,busy=false,onSave,labe
   return <button type="button" className="btn-save-row" disabled={state!=='ready'} onClick={onSave} title={label} aria-label={label}>💾 {buttonText}</button>;
 };
 export const workStatusOptions = status => [
-  ['', 'Select Status', false],
-  ...(status&&!WORK_STATUS_OPTIONS.some(([value])=>value===status)?[[status,status==='Mixed'?'Mixed statuses':status,true]]:[]),
+  ...(String(status ?? '').trim()&&!WORK_STATUS_OPTIONS.some(([value])=>value===status)?[[status,status==='Mixed'?'Mixed statuses':status,true]]:[]),
   ...WORK_STATUS_OPTIONS.map(([value,label])=>[value,label,false])
 ];
 
@@ -654,27 +703,20 @@ export const knownWorkSourcePages = row => {
   const count=Number(row.sourcePageCount);
   return row.sourceFileId&&Number.isSafeInteger(count)&&count>0?count:null;
 };
-export const workTotalPages = (row,total,sourceRowCount=1) => {
+export const workTotalPages = row => {
   if (row.multiJob && !row.pendingTaskChanges && !row.rangeEdited) return null;
-  if (untouchedWholeBook(row)) return Number(total)>0 ? Number(total) : null;
   const pair=workPagePair(row.startPage,row.endPage);
-  if(pair?.a&&pair?.b&&pair.b.n>=pair.a.n)return pair.b.n-pair.a.n+1;
-  // Show the original count only until the user supplies a page range.
-  if(sourceRowCount===1&&!String(row.startPage??'').trim()&&!String(row.endPage??'').trim())return knownWorkSourcePages(row);
-  return null;
+  return pair?.a&&pair?.b&&pair.b.n>=pair.a.n?pair.b.n-pair.a.n+1:null;
 };
-export const workPageTotals = (rows,total) => {
-  const sourceCounts=new Map();
-  for(const row of rows)if(row.sourceFileId)sourceCounts.set(row.sourceFileId,(sourceCounts.get(row.sourceFileId)||0)+1);
-  return rows.map(row=>workTotalPages(row,total,sourceCounts.get(row.sourceFileId)||1));
-};
-// Count each registered source with known metadata once, even when subdivided.
-// Only records without a known physical count contribute calculated ranges.
-export const workCombinedPageCount = (rows,total,pageTotals=workPageTotals(rows,total),sources=[]) => {
+export const workPageTotals = rows => rows.map(workTotalPages);
+// Only verified physical PDF counts from the source catalogue contribute to the footer.
+export const workCombinedPageCount = (rows,total,pageTotals,sources) => {
   const known=new Map();
-  for(const source of sources){const count=Number(source.pageCount);if(source.id&&Number.isSafeInteger(count)&&count>0)known.set(source.id,count);}
-  for(const row of rows){const count=knownWorkSourcePages(row);if(count!==null&&!known.has(row.sourceFileId))known.set(row.sourceFileId,count);}
-  return [...known.values()].reduce((sum,n)=>sum+n,0)+rows.reduce((sum,row,i)=>sum+(known.has(row.sourceFileId)?0:(pageTotals[i]||0)),0);
+  for(const source of sources??rows.map(r=>({id:r.sourceFileId,pageCount:r.sourcePageCount,detected:r.sourcePageCountDetected}))) {
+    const count=Number(source.pageCount);
+    if(source.id&&source.detected===true&&Number.isSafeInteger(count)&&count>0)known.set(source.id,count);
+  }
+  return [...known.values()].reduce((sum,n)=>sum+n,0);
 };
 
 export const mergeAfterSourceDelete = (rows, original, fresh, ids) => {
@@ -694,7 +736,7 @@ const ArticleNameCell = ({row,disabled,onChange}) => {
   const [value,setValue]=useState('');
   const base=row.sourceFileId?row.pdfName:articleBase(row), parts=row.sourceFileId?null:articleParts(row.chapterArticleBatch);
   if(!editing) return <button type="button" className="prod-article-name-display" disabled={disabled} title={row.sourceFileId?"Edit File/Article":"Edit base filename"} onClick={()=>{setValue(base);setEditing(true);}}>{row.pdfName||'—'}</button>;
-  return <div className="prod-article-cell">{parts&&<span>{parts.prefix}_</span>}<input className="inline-select prod-article-base" autoFocus aria-label="File/Article base filename" disabled={disabled} placeholder="Enter filename" value={value} maxLength={255} style={{width:`${Math.max(7,Math.min(40,value.length+1))}ch`}} onChange={e=>{setValue(e.target.value);onChange(e.target.value);}} onBlur={()=>setEditing(false)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur();}}}/>{parts?.suffix&&<span>-{parts.suffix}</span>}</div>;
+  return <div className="prod-article-cell">{parts&&<span>{parts.prefix}_</span>}<input className="inline-select prod-article-base" autoFocus aria-label="File/Article base filename" disabled={disabled} placeholder="Enter filename" value={value} maxLength={255} style={{width:`${Math.max(7,Math.min(40,value.length+1))}ch`}} onChange={e=>{setValue(e.target.value);onChange(e.target.value);}} onBlur={()=>setEditing(false)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur();}}}/>{parts?.suffix&&<span>-{parts.suffix.toUpperCase()}</span>}</div>;
 };
 
 const WorkDetailsModal = ({ draft, job, employees, processes, saving, error, update, close, save, applyToRow, allocate=false }) => {
@@ -733,7 +775,7 @@ const WorkDetailsModal = ({ draft, job, employees, processes, saving, error, upd
           <div className="prod-work-multi"><span className="tm-field-label">Employee Assigned</span><MultiSelectDropdown className="prod-work-multi-dropdown" options={[...new Set([...employees.map(u=>String(u.id)),...empIds])]} value={empIds} optionLabels={empLabels} placeholder="Select Employees" disabled={saving} selectAll onChange={v=>update('employeeIds',v)}/></div>
           <div className="prod-work-multi"><span className="tm-field-label">Process</span><MultiSelectDropdown className="prod-work-multi-dropdown" options={[...new Set([...processes.map(p=>String(p.id)),...procIds])]} value={procIds} optionLabels={procLabels} placeholder="Select Processes" disabled={saving} selectAll onChange={v=>update('processIds',v)}/></div>
           <label><span className="tm-field-label">Task Creator</span><select className="tm-form-select" value={draft.taskCreatorId||''} disabled={saving} onChange={e=>update('taskCreatorId',e.target.value)}>{employeeOptions(draft.taskCreatorId,draft.taskCreatorName)}</select></label>
-          <label><span className="tm-field-label">Status</span><select className="tm-form-select" value={draft.status||''} disabled={saving} onChange={e=>update('status',e.target.value)}><option value="">Select Status</option>{draft.status==='Mixed'&&<option value="Mixed" disabled>Mixed statuses</option>}{WORK_STATUS_OPTIONS.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
+          <label><span className="tm-field-label">Status</span><select className="tm-form-select" value={defaultWorkStatus(draft.status)} disabled={saving} onChange={e=>update('status',e.target.value)}>{workStatusOptions(draft.status).map(([value,label,unavailable])=><option key={value} value={value} disabled={unavailable}>{label}</option>)}</select></label>
           <label><span className="tm-field-label">Assign Date</span><input className="tm-form-input" type="date" value={draft.assignedDate||''} disabled={saving} onChange={e=>update('assignedDate',e.target.value)}/></label>
           <label><span className="tm-field-label">Due Date</span><input className="tm-form-input" type="date" min={draft.assignedDate||undefined} value={draft.dueDate||''} disabled={saving} onChange={e=>update('dueDate',e.target.value)}/></label>
         </div>
@@ -799,10 +841,11 @@ const FileSplitDropdown = ({row,catalog,prefixes,disabled,onSelect}) => {
     setExpandedCategory('');
     setOpen(true);
   };
-  const selectParent=category=>{
+  const selectParent=(category,reapply=false)=>{
     setExpandedCategory(current=>current===category?'':category);
-    // Opening or collapsing an already selected category must preserve its suffix.
-    if(state.category!==category)onSelect(category,'repeat');
+    // Expanding the menu preserves existing suffixes. Explicitly clicking a
+    // selected parent without a suffix can repair an old imported label.
+    if(state.category!==category||(reapply&&row.importedFile&&!state.kind))onSelect(category,'repeat');
   };
   const selectChild=(category,option)=>{onSelect(state.category===category&&state.kind===suffixKind(option)?category:suffixFamily(option),option.numbering);};
   return <>
@@ -814,12 +857,12 @@ const FileSplitDropdown = ({row,catalog,prefixes,disabled,onSelect}) => {
         const options=visibleSplitSuffixes(catalog,category);
         return <div key={category} className="prod-record-split-group" data-split={category} style={{color:prefixes.find(x=>x.code===category)?.color}}>
           <div className="prod-record-split-heading">
-            <label className="prod-record-split-parent"><input type="checkbox" checked={state.category===category} onChange={()=>selectParent(category)}/><span>{category}</span></label>
+            <label className="prod-record-split-parent"><input type="checkbox" checked={state.category===category} onChange={()=>selectParent(category,true)}/><span>{category}</span></label>
             <button type="button" className="prod-record-split-expand" aria-label={`${expanded?'Collapse':'Expand'} ${category} suffixes`} aria-expanded={expanded} onClick={()=>selectParent(category)}><span aria-hidden="true">{expanded?'▴':'▾'}</span></button>
           </div>
           {expanded&&<div className="prod-record-split-children">
-            {options.map(option=><label key={option.id} className="prod-record-split-child"><input type="checkbox" checked={state.category===category&&state.kind===suffixKind(option)} onChange={()=>selectChild(category,option)}/><span>{option.name}</span></label>)}
-            {state.category===category&&state.kind&&!options.some(o=>suffixKind(o)===state.kind)&&<label className="prod-record-split-child"><input type="checkbox" checked disabled/><span>{state.kind} (existing)</span></label>}
+            {options.map(option=><label key={option.id} className="prod-record-split-child"><input type="checkbox" checked={state.category===category&&state.kind===suffixKind(option)} onChange={()=>selectChild(category,option)}/><span>{option.name.toUpperCase()}</span></label>)}
+            {state.category===category&&state.kind&&!options.some(o=>suffixKind(o)===state.kind)&&<label className="prod-record-split-child"><input type="checkbox" checked disabled/><span>{state.kind.toUpperCase()} (existing)</span></label>}
             {row.importedFile&&state.category===category&&<button type="button" className="prod-record-split-clear" onClick={()=>{onSelect('','repeat');setExpandedCategory('');}}>Unclassified</button>}
           </div>}
         </div>;
@@ -842,12 +885,12 @@ const WorkSplitRangeModal = ({rows,prefixes,catalog,isProtected,onClose,onApply}
     <div className="tm-modal-header"><h2 className="tm-modal-title">Assign File Split</h2><button type="button" className="tm-modal-close" aria-label="Close" onClick={onClose}>✕</button></div>
     <div className="tm-modal-body">
       <div className="prod-split-range-meta"><span>Total records: <strong>{rows.length}</strong></span><label><input type="checkbox" checked={all} onChange={toggleAll}/> Select All Records</label></div>
-      <p className="prod-bulk-hint">Use the S.No. values in Work Details, not PDF page numbers. {protectedCount>0?`${protectedCount} linked/protected record(s) cannot be changed in bulk. Select All excludes them.`:''}</p>
+      <p className="prod-bulk-hint">Use the S.No values in Work Details, not PDF page numbers. {protectedCount>0?`${protectedCount} linked/protected record(s) cannot be changed in bulk. Select All excludes them.`:''}</p>
       <div className="prod-split-range-list"><table className="prod-work-table"><thead><tr>{['From','To','File Split','Suffix',''].map((h,i)=><th key={i}>{h}</th>)}</tr></thead><tbody>{ranges.map((r,i)=><tr key={r.id}>
         <td><input autoFocus={i===0} aria-label={`From record range ${i+1}`} className="tm-form-input" type="number" min="1" max={rows.length} step="1" disabled={all} value={r.from} onChange={e=>update(r.id,'from',e.target.value)}/></td>
         <td><input aria-label={`To record range ${i+1}`} className="tm-form-input" type="number" min="1" max={rows.length} step="1" disabled={all} value={r.to} onChange={e=>update(r.id,'to',e.target.value)}/></td>
         <td><select aria-label={`File Split range ${i+1}`} className="tm-form-select" value={r.prefix} style={prefixStyle(prefixes,r.prefix)} onChange={e=>update(r.id,'prefix',e.target.value)}><option value="">Select</option>{activeSplitPrefixes(prefixes).map(p=><option key={p.code} value={p.code}>{p.code}</option>)}</select></td>
-        <td><select aria-label={`Suffix range ${i+1}`} className="tm-form-select" disabled={!r.prefix} value={r.suffix} onChange={e=>update(r.id,'suffix',e.target.value)}><option value="">No suffix</option>{visibleSplitSuffixes(catalog,r.prefix).map(x=><option key={x.id} value={x.code}>{x.name}</option>)}</select></td>
+        <td><select aria-label={`Suffix range ${i+1}`} className="tm-form-select" disabled={!r.prefix} value={r.suffix} onChange={e=>update(r.id,'suffix',e.target.value)}><option value="">No suffix</option>{visibleSplitSuffixes(catalog,r.prefix).map(x=><option key={x.id} value={x.code}>{x.name.toUpperCase()}</option>)}</select></td>
         <td><button type="button" className="prod-work-icon" aria-label={`Remove range ${i+1}`} title="Remove range" disabled={all||ranges.length===1} onClick={()=>setRanges(old=>old.filter(x=>x.id!==r.id))}>🗑️</button></td>
       </tr>)}</tbody></table></div>
       <button type="button" className="prod-bulk-edit-btn prod-split-range-add" disabled={all} onClick={addRange}>+ Add Range</button>
@@ -915,7 +958,7 @@ const ManageSuffixModal = ({catalog,prefixes,onChange,onClose}) => {
   const submit=async()=>{
     if(busy||!valid||duplicate)return;
     setBusy(true);setError('');
-    try{const result=await apiCall(form.id?`${path}/${form.id}`:path,form.id?'PUT':'POST',{category,name:form.name.trim(),numbering:form.numbering,active:form.active});onChange(result);reset();}
+    try{const result=await apiCall(form.id?`${path}/${form.id}`:path,form.id?'PUT':'POST',{category,name:form.name.trim().toUpperCase(),numbering:form.numbering,active:form.active});onChange(result);reset();}
     catch(e){setError(e.message);}finally{setBusy(false);}
   };
   const deleteSuffix=async()=>{
@@ -926,10 +969,10 @@ const ManageSuffixModal = ({catalog,prefixes,onChange,onClose}) => {
   };
   return createPortal(<div className="modal-overlay prod-work-modal-overlay"><div className={`tm-modal ${remove?'tm-modal--confirm':'prod-work-modal'}`} role="dialog" aria-modal="true" aria-label={remove?'Delete Split Suffix':'Manage Split Suffix'} onKeyDown={e=>{if(e.key==='Escape'&&!busy){if(remove)setRemove(null);else onClose();}}}>
     <div className="tm-modal-header"><h2 className="tm-modal-title">{remove?'Delete Split Suffix':'Manage Split Suffix'}</h2><button type="button" className="tm-modal-close" disabled={busy} aria-label="Close" onClick={()=>remove?setRemove(null):onClose()}>✕</button></div>
-    {remove?<><div className="tm-confirm-body"><div className="tm-confirm-icon">🗑️</div><p className="tm-confirm-text">Are you sure you want to remove <strong>{remove.name}</strong> from {remove.category}?<br/>Existing records and task names will remain unchanged. You can add the same suffix again later.</p>{error&&<p className="error-text" role="alert">{error}</p>}</div><div className="tm-modal-footer" style={{justifyContent:'center'}}><button type="button" className="btn-cancel" disabled={busy} onClick={()=>{setRemove(null);setError('');}}>Cancel</button><button type="button" className="btn-danger-modal" disabled={busy} onClick={deleteSuffix}>{busy?'Deleting...':'Delete'}</button></div></>:<>
+    {remove?<><div className="tm-confirm-body"><div className="tm-confirm-icon">🗑️</div><p className="tm-confirm-text">Are you sure you want to remove <strong>{remove.name.toUpperCase()}</strong> from {remove.category}?<br/>Existing records and task names will remain unchanged. You can add the same suffix again later.</p>{error&&<p className="error-text" role="alert">{error}</p>}</div><div className="tm-modal-footer" style={{justifyContent:'center'}}><button type="button" className="btn-cancel" disabled={busy} onClick={()=>{setRemove(null);setError('');}}>Cancel</button><button type="button" className="btn-danger-modal" disabled={busy} onClick={deleteSuffix}>{busy?'Deleting...':'Delete'}</button></div></>:<>
       <div className="tm-modal-body"><div className="prod-work-toolbar prod-suffix-tabs">{prefixes.map(({code:c})=><button key={c} type="button" className={c===category?'prod-bulk-edit-btn prod-suffix-tab-selected':'prod-bulk-deselect-btn'} data-split={c} style={c===category?prefixStyle(prefixes,c):undefined} disabled={busy} onClick={()=>changeCategory(c)} aria-pressed={category===c}>{c}</button>)}</div>
-      <div key={category} className="prod-suffix-list" role="region" aria-label={`${category} suffix table`} tabIndex={0}><table className="prod-work-table"><thead><tr>{['Suffix Name','Numbering','Status','Edit','Delete'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{managedSplitSuffixes(catalog,category).map(x=><tr key={x.id}><td>{x.name}</td><td>{x.numbering==='always'?'From 1':'On repeat'}</td><td>{x.active?'Active':'Inactive'}</td><td><button type="button" className="prod-work-icon" aria-label={`Edit ${x.name}`} disabled={busy} onClick={()=>{setForm({id:x.id,name:x.name,numbering:x.numbering,active:x.active});setError('');}}>✏️</button></td><td><button type="button" className="prod-work-icon" aria-label={`Delete ${x.name}`} disabled={busy} onClick={()=>{setRemove(x);setError('');}}>🗑️</button></td></tr>)}</tbody></table></div>
-      <h3>{form.id?'Edit Suffix':'Add New Suffix'}</h3><div className="tm-two-col"><label><span className="tm-field-label">Suffix Name</span><input className="tm-form-input" maxLength={30} placeholder="e.g. Pref" value={form.name} disabled={busy} onChange={e=>setForm(f=>({...f,name:e.target.value}))}/></label><label><span className="tm-field-label">Numbering Type</span><select className="tm-form-select" value={form.numbering} disabled={busy} onChange={e=>setForm(f=>({...f,numbering:e.target.value}))}><option value="repeat">Number only when repeated</option><option value="always">Start numbering from 1</option></select></label></div>
+      <div key={category} className="prod-suffix-list" role="region" aria-label={`${category} suffix table`} tabIndex={0}><table className="prod-work-table"><thead><tr>{['Suffix Name','Numbering','Status','Edit','Delete'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{managedSplitSuffixes(catalog,category).map(x=><tr key={x.id}><td>{x.name.toUpperCase()}</td><td>{x.numbering==='always'?'From 1':'On repeat'}</td><td>{x.active?'Active':'Inactive'}</td><td><button type="button" className="prod-work-icon" aria-label={`Edit ${x.name}`} disabled={busy} onClick={()=>{setForm({id:x.id,name:x.name.toUpperCase(),numbering:x.numbering,active:x.active});setError('');}}>✏️</button></td><td><button type="button" className="prod-work-icon" aria-label={`Delete ${x.name}`} disabled={busy} onClick={()=>{setRemove(x);setError('');}}>🗑️</button></td></tr>)}</tbody></table></div>
+      <h3>{form.id?'Edit Suffix':'Add New Suffix'}</h3><div className="tm-two-col"><label><span className="tm-field-label">Suffix Name</span><input className="tm-form-input" maxLength={30} placeholder="e.g. PREF" value={form.name} disabled={busy} onChange={e=>setForm(f=>({...f,name:e.target.value.toUpperCase()}))}/></label><label><span className="tm-field-label">Numbering Type</span><select className="tm-form-select" value={form.numbering} disabled={busy} onChange={e=>setForm(f=>({...f,numbering:e.target.value}))}><option value="repeat">Number only when repeated</option><option value="always">Start numbering from 1</option></select></label></div>
       <label className="prod-suffix-active"><input type="checkbox" checked={form.active} disabled={busy} onChange={e=>setForm(f=>({...f,active:e.target.checked}))}/> Active</label>
       {valid&&<p className="prod-work-meta">Example: {sourceArticleName(sourceSplitLabel([],{id:'example',filename:'Book'},category,category==='FM'&&code==='fm'?'':code,false,form.numbering),'Book')}</p>}
       {duplicate&&<p className="error-text" role="alert">This suffix already exists. Edit or reactivate it instead.</p>}{!valid&&form.name&&<p className="error-text">Use 1–30 letters and select an existing prefix.</p>}{error&&<p className="error-text" role="alert">{error}</p>}</div>
@@ -1066,7 +1109,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
   const sourcePreview=(()=>{
     if(!sourceModal)return {entries:[],error:''};
     try {
-      if(sourceMode==='pdf'){const entries=selectedPdfs.filter(x=>!x.error).map(x=>sourceImportEntry(x.filename,x.pageCount));return {entries:entries.length?validateSourceEntries(entries):[],error:''};}
+      if(sourceMode==='pdf'){const entries=selectedPdfs.filter(x=>!x.error).map(x=>({...sourceImportEntry(x.filename,x.pageCount),detected:!x.manual&&x.detected===true}));return {entries:entries.length?validateSourceEntries(entries):[],error:''};}
       if(!sourceText.trim())return {entries:[],error:''};
       return {entries:sourceModal==='single'?[parseSingleSource(sourceText,sourcePages)]:parseSourceImport(sourceText),error:''};
     }catch(e){return {entries:[],error:e.message};}
@@ -1136,7 +1179,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
   };
   const update = (key,field,value) => {
     setError(''); setMessage(''); clearRowSuccess(key);setSaveAllSuccess(false);
-    setRows(prev=>prev.map(r=>r.key===key?{...r,[field]:value,...(field==='employeeIds'?{employeeId:value[0]||''}:field==='processIds'?{processId:value[0]||''}:{}),...((field==='startPage'||field==='endPage')?{rangeEdited:true}:{})}:r));
+    setRows(prev=>prev.map(r=>r.key===key?{...r,[field]:value,...(field==='employeeIds'?{employeeId:value[0]||''}:field==='processIds'?{processId:value[0]||''}:{}),...((field==='startPage'||field==='endPage')?{rangeEdited:true}:{}) ,...(field==='endPage'?{autoEndFrom:undefined}:{})}:r));
   };
   const add = (type, afterKey = null) => {
     if (inFlight.current || !ready) return;
@@ -1167,7 +1210,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
       setSources(old=>[...old.filter(x=>!registered.some(f=>f.id===x.id)),...registered]);
       setSourceId(registered[registered.length-1].id);
       setRows(old=>{
-        const next=old.map(r=>{const f=registered.find(x=>x.id===r.sourceFileId);return f?{...r,sourcePageCount:f.pageCount}:r;});
+        const next=old.map(r=>{const f=registered.find(x=>x.id===r.sourceFileId);return f?{...r,sourcePageCount:f.pageCount,sourcePageCountDetected:f.detected===true}:r;});
         for(const f of registered)if(!next.some(r=>r.sourceFileId===f.id)){
           let row=sourceRow(f,`new-${++nextKey.current}`,next,null,sourceModal==='bulk');
           if(sourceModal==='bulk')row=initialBulkSplit(row,next,bulkPrefix,bulkSuffix,suffixCatalog);
@@ -1175,9 +1218,9 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
         }
         return next;
       });
-      setOriginal(old=>Object.fromEntries(Object.entries(old).map(([k,r])=>{const f=registered.find(x=>x.id===r.sourceFileId);return [k,f?{...r,sourcePageCount:f.pageCount}:r];})));
+      setOriginal(old=>Object.fromEntries(Object.entries(old).map(([k,r])=>{const f=registered.find(x=>x.id===r.sourceFileId);return [k,f?{...r,sourcePageCount:f.pageCount,sourcePageCountDetected:f.detected===true}:r];})));
       setSourceModal(null);setSourceText('');setSourcePages('');resetPdfSelection();setSaveAllSuccess(false);
-      setMessage(sourceModal==='bulk'?(bulkPrefix?'Source files registered and classified. Review pages and Save All.':'Source files registered. Classify the new rows, enter pages and Save All.'):'Source file registered. Select File Split in the new row and enter page numbers.');
+      setMessage(sourceModal==='bulk'?(bulkPrefix?'Source files registered and classified. Review pages and Save All.':'Source files registered. Classify the new rows, review page ranges and Save All.'):'Source file registered. Select File Split in the new row and enter page numbers.');
     } catch(e){setError(e.message||'Could not register source files.');}
     finally{inFlight.current=false;setSaving(false);}
   };
@@ -1206,7 +1249,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
         taskCreatorId:r.taskCreatorId||null,taskCreatorSpecified:true,
         chapterArticleBatch:r.chapterArticleBatch||null,isbn:String(r.isbn||'').trim(),pdfName:normalizePdfName(r.pdfName),pdfNameOnly:!deleting&&pdfNameOnlyChange(r,original[r.key]),...workRangePayload(r,job.pageCount),
         assignedDate:r.assignedDate||null,dueDate:r.dueDate||null,remarks:r.remarks||null,delete:deleting,
-        draft:!!r.draft,clientKey:r.key,status:r.status||'',statusOnly:!deleting&&statusOnly(r),sourceFileId:r.sourceFileId||null,importedFile:r.sourceFileId?!!r.importedFile:null
+        draft:!!r.draft,clientKey:r.key,status:defaultWorkStatus(r.status),statusOnly:!deleting&&statusOnly(r),sourceFileId:r.sourceFileId||null,importedFile:r.sourceFileId?!!r.importedFile:null
   });
   const save = async (row, deleting=false, candidateRows=rows, extraKeys=[]) => {
     if (inFlight.current || !ready) return false;
@@ -1271,7 +1314,8 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
   };
   const saveOriginalTask=async form=>{
     const row=modal.row;
-    const next={...row,employeeIds:form.employeeAssignments.map(x=>x.userId),processIds:form.processIds,employeeId:form.employeeAssignments[0]?.userId||'',processId:form.processIds[0]||'',taskCreatorId:form.assignedBy||'',assignedDate:form.assignedDate||'',dueDate:form.dueDate||'',status:({PENDING:'Pending',WIP:'In Progress',FINISH:'Completed'})[form.status]||''};
+    if(row.taskCreated)throw new Error('Task already created. Use Task Management to edit linked tasks.');
+    const next={...row,employeeIds:form.employeeAssignments.map(x=>x.userId),processIds:form.processIds,employeeId:form.employeeAssignments[0]?.userId||'',processId:form.processIds[0]||'',taskCreatorId:form.assignedBy||'',assignedDate:form.assignedDate||'',dueDate:form.dueDate||'',status:({PENDING:'Pending',WIP:'In Progress',FINISH:'Completed'})[form.status]||'Pending'};
     const problem=taskAllocationIssue(next,job.pageCount);if(problem)throw new Error(problem);
     const ok=await sendTask(row,false,next,{title:form.taskTitle,description:form.description,estimateHours:form.estimateHours,serverPath:form.serverPath,complexity:form.complexity});if(!ok)throw new Error('Task was not created. Reload Work Details and try again.');
   };
@@ -1280,6 +1324,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
     const row={...input,pdfName:normalizePdfName(input.pdfName)};
     let candidate=rows.map(r=>r.key===row.key?row:r);
     if(isNew){const i=afterKey==null?candidate.length:candidate.findIndex(r=>r.key===afterKey)+1;candidate.splice(i,0,row);}
+    if(row.startPage!==original[row.key]?.startPage)candidate=commitWorkStart(candidate,row.key,job.pageCount,locked);
     const plan=prepareWorkBoundaries(candidate,[row.key],original,job.pageCount,locked);
     if(await save(row,false,plan.rows,plan.keys)) {
       if(plan.blocked)setMessage('Saved. Previous section could not be adjusted automatically; check its allocation.');
@@ -1312,7 +1357,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
     if(modal.isNew){const i=modal.afterKey==null?candidate.length:candidate.findIndex(r=>r.key===modal.afterKey)+1;candidate.splice(i,0,row);}
     const problem=articleDuplicate(row,candidate)?`${row.pdfName}: File/Article already exists in this book.`:issue(row);
     if(problem){setError(problem);return;}
-    clearRowSuccess(row.key);setRows(candidate);setModal(null);setError('');setMessage('Applied to row. Click its Save button to store the changes.');
+    clearRowSuccess(row.key);setRows(row.startPage!==original[row.key]?.startPage?commitWorkStart(candidate,row.key,job.pageCount,locked):candidate);setModal(null);setError('');setMessage('Applied to row. Click its Save button to store the changes.');
   };
   const remove = r => {
     if (inFlight.current || !ready) return;
@@ -1366,8 +1411,9 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
         <button type="button" className="prod-bulk-edit-btn prod-manage-prefix-btn" disabled={saving||!ready} onClick={()=>setManagePrefix(true)}>⚙ Manage Prefix</button><button type="button" className="prod-bulk-edit-btn prod-manage-suffix-btn" disabled={saving||!ready} onClick={()=>setManageSuffix(true)}>⚙ Manage Suffix</button>
       </div>
       {coverage&&<div className="prod-work-source-coverage" role="status">{activeSource.filename}: {coverage.covered}{activeSource.pageCount?` / ${activeSource.pageCount}`:''} distinct pages covered{coverage.incomplete?` · ${coverage.incomplete} incomplete range(s)`:''}{coverage.uncovered?` · ${coverage.uncovered} uncovered pages`:''}{coverage.overlap?' · Overlapping ranges: review page entries':''}{coverage.outOfRange?' · Range exceeds source page count':''}</div>}
+      {sources.some(f=>f.detected!==true)&&<div className="prod-work-source-coverage" role="status">TOTAL PAGE COUNT includes verified PDF detection only. Re-select PDFs with manual or unverified counts to include them.</div>}
       {error&&<div className="prod-work-state" role="alert"><span className="error-text">{error}</span>{!ready&&<button type="button" className="btn-retry" onClick={()=>setRetry(n=>n+1)}>Try Again</button>}</div>}
-      <div ref={recordAreaRef} className="prod-work-table-wrap"><table className="prod-work-table" aria-label="Book section assignments"><thead><tr>{['S.No.','File Split','ISBN','File/Article','Start Page','End Page','Total Pages','Employee Assigned','Process','QC / VALID Employee','Task Creator','Assign Date','Due Date','Status','Create Task','Edit','Save','Delete'].map(h=><th key={h}>{h==='File Split'?<span className="prod-split-range-heading">{h}<button type="button" className="prod-split-range-trigger" title="Assign File Split by record range" aria-label="Assign File Split by record range" aria-haspopup="dialog" disabled={saving||!ready||!rows.length} onClick={()=>setRangeOpen(true)}><svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M3 3h2v5M3 8h4M3 12h4l-4 5h4M10 5h7M10 10h7M10 15h7"/></svg></button></span>:h}</th>)}</tr></thead>
+      <div ref={recordAreaRef} className="prod-work-table-wrap"><table className="prod-work-table" aria-label="Book section assignments"><thead><tr>{['S.No','File Split','ISBN','File/Article','Start Page','End Page','Total Pages','Employee Assigned','Process','QC / VALID Employee','Task Creator','Assign Date','Due Date','Status','Task','Edit','Save','Delete'].map(h=><th key={h}>{h==='File Split'?<span className="prod-split-range-heading">{h}<button type="button" className="prod-split-range-trigger" title="Assign File Split by record range" aria-label="Assign File Split by record range" aria-haspopup="dialog" disabled={saving||!ready||!rows.length} onClick={()=>setRangeOpen(true)}><svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M3 3h2v5M3 8h4M3 12h4l-4 5h4M10 5h7M10 10h7M10 15h7"/></svg></button></span>:h}</th>)}</tr></thead>
         <tbody>{rows.length===0&&<tr><td colSpan={18}>Use Add File or Bulk Import to create a Work Details record.</td></tr>}{rows.map((r,i)=>{
           const disabled=saving||!ready;
           const splitType=splitCategory(r.chapterArticleBatch), shortcut=recordSuffix(suffixCatalog,r.chapterArticleBatch,'chap');
@@ -1379,20 +1425,22 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
             <td><div className="prod-work-chapter-cell"><FileSplitDropdown row={r} catalog={suffixCatalog} prefixes={prefixes} disabled={disabled} onSelect={(choice,numbering)=>{clearRowSuccess(r.key);setSaveAllSuccess(false);setError('');setMessage('');setRows(old=>old.map(x=>x.key===r.key?classifyWorkRow(x,choice,old,numbering):x));}}/><button type="button" className="prod-bulk-edit-btn prod-work-add-split" data-split={splitType} style={prefixStyle(prefixes,splitType)} title={shortcut.active===false?'This suffix is inactive':`Add ${r.chapterArticleBatch} below`} aria-label={`Add ${shortcut.prefix} below row ${i+1}`} disabled={disabled||!activeSplitPrefixes(prefixes).some(x=>x.code===splitType)||!r.chapterArticleBatch||shortcut.active===false||(splitType==='BDM'&&!splitCheckboxState(r.chapterArticleBatch).kind)} onClick={()=>add(shortcut,r.key)}>+</button></div></td>
             <td title={r.isbn||''}><span className="prod-work-isbn-text">{r.isbn||'—'}</span></td>
             <td title={r.sourceFileName?`Source: ${r.sourceFileName}`:r.pdfName||''}><ArticleNameCell row={r} disabled={disabled} onChange={value=>{setError('');setMessage('');clearRowSuccess(r.key);setSaveAllSuccess(false);setRows(prev=>prev.map(x=>x.key===r.key?(x.sourceFileId?{...x,pdfName:normalizePdfName(value)}:changeArticleBase(x,value,prev,!x.assignmentId,recordSuffix(suffixCatalog,x.chapterArticleBatch).numbering)):x));}}/></td>
-            <td><input className="inline-select prod-work-page-input" aria-label={`Start Page row ${i+1}`} placeholder={untouchedWholeBook(r)?'All':undefined} type="text" maxLength={48} value={r.startPage||''} disabled={disabled} onChange={e=>update(r.key,'startPage',e.target.value)}/></td>
-            <td><div className="prod-work-end-cell"><input className="inline-select prod-work-page-input" aria-label={`End Page row ${i+1}`} placeholder={untouchedWholeBook(r)?'All':undefined} type="text" maxLength={48} value={r.endPage||''} disabled={disabled} onChange={e=>update(r.key,'endPage',e.target.value)}/>{r.sourcePageCount&&!r.endPage&&(!r.startPage||plainPage(r.startPage))&&<button type="button" className="prod-work-icon" title="Use source file last page" disabled={disabled} onClick={()=>update(r.key,'endPage',String(r.sourcePageCount))}>↧</button>}</div></td>
-            <td title={r.sourceFileId&&!r.startPage&&!r.endPage&&pageTotals[i]!=null?'Source file page count':undefined}>{pageTotals[i]??'—'}</td>
+            <td><input className="inline-select prod-work-page-input" aria-label={`Start Page row ${i+1}`} type="text" maxLength={48} value={r.startPage||''} disabled={disabled} onChange={e=>update(r.key,'startPage',e.target.value)} onBlur={()=>{if(r.startPage!==original[r.key]?.startPage)setRows(prev=>commitWorkStart(prev,r.key,job.pageCount,locked));}}/></td>
+            <td><div className="prod-work-end-cell"><input className="inline-select prod-work-page-input" aria-label={`End Page row ${i+1}`} type="text" maxLength={48} value={r.endPage||''} disabled={disabled} onChange={e=>update(r.key,'endPage',e.target.value)}/>{r.sourcePageCount&&!r.endPage&&(!r.startPage||plainPage(r.startPage))&&<button type="button" className="prod-work-icon" title="Use source file last page" disabled={disabled} onClick={()=>update(r.key,'endPage',String(r.sourcePageCount))}>↧</button>}</div></td>
+            <td>{pageTotals[i]??'—'}</td>
             <td><div className="employee-input-wrapper prod-work-employee-display"><input type="text" className="inline-employee-input" aria-label={`Assigned employees row ${i+1}`} readOnly value={workSelection(r.employeeIds,r.employeeId).map(rowEmployee).join(' | ')||'—'} /></div></td>
             <td><div className="employee-input-wrapper prod-work-employee-display prod-work-process-display"><input type="text" className="inline-employee-input" aria-label={`Processes row ${i+1}`} readOnly value={workSelection(r.processIds,r.processId).map(rowProcess).join(' | ')||'—'} /></div></td>
             <td><div className="employee-input-wrapper prod-work-employee-display"><input type="text" className="inline-employee-input" aria-label={`QC / VALID employees row ${i+1}`} readOnly value={qcEmployees||'—'} /></div></td>
             <td><div className="employee-input-wrapper prod-work-employee-display prod-work-creator-display"><input type="text" className="inline-employee-input" aria-label={`Task creator row ${i+1}`} readOnly value={employeeName(r.taskCreatorId,r.taskCreatorName)} /></div></td>
             <td>{fmtDate(r.assignedDate)||'—'}</td><td>{fmtDate(r.dueDate)||'—'}</td>
-            <td><select className={`inline-select prod-work-status ${workStatusClass(r.status)}`} aria-label={`Status for work details row ${i+1}`} value={r.status||''} disabled={disabled} onChange={e=>update(r.key,'status',e.target.value)}>{workStatusOptions(r.status).map(([value,label,unavailable])=><option key={value} value={value} disabled={unavailable}>{label}</option>)}</select>{r.groupConflict&&!r.pendingTaskChanges&&<small title="Linked assignments changed in Tasks. Local editing is allowed; task updates require review.">Review Tasks</small>}</td>
+            <td><select className={`inline-select prod-work-status ${workStatusClass(r.status)}`} aria-label={`Status for work details row ${i+1}`} value={defaultWorkStatus(r.status)} disabled={disabled} onChange={e=>update(r.key,'status',e.target.value)}>{workStatusOptions(r.status).map(([value,label,unavailable])=><option key={value} value={value} disabled={unavailable}>{label}</option>)}</select>{r.groupConflict&&!r.pendingTaskChanges&&<small title="Linked assignments changed in Tasks. Local editing is allowed; task updates require review.">Review Tasks</small>}</td>
             <td><div className="prod-work-task-actions">
-              <button type="button" className="prod-bulk-edit-btn prod-work-create-task" data-created={r.taskCreated&&!r.pendingTaskChanges?'true':'false'}
-                disabled={saving||!ready||changes.length>0||!r.assignmentId||workTaskUpdateBlocked(r)||(r.taskCreated&&!r.pendingTaskChanges)}
-                title={workTaskUpdateBlocked(r)?'Local edits are saved. Review protected or changed allocations in Task Management.':r.taskCreated&&!r.pendingTaskChanges?'Already sent to Task Management':changes.length?'Save unsaved edits first':'Send the saved allocation to Task Management'}
-                onClick={()=>{if(r.taskCreated)sendTask(r);else{if(!r.chapterArticleBatch||!r.startPage||!r.endPage||optionalWorkIssue(r,job.pageCount)){setError('Select File Split and enter a valid Start and End Page before creating tasks.');return;}setError('');openTaskForm({...r,assignedDate:r.assignedDate||localWorkDate(),status:r.status||'Pending'});}}}>{workTaskAction(r)}</button>
+              <button type="button" className="prod-work-create-task" data-created={workTaskIconState(r).created?'true':'false'}
+                disabled={saving||!ready||changes.length>0||!r.assignmentId||(!r.taskCreated&&workTaskUpdateBlocked(r))}
+                aria-label={`${workTaskIconState(r).label}, row ${i+1}`} aria-haspopup="dialog"
+                title={changes.length?'Save unsaved edits first':!r.taskCreated&&workTaskUpdateBlocked(r)?'Review protected or changed allocations in Task Management.':workTaskIconState(r).label}
+                onClick={()=>{if(!r.taskCreated&&(!r.chapterArticleBatch||!r.startPage||!r.endPage||optionalWorkIssue(r,job.pageCount))){setError('Select File Split and enter a valid Start and End Page before creating tasks.');return;}setError('');openTaskForm({...r,assignedDate:r.assignedDate||localWorkDate(),status:defaultWorkStatus(r.status)});}}><WorkTaskIcon/></button>
+              {r.pendingTaskChanges&&<button type="button" className="prod-work-icon prod-work-task-update" disabled={saving||!ready||changes.length>0||!r.assignmentId||workTaskUpdateBlocked(r)} title="Update linked tasks with saved changes" aria-label={`Update linked tasks row ${i+1}`} onClick={()=>sendTask(r)}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button>}
               {r.pendingTaskChanges&&<button type="button" className="prod-work-icon" disabled={saving||changes.length>0} title="Discard pending task changes" aria-label={`Discard pending task changes row ${i+1}`} onClick={()=>sendTask(r,true)}>↶</button>}
               {r.pendingTaskChanges&&workTaskUpdateBlocked(r)&&<small>Saved locally · Review Tasks</small>}
             </div></td>
@@ -1400,8 +1448,8 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
             <td className="actions-col"><ProductionRowSave isSaving={savingKeys.includes(r.key)} isSuccess={!!successRows[r.key]} isModified={dirty(r)} busy={disabled} label={`Save work details row ${i+1}`} onSave={()=>saveRecord(r)}/></td>
             <td><button type="button" className="prod-work-icon" title={r.taskCreated?'Remove Work Details only; keep linked tasks and history':'Delete allocation'} aria-label={`Delete allocation row ${i+1}`} disabled={disabled} onClick={()=>remove(r)}>🗑️</button></td>
           </tr>;
-        })}</tbody><tfoot><tr><td colSpan={6} className="prod-work-total-label">Total Page Count</td><td className="prod-work-total-number" aria-label="Total Page Count">{combinedPages}</td><td colSpan={11}></td></tr></tfoot></table></div>
-      <div className="prod-work-toolbar"><label className="prod-final-status"><span>File Status</span><select aria-label="File Status" className={`inline-select qc-status-pill qc-sp-${finalStatus.toLowerCase()}`} value={finalStatus} disabled={saving||!ready} onChange={e=>{setFinalStatus(e.target.value);setSaveAllSuccess(false);}}>{QC_STATUS_OPTIONS.map(x=><option key={x} value={x}>{x}</option>)}</select></label><span className="prod-work-meta" role="status">{saving?'Saving...':message|| (changes.length?`${changes.length} unsaved change(s)`:'')}</span><span className="prod-work-meta">{rows.length} records</span>{(changes.length>0||finalDirty)&&<button type="button" className="prod-bulk-deselect-btn" disabled={saving} onClick={()=>{setRows(Object.values(original));setFinalStatus(savedFinalStatus);setError('');setMessage('');}}>Cancel Changes</button>}<ProductionRowSave isSaving={savingAll} isSuccess={saveAllSuccess&&!changes.length&&!finalDirty} isModified={changes.length>0||finalDirty} busy={saving||!ready} label="Save All Work Details" buttonText="Save All" onSave={saveAll}/><button type="button" className="prod-bulk-edit-btn prod-work-report-btn" disabled={saving||!ready} onClick={()=>setReportOpen(true)}>📥 Save Report</button><button type="button" className="prod-bulk-edit-btn prod-work-delete-all" disabled={saving||!ready||!rows.length} onClick={()=>setDeleteAllOpen(true)}>🗑️ Delete All</button></div>
+        })}</tbody><tfoot><tr><td colSpan={6} className="prod-work-total-label">TOTAL PAGE COUNT</td><td className="prod-work-total-number" aria-label="Total Page Count">{combinedPages}</td><td colSpan={11}></td></tr></tfoot></table></div>
+      <div className="prod-work-toolbar"><label className="prod-final-status"><span>FILE STATUS</span><select aria-label="File Status" className={`inline-select qc-status-pill qc-sp-${finalStatus.toLowerCase()}`} value={finalStatus} disabled={saving||!ready} onChange={e=>{setFinalStatus(e.target.value);setSaveAllSuccess(false);}}>{QC_STATUS_OPTIONS.map(x=><option key={x} value={x}>{x}</option>)}</select></label><span className="prod-work-meta" role="status">{saving?'Saving...':message|| (changes.length?`${changes.length} unsaved change(s)`:'')}</span><span className="prod-work-meta">{rows.length} records</span>{(changes.length>0||finalDirty)&&<button type="button" className="prod-bulk-deselect-btn" disabled={saving} onClick={()=>{setRows(Object.values(original));setFinalStatus(savedFinalStatus);setError('');setMessage('');}}>Cancel Changes</button>}<ProductionRowSave isSaving={savingAll} isSuccess={saveAllSuccess&&!changes.length&&!finalDirty} isModified={changes.length>0||finalDirty} busy={saving||!ready} label="Save All Work Details" buttonText="Save All" onSave={saveAll}/><button type="button" className="prod-bulk-edit-btn prod-work-report-btn" disabled={saving||!ready} onClick={()=>setReportOpen(true)}>📥 Save Report</button><button type="button" className="prod-bulk-edit-btn prod-work-delete-all" disabled={saving||!ready||!rows.length} onClick={()=>setDeleteAllOpen(true)}>🗑️ Delete All</button></div>
     </>}
     {sourceModal&&createPortal(<div className="modal-overlay prod-work-modal-overlay"><div className="tm-modal prod-work-modal" role="dialog" aria-modal="true" aria-label={sourceModal==='single'?'Add Source File':'Bulk Import Source Files'}>
       <div className="tm-modal-header"><h2 className="tm-modal-title">{sourceModal==='single'?'Add Source File':'Bulk Import Source Files'}</h2><button type="button" className="tm-modal-close" disabled={saving||!!pdfProgress} onClick={closeSourceModal}>✕</button></div>
@@ -1431,8 +1479,8 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
         {(sourceMode==='pdf'?selectedPdfs.length>0:sourcePreview.entries.length>0)&&<div className="prod-source-count-preview"><div className="prod-source-count-scroll"><table aria-label="Source import preview"><thead><tr><th>Filename</th><th>Total Pages</th>{sourceMode==='pdf'&&<th>Status / Remove</th>}</tr></thead><tbody>
           {(sourceMode==='pdf'?selectedPdfs:sourcePreview.entries).map((entry,i)=><tr key={i}><td title={entry.filename}>{entry.filename}</td><td>{entry.error?<input className="tm-form-input" type="number" min="1" step="1" placeholder="Count + Enter" aria-label={`Page count for ${entry.filename}`} disabled={saving||!!pdfProgress} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur();}}} onBlur={e=>{const value=e.target.value;try{const parsed=sourceImportEntry(entry.filename,value);if(parsed.pageCount)setSelectedPdfs(old=>old.map((x,j)=>j===i?{...parsed,error:'',manual:true}:x));setError('');}catch(err){setError(err.message);}}}/>:entry.pageCount??'—'}</td>{sourceMode==='pdf'&&<td><div className="prod-source-preview-actions"><span className={entry.error?'prod-pdf-error':'prod-pdf-success'} title={entry.error||''}>{entry.error|| (entry.manual?'Manual':'Detected')}</span><button type="button" disabled={saving||!!pdfProgress} className="prod-work-icon" title="Remove PDF" aria-label={`Remove ${entry.filename}`} onClick={()=>{setSelectedPdfs(old=>old.filter((_,j)=>j!==i));setError('');}}>✕</button></div></td>}</tr>)}
         </tbody></table></div><div className="prod-source-count-total"><span>{sourceMode==='pdf'?selectedPdfs.length:sourcePreview.entries.length} file(s){sourceMode==='pdf'&&selectedPdfs.some(x=>x.error)?' · Unreadable files excluded from count':''}</span><strong>Total Page Count: {sourcePreviewTotal}</strong></div></div>}
-        {sourceModal==='bulk'&&<><div className="tm-two-col"><label><span className="tm-field-label">Apply File Split to All Files</span><select className="tm-form-select" disabled={saving||!!pdfProgress} value={bulkPrefix} onChange={e=>{setBulkPrefix(e.target.value);setBulkSuffix('');}}><option value="">None</option>{activeSplitPrefixes(prefixes).map(x=><option key={x.code} value={x.code}>{x.code}</option>)}</select></label><label><span className="tm-field-label">Suffix (optional)</span><select className="tm-form-select" disabled={!bulkPrefix||saving||!!pdfProgress} value={bulkSuffix} onChange={e=>setBulkSuffix(e.target.value)}><option value="">No suffix</option>{visibleSplitSuffixes(suffixCatalog,bulkPrefix).map(x=><option key={x.id} value={x.code}>{x.name}</option>)}</select></label></div><p className="prod-bulk-hint">Classification applies only to new records and can be changed individually.</p></>}
-        <p className="prod-bulk-hint">Only filenames and page counts are saved. Start and End Page remain blank for new files.</p>
+        {sourceModal==='bulk'&&<><div className="tm-two-col"><label><span className="tm-field-label">Apply File Split to All Files</span><select className="tm-form-select" disabled={saving||!!pdfProgress} value={bulkPrefix} onChange={e=>{setBulkPrefix(e.target.value);setBulkSuffix('');}}><option value="">None</option>{activeSplitPrefixes(prefixes).map(x=><option key={x.code} value={x.code}>{x.code}</option>)}</select></label><label><span className="tm-field-label">Suffix (optional)</span><select className="tm-form-select" disabled={!bulkPrefix||saving||!!pdfProgress} value={bulkSuffix} onChange={e=>setBulkSuffix(e.target.value)}><option value="">No suffix</option>{visibleSplitSuffixes(suffixCatalog,bulkPrefix).map(x=><option key={x.id} value={x.code}>{x.name.toUpperCase()}</option>)}</select></label></div><p className="prod-bulk-hint">Classification applies only to new records and can be changed individually.</p></>}
+        <p className="prod-bulk-hint">{sourceModal==='bulk'?'Each PDF gets its own range (1 to its known page count). Unknown counts leave the range blank.':'Start and End Page remain blank for a single source; enter the section ranges manually.'}</p>
         {(error||sourcePreview.error)&&<div className="tm-form-error" role="alert">{error||sourcePreview.error}</div>}
       </div>
       <div className="tm-modal-footer"><button type="button" className="btn-cancel" disabled={saving||!!pdfProgress} onClick={closeSourceModal}>Cancel</button><button type="button" className="btn-create-task" disabled={saving||!!pdfProgress||!!sourcePreview.error||!sourcePreview.entries.length||(sourceMode==='pdf'&&selectedPdfs.some(x=>x.error))} onClick={registerSources}>{saving?'Saving...':sourceModal==='bulk'?'Import Files':'Add File'}</button></div>
@@ -1445,9 +1493,30 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
     {managePrefix&&<ManagePrefixModal catalog={prefixes} onChange={async list=>{setPrefixes(list);setSuffixCatalog(await apiCall('/jobs/production/work-details/suffixes'));}} onClose={()=>setManagePrefix(false)}/>}
     {manageSuffix&&<ManageSuffixModal catalog={suffixCatalog} prefixes={prefixes.filter(x=>!x.deleted)} onChange={setSuffixCatalog} onClose={()=>setManageSuffix(false)}/>}
     {deleteRow&&<WorkDetailsDeleteModal row={deleteRow} saving={saving} error={error} onClose={()=>{if(!inFlight.current){setDeleteRow(null);setError('');}}} onDelete={confirmRemove}/>}
-    {modal?.allocate&&taskLookups&&createPortal(<TaskModal mode="add" productionJob={job} task={{projectId:job.projectId,jobs:[{id:job.id}],processIds:workSelection(modal.row.processIds,modal.row.processId),employees:workSelection(modal.row.employeeIds,modal.row.employeeId).map(id=>({id})),title:'',description:modal.row.pdfName||modal.row.chapterArticleBatch,status:({Pending:'PENDING','In Progress':'WIP',Completed:'FINISH'})[modal.row.status]||'PENDING',date:modal.row.assignedDate,dueDate:modal.row.dueDate||'',estimateHours:'0.0',pages:`${modal.row.startPage} - ${modal.row.endPage}`,chapter:modal.row.chapterArticleBatch,assignedById:modal.row.taskCreatorId||null,totalPages:job.pageCount,complexity:job.complexity||'',serverPath:''}} {...taskLookups} employees={employees} processes={processes} onClose={()=>{if(!inFlight.current){setModal(null);setError('');}}} onSave={saveOriginalTask}/>,document.body)}
-    {modal&&!modal.allocate&&<WorkDetailsModal draft={modal.row} allocate={!!modal.allocate} job={job} employees={employees} processes={processes} saving={saving} error={error} update={(field,value)=>{setError('');setModal(m=>({...m,row:field==='articleBase'?changeArticleBase(m.row,value,rows,m.isNew||!m.row.assignmentId,recordSuffix(suffixCatalog,m.row.chapterArticleBatch).numbering):{...m.row,[field]:value,...(field==='employeeIds'?{employeeId:value[0]||''}:field==='processIds'?{processId:value[0]||''}:{}),...((field==='startPage'||field==='endPage')?{rangeEdited:true}:{})}}));}} close={()=>{if(!inFlight.current){setModal(null);setError('');}}} save={saveModal} applyToRow={applyModalToRow}/>}
+    {modal?.allocate&&taskLookups&&createPortal(<TaskModal mode="add" productionJob={job} productionTaskCreated={!!modal.row.taskCreated} task={{projectId:job.projectId,jobs:[{id:job.id}],processIds:workSelection(modal.row.processIds,modal.row.processId),employees:workSelection(modal.row.employeeIds,modal.row.employeeId).map(id=>({id})),title:'',description:modal.row.pdfName||modal.row.chapterArticleBatch,status:({Pending:'PENDING','In Progress':'WIP',Completed:'FINISH'})[modal.row.status]||'PENDING',date:modal.row.assignedDate,dueDate:modal.row.dueDate||'',estimateHours:'0.0',pages:modal.row.startPage&&modal.row.endPage?`${modal.row.startPage} - ${modal.row.endPage}`:'',chapter:modal.row.pdfName||modal.row.chapterArticleBatch,assignedById:modal.row.taskCreatorId||null,totalPages:workTotalPages(modal.row),complexity:job.complexity||'',serverPath:''}} {...taskLookups} employees={employees} processes={processes} onClose={()=>{if(!inFlight.current){setModal(null);setError('');}}} onSave={saveOriginalTask}/>,document.body)}
+    {modal&&!modal.allocate&&<WorkDetailsModal draft={modal.row} allocate={!!modal.allocate} job={job} employees={employees} processes={processes} saving={saving} error={error} update={(field,value)=>{setError('');setModal(m=>({...m,row:field==='articleBase'?changeArticleBase(m.row,value,rows,m.isNew||!m.row.assignmentId,recordSuffix(suffixCatalog,m.row.chapterArticleBatch).numbering):{...m.row,[field]:value,...(field==='employeeIds'?{employeeId:value[0]||''}:field==='processIds'?{processId:value[0]||''}:{}),...((field==='startPage'||field==='endPage')?{rangeEdited:true}:{}) ,...(field==='endPage'?{autoEndFrom:undefined}:{})}}));}} close={()=>{if(!inFlight.current){setModal(null);setError('');}}} save={saveModal} applyToRow={applyModalToRow}/>}
   </section>;
+};
+
+// One-based display pages; the API continues to use zero-based page indexes.
+export const productionPaginationItems = (currentPage, totalPages) => {
+  if (totalPages <= 0) return [];
+  const active = Math.max(1, Math.min(totalPages, currentPage + 1));
+  const pages = new Set();
+  for (let n = 1; n <= Math.min(4, totalPages); n++) pages.add(n);
+  for (let n = Math.max(1, totalPages - 3); n <= totalPages; n++) pages.add(n);
+  for (let n = Math.max(1, active - 1); n <= Math.min(totalPages, active + 1); n++) pages.add(n);
+  const sorted = [...pages].sort((a, b) => a - b);
+  const items = [];
+  sorted.forEach((n, i) => {
+    if (i > 0) {
+      const previous = sorted[i - 1];
+      if (n - previous === 2) items.push(previous + 1);
+      else if (n - previous > 2) items.push(`gap-${previous}-${n}`);
+    }
+    items.push(n);
+  });
+  return items;
 };
 
 const Production = () => {
@@ -2040,8 +2109,8 @@ const Production = () => {
         </div>
       )}
       {/* Pagination header */}
-      <div className="table-pagination-footer" style={{ borderBottom: '1px solid #e2e8f0', borderTop: 'none', padding: '10px 14px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+      <div className="table-pagination-footer prod-pagination" style={{ borderBottom: '1px solid #e2e8f0', borderTop: 'none', padding: '10px 14px' }}>
+        <div className="prod-pagination-size" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <label style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 600 }}>Items per page:</label>
           <select
             value={pageSize}
@@ -2065,25 +2134,44 @@ const Production = () => {
             ))}
           </select>
         </div>
-        <span className="pagination-info">
-          Showing page <strong>{page + 1}</strong> of <strong>{totalPages || 1}</strong> ({totalItems} items)
-        </span>
-        <div className="pagination-controls">
+        <nav className="pagination-controls prod-pagination-controls" aria-label="Production pages">
           <button
+            type="button"
             disabled={page === 0 || loading}
             onClick={() => loadProductionJobs(page - 1)}
             className="btn-page"
           >
             ◀ Previous
           </button>
+          {productionPaginationItems(page, totalPages).map(item =>
+            typeof item === 'number' ? (
+              <button
+                key={item}
+                type="button"
+                className={`btn-page prod-page-number${page + 1 === item ? ' is-current' : ''}`}
+                aria-label={`Page ${item}`}
+                aria-current={page + 1 === item ? 'page' : undefined}
+                disabled={loading || page + 1 === item}
+                onClick={() => loadProductionJobs(item - 1)}
+              >
+                {item}
+              </button>
+            ) : (
+              <span key={item} className="prod-page-gap" aria-hidden="true">…</span>
+            )
+          )}
           <button
+            type="button"
             disabled={page >= totalPages - 1 || loading}
             onClick={() => loadProductionJobs(page + 1)}
             className="btn-page"
           >
             Next ▶
           </button>
-        </div>
+        </nav>
+        <span className="pagination-info">
+          Showing page <strong>{page + 1}</strong> of <strong>{totalPages || 1}</strong> ({totalItems} items)
+        </span>
       </div>
 
       {/* Grid view */}

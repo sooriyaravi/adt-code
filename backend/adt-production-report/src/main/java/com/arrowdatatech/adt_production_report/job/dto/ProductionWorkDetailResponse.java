@@ -25,6 +25,7 @@ public class ProductionWorkDetailResponse {
     @lombok.Setter private UUID sourceFileId;
     @lombok.Setter private String sourceFileName;
     @lombok.Setter private Integer sourcePageCount;
+    @lombok.Setter private Boolean sourcePageCountDetected;
     @lombok.Setter private boolean importedFile;
     private UUID taskId;
     private boolean draft;

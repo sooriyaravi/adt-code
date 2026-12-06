@@ -29,7 +29,7 @@ export const validateSourceEntries=entries=>{
   return entries.map(row=>{
     const entry=sourceImportEntry(row.filename,row.pageCount),key=entry.filename.toLowerCase();
     if(seen.has(key))throw new Error(`Duplicate source filename: ${entry.filename}`);
-    seen.add(key);return entry;
+    seen.add(key);return {...entry,...(typeof row.detected==='boolean'?{detected:row.detected}: {})};
   });
 };
 export const parseSourceImport=text=>{
@@ -78,7 +78,7 @@ export async function readSelectedPdfs(files,onResult=()=>{},reader=readPdfPageC
   const rows=[];
   for(const file of files){
     let entry;
-    try{entry={...sourceImportEntry(file.name,await reader(file)),error:''};}
+    try{entry={...sourceImportEntry(file.name,await reader(file)),detected:true,error:''};}
     catch(error){entry={filename:String(file?.name||''),pageCount:null,error:error.message||'Unreadable PDF.'};}
     rows.push(entry);onResult(entry,rows.length);
   }

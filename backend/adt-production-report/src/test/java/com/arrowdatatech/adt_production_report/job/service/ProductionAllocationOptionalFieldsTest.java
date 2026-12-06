@@ -41,6 +41,16 @@ class ProductionAllocationOptionalFieldsTest {
     private ProductionWorkChange change(Integer start, Integer end) {
         return new ProductionWorkChange(null,null,null,null,"",start,end,null,null,null,false,false,"new-1","",false,null,true);
     }
+    @Test void filenameScopeDoesNotConflictWithIndependentPlanningSplit() {
+        UUID group=UUID.randomUUID(), member=UUID.randomUUID(), e=UUID.randomUUID(), p=UUID.randomUUID();
+        var d=ProductionWorkDetailResponse.builder().chapterArticleBatch("BDM-ch1").pdfName("BDM_local_rename-ch1").draftStartPage(1).draftEndPage(30).build();
+        var m=ProductionWorkDetailResponse.builder().assignmentId(member).employeeId(e).processId(p).chapterArticleBatch("BDM_original-ch1").assignedPagesStr("1 - 30").build();
+        var g=new ProductionGroupStore.Group(group,List.of(e),List.of(p),List.of(member),true,"BDM_original-ch1");
+        assertFalse(ProductionGroupStore.conflict(d,g,List.of(m)));
+        assertTrue(ProductionGroupStore.conflict(d,g,List.of(m.toBuilder().chapterArticleBatch("Changed in Tasks").build())));
+        var legacy=new ProductionGroupStore.Group(group,List.of(e),List.of(p),List.of(member),true);
+        assertFalse(ProductionGroupStore.conflict(d,legacy,List.of(m.toBuilder().chapterArticleBatch("BDM-ch1").build())));
+    }
     @Test void allBlankIsStoredWithoutCreatingAnExecutableTask() {
         Job job=Job.builder().pageCount(200).build();
         UUID jobId=UUID.randomUUID(), draftId=UUID.randomUUID(); job.setId(jobId);

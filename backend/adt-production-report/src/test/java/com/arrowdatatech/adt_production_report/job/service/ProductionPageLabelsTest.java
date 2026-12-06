@@ -12,4 +12,9 @@ class ProductionPageLabelsTest {
         assertFalse(ProductionPageLabels.valid("i","x",1,11,200));assertFalse(ProductionPageLabels.valid("1","201",1,201,200));
         assertArrayEquals(new String[]{"A-1","A-10"},ProductionPageLabels.splitRange("A-1 - A-10"));
     }
+    @Test void printedNumericOffsetsAreAllowedForRegisteredSourcesOnly() {
+        assertTrue(ProductionPageLabels.valid("101","150",101,150,50,true));
+        assertFalse(ProductionPageLabels.valid("101","151",101,151,50,true));
+        assertFalse(ProductionPageLabels.valid("101","150",101,150,50));
+    }
 }

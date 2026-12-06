@@ -360,9 +360,11 @@ function SearchableDropdown({ title, icon, items, selected, onChange,
 }
 
 // ── TaskModal ─────────────────────────────────────────────────────
-export function TaskModal({ mode, task, onClose, onSave, productionJob=null,
+export function TaskModal({ mode, task, onClose, onSave, productionJob=null, productionTaskCreated=false,
   projects = [], clients = [], workflows = [], processes = [], employees = [] }) {
 
+  const TaskFields = productionTaskCreated ? "fieldset" : React.Fragment;
+  const taskFieldsProps = productionTaskCreated ? {disabled:true,style:{display:"contents"}} : {};
   const emptyForm = {
     title: "", projectId: null, processIds: [],
     jobIds: [], employeeIds: [],
@@ -418,7 +420,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null,
       chapterStart: task.chapter?.includes(" - ")
         ? task.chapter.split(" - ")[0] : task.chapter || "",
       chapterEnd: task.chapter?.includes(" - ")
-        ? task.chapter.split(" - ")[1] : "",
+        ? task.chapter.split(" - ").slice(1).join(" - ") : "",
       assignedBy: task.assignedById || defaultAssignedBy,
       totalPages: task.totalPages?.toString() || "",
       complexity: task.complexity || "",
@@ -573,6 +575,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null,
   };
 
   const handleSave = async () => {
+    if (productionTaskCreated) return;
     const e = validate();
     if (Object.keys(e).length) { setErrors(e); return; }
 
@@ -595,6 +598,8 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null,
       finalChapter = [form.chapterStart, form.chapterEnd]
         .filter(Boolean).join(" - ");
     }
+
+    if (productionJob) finalChapter = task?.chapter || "";
 
     const parsedHours = parseFloat(form.estimateHours);
     const finalHours = isNaN(parsedHours) ? null : parsedHours;
@@ -664,7 +669,9 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null,
           <button className="tm-modal-close" onClick={onClose}>✕</button>
         </div>
 
+        {productionTaskCreated && <div role="status" style={{padding:"10px 20px",color:"#166534",background:"#dcfce7",fontSize:"0.85rem"}}>Task already created. This is a preview of Work Details, not the linked task editor. Use Task Management to edit existing tasks.</div>}
         <div className="tm-modal-body">
+          <TaskFields {...taskFieldsProps}>
 
           {/* Row 1: Client, Project, Task Name */}
           <div className="tm-three-col">
@@ -850,7 +857,8 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null,
 
             <div>
               <div className="tm-field-label">📑 Chapter / Article / Book</div>
-              <select className="tm-form-select" disabled={!!productionJob} value={form.chapterType}
+              {productionJob ? <input className="tm-form-input" readOnly value={task?.chapter||""} /> : <>
+              <select className="tm-form-select" value={form.chapterType}
                 onChange={e => setF("chapterType", e.target.value)}>
                 <option value="">-- Select --</option>
                 <option value="Full Book">Full Book</option>
@@ -864,13 +872,14 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null,
               {form.chapterType === "Start Page - End Page" && (
                 <div className="tm-two-col" style={{ marginTop: "8px" }}>
                   <input className="tm-form-input" placeholder="Start"
-                    disabled={!!productionJob} value={form.chapterStart}
+                    value={form.chapterStart}
                     onChange={e => setF("chapterStart", e.target.value)} />
                   <input className="tm-form-input" placeholder="End"
-                    disabled={!!productionJob} value={form.chapterEnd}
+                    value={form.chapterEnd}
                     onChange={e => setF("chapterEnd", e.target.value)} />
                 </div>
               )}
+              </>}
             </div>
 
             <div>
@@ -1021,16 +1030,17 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null,
             </div>
           </div>
 
+          </TaskFields>
         </div>
 
         <div className="tm-modal-footer">
-          <button className="btn-cancel" onClick={onClose}>Cancel</button>
-          <button className="btn-create-task" onClick={handleSave}
+          <button className="btn-cancel" onClick={onClose}>{productionTaskCreated ? "Close" : "Cancel"}</button>
+          {!productionTaskCreated && <button className="btn-create-task" onClick={handleSave}
             disabled={saving}>
             ✦ {saving
               ? (mode === "add" ? "Creating..." : "Updating...")
               : (mode === "add" ? "Create Task" : "Update Task")}
-          </button>
+          </button>}
         </div>
       </div>
     </Overlay>

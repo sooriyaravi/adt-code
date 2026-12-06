@@ -138,17 +138,13 @@ public class ProductionReportService {
         var labels=labels(r);var p=ProductionPageLabels.ordinals(labels[0],labels[1]);return p==null?new Integer[]{null,null}:p;
     }
     private static Object displayPage(String label,Integer ordinal) {return label!=null&&ordinal!=null&&label.equals(ordinal.toString())?ordinal:label;}
-    private static boolean wholeBook(ProductionWorkDetailResponse r) {return !r.isDraft()&&!r.isPendingTaskChanges()&&"all pages".equalsIgnoreCase(Objects.toString(r.getAssignedPagesStr(),"").trim());}
     static Integer total(ProductionWorkDetailResponse r,Integer bookPages) {
         return total(r,bookPages,r.getSourcePageCount(),1);
     }
     static Integer total(ProductionWorkDetailResponse r,Integer bookPages,Integer sourcePages,long sourceRowCount) {
         if(r.isMultiJob()&&!r.isPendingTaskChanges())return null;
-        if(wholeBook(r))return bookPages!=null&&bookPages>0?bookPages:null;
         var p=range(r);
         if(p[0]!=null&&p[1]!=null&&p[0]>0&&p[1]>=p[0])return p[1]-p[0]+1;
-        var label=labels(r);
-        if(r.getSourceFileId()!=null&&sourceRowCount==1&&sourcePages!=null&&sourcePages>0&&p[0]==null&&p[1]==null&&Objects.toString(label[0],"").isBlank()&&Objects.toString(label[1],"").isBlank())return sourcePages;
         return null;
     }
     private static boolean printedLabels(ProductionWorkDetailResponse r) {String s=labels(r)[0];return s!=null&&!s.matches("[0-9]+");}
@@ -176,19 +172,12 @@ public class ProductionReportService {
             Map<UUID,Integer> order=new HashMap<>();for(int i=0;i<sources.size();i++)order.put(sources.get(i).id(),i);
             sorted.sort((a,b)->{if(a.getSourceFileId()==null)return b.getSourceFileId()==null?0:-1;if(b.getSourceFileId()==null)return 1;int c=Integer.compare(order.getOrDefault(a.getSourceFileId(),Integer.MAX_VALUE),order.getOrDefault(b.getSourceFileId(),Integer.MAX_VALUE));return c==0?(saved.stream().anyMatch(r->Objects.equals(r.getSourceFileId(),a.getSourceFileId())&&printedLabels(r))?0:Integer.compare(startSort(a),startSort(b))):c;});
         }
-        Map<UUID,Integer> sourcePages=new HashMap<>();for(var source:sources)sourcePages.put(source.id(),source.pageCount());
-        Map<UUID,Long> sourceCounts=new HashMap<>();for(var r:saved)if(r.getSourceFileId()!=null)sourceCounts.merge(r.getSourceFileId(),1L,Long::sum);
         Map<UUID,Integer> knownPages=new HashMap<>();
-        sourcePages.forEach((id,count)->{if(id!=null&&count!=null&&count>0)knownPages.put(id,count);});
-        for(var r:sorted){
-            UUID id=r.getSourceFileId();
-            Integer count=r.getSourcePageCount()!=null?r.getSourcePageCount():sourcePages.get(id);
-            if(id!=null&&count!=null&&count>0)knownPages.putIfAbsent(id,count);
-        }
+        for(var source:sources)if(source.id()!=null&&Boolean.TRUE.equals(source.detected())&&source.pageCount()!=null&&source.pageCount()>0)knownPages.put(source.id(),source.pageCount());
         List<Object[]> rows=new ArrayList<>();long pages=knownPages.values().stream().mapToLong(Integer::longValue).sum();
         for(var r:sorted) {
-            Integer[] p=range(r);Integer n=total(r,j.getPageCount(),knownPages.get(r.getSourceFileId()),sourceCounts.getOrDefault(r.getSourceFileId(),1L));if(n!=null&&!knownPages.containsKey(r.getSourceFileId()))pages+=n;
-            String[] label=labels(r);Object start=wholeBook(r)?"All":displayPage(label[0],p[0]),end=wholeBook(r)?"All":displayPage(label[1],p[1]);
+            Integer[] p=range(r);Integer n=total(r,j.getPageCount());
+            String[] label=labels(r);Object start=displayPage(label[0],p[0]),end=displayPage(label[1],p[1]);
             String creator=nonblank(r.getTaskCreatorName(),r.getTaskCreatorId()==null?null:employeeNames.get(r.getTaskCreatorId()));
             String task=r.isPendingTaskChanges()?"Update Tasks":r.isTaskCreated()?"Task Created":"Not Created";
             if(r.isGroupConflict()&&!r.isPendingTaskChanges())task+=" / Review Tasks";

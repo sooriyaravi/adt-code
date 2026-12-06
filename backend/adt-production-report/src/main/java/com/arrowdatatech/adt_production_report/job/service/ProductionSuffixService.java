@@ -31,7 +31,7 @@ public class ProductionSuffixService {
         if(!NUMBERING.contains(Objects.toString(input.numbering(),""))) throw new BadRequestException("Select a numbering rule.");
         String code=name.toLowerCase(Locale.ROOT);
         if(input.category().equals("FM") && code.equals("fm")) throw new BadRequestException("FM is already a built-in classification, not a suffix.");
-        return new ProductionSplitSuffix(input.id(),input.category(),code,name,input.numbering(),input.active());
+        return new ProductionSplitSuffix(input.id(),input.category(),code,name.toUpperCase(Locale.ROOT),input.numbering(),input.active());
     }
 
     @Transactional

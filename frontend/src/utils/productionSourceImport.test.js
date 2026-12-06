@@ -24,5 +24,7 @@ test('failed and password-protected PDFs remain explicit and release resources',
  await expect(readPdfPageCount(file,async()=>({getDocument:()=>({promise:Promise.reject(Object.assign(new Error(),{name:'PasswordException'})),destroy:async()=>{destroyed++;}})}))).rejects.toThrow('Password-protected PDF');
  expect(destroyed).toBe(1);
  const progress=[];const rows=await readSelectedPdfs([{name:'good.pdf'},{name:'bad.pdf'}],(r,n)=>progress.push(n),async f=>{if(f.name==='bad.pdf')throw new Error('Unreadable');return 9;});
- expect(rows).toEqual([{filename:'good',pageCount:9,error:''},{filename:'bad.pdf',pageCount:null,error:'Unreadable'}]);expect(progress).toEqual([1,2]);
+ expect(rows).toEqual([{filename:'good',pageCount:9,detected:true,error:''},{filename:'bad.pdf',pageCount:null,error:'Unreadable'}]);expect(progress).toEqual([1,2]);
 });
+
+test('detection provenance survives source validation',()=>{expect(validateSourceEntries([{filename:'auto',pageCount:10,detected:true},{filename:'manual',pageCount:20,detected:false}])).toEqual([{filename:'auto',pageCount:10,detected:true},{filename:'manual',pageCount:20,detected:false}]);});

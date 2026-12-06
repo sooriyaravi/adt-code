@@ -13,10 +13,10 @@ class ProductionSuffixServiceTest {
     private ProductionSplitSuffix suffix(String category,String name,String numbering) {
         return new ProductionSplitSuffix(null,category,null,name,numbering,true);
     }
-    @Test void normalizesCodeAndKeepsDisplayName() {
+    @Test void normalizesCodeAndUppercasesDisplayName() {
         var value=ProductionSuffixService.validated(suffix("FM"," Pref ","always"));
         assertEquals("pref",value.code());
-        assertEquals("Pref",value.name());
+        assertEquals("PREF",value.name());
         assertEquals("always",value.numbering());
     }
     @Test void invalidCategoriesAndAmbiguousNamesAreRejected() {
@@ -51,11 +51,11 @@ class ProductionSuffixServiceTest {
         JdbcTemplate jdbc=mock(JdbcTemplate.class);
         var service=new ProductionSuffixService(jdbc);
         when(jdbc.query(anyString(),org.mockito.ArgumentMatchers.<org.springframework.jdbc.core.RowMapper<String>>any(),eq("FM"))).thenReturn(java.util.List.of("FM"));
-        when(jdbc.update(anyString(),any(UUID.class),eq("FM"),eq("pref"),eq("Pref"),eq("always"),eq(true))).thenReturn(1,0);
+        when(jdbc.update(anyString(),any(UUID.class),eq("FM"),eq("pref"),eq("PREF"),eq("always"),eq(true))).thenReturn(1,0);
         service.save(null,suffix("FM","Pref","always"));
         assertThrows(BadRequestException.class,()->service.save(null,suffix("FM","Pref","always")));
         ArgumentCaptor<String> sql=ArgumentCaptor.forClass(String.class);
-        verify(jdbc,times(2)).update(sql.capture(),any(UUID.class),eq("FM"),eq("pref"),eq("Pref"),eq("always"),eq(true));
+        verify(jdbc,times(2)).update(sql.capture(),any(UUID.class),eq("FM"),eq("pref"),eq("PREF"),eq("always"),eq(true));
         assertTrue(sql.getValue().contains("deleted=false"));
         assertTrue(sql.getValue().endsWith("WHERE production_split_suffixes.deleted"));
     }

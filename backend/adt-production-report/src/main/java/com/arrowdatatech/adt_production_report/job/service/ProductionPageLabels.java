@@ -44,12 +44,13 @@ public final class ProductionPageLabels {
         for(Label x:a)for(Label y:b)if(x.sequence().equals(y.sequence()))return new Integer[]{x.n(),y.n()};
         return null;
     }
-    public static boolean valid(String start,String end,Integer a,Integer b,Integer total) {
+    public static boolean valid(String start,String end,Integer a,Integer b,Integer total) {return valid(start,end,a,b,total,false);}
+    public static boolean valid(String start,String end,Integer a,Integer b,Integer total,boolean printedOffset) {
         var p=ordinals(start,end);if(p==null||!Objects.equals(a,p[0])||!Objects.equals(b,p[1]))return false;
         if(a!=null&&b!=null&&b<a)return false;
         if(total!=null&&total>0){
-            if(a!=null&&start.matches("[0-9]+")&&a>total)return false;
-            if(b!=null&&end.matches("[0-9]+")&&b>total)return false;
+            if(!printedOffset&&a!=null&&start.matches("[0-9]+")&&a>total)return false;
+            if(!printedOffset&&b!=null&&end.matches("[0-9]+")&&b>total)return false;
             if(a!=null&&b!=null&&(long)b-a+1>total)return false;
         }
         return true;
