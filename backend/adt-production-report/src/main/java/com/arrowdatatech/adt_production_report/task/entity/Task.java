@@ -70,7 +70,7 @@ public class Task extends BaseEntity {
     private String complexity;
 
     // Chapter/Article/Batch label shown in WorkWise
-    @Column(name = "chapter_article_batch", length = 255)
+    @Column(name = "chapter_article_batch", length = 200)
     private String chapterArticleBatch;
 
     @Column(name = "estimate_hours", precision = 6, scale = 2)

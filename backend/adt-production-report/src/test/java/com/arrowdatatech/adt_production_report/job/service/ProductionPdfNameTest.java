@@ -9,7 +9,8 @@ class ProductionPdfNameTest {
         assertEquals("BDM_mdr_992055",ProductionAllocationService.taskScope("BDM_mdr_992055","BDM"));
         assertEquals("BDM_mdr_992056-ch1",ProductionAllocationService.taskScope("BDM_mdr_992056-ch1","BDM-ch1"));
         assertEquals("custom - file - name",ProductionAllocationService.taskScope("custom - file - name","FM"));
-        assertEquals("x".repeat(255),ProductionAllocationService.taskScope("x".repeat(255),"FM"));
+        assertEquals("x".repeat(200),ProductionAllocationService.taskScope("x".repeat(200),"FM"));
+        assertThrows(com.arrowdatatech.adt_production_report.common.exception.BadRequestException.class,()->ProductionAllocationService.taskScope("x".repeat(201),"FM"));
         assertEquals("FM",ProductionAllocationService.taskScope(null,"FM"));
     }
     @Test void stripsOnlyTrailingPdfExtensions() {

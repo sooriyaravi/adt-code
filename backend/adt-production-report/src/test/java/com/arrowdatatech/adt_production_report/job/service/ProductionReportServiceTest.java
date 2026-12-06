@@ -34,7 +34,7 @@ class ProductionReportServiceTest {
     }
     private static ProductionReportService.ReportData sample() {
         return ProductionReportService.reportData(book(),List.of(row(SOURCE_B,"BKM-ref","References",1,10),row(SOURCE_A,"BDM-chap1","BDM_Book-chap1",21,null),row(SOURCE_A,"FM","FM_Book",1,20)),
-            List.of(new ProductionSourceFile(SOURCE_A,"Book",600,true),new ProductionSourceFile(SOURCE_B,"References",10,true)),Map.of(EMP_B,"Employee B",EMP_A,"Employee A"),Map.of(PROCESS,"Tagging"),"Report User",ZonedDateTime.parse("2026-12-04T14:30:00+05:30[Asia/Kolkata]"));
+            List.of(new ProductionSourceFile(SOURCE_A,"Book",600),new ProductionSourceFile(SOURCE_B,"References",10)),Map.of(EMP_B,"Employee B",EMP_A,"Employee A"),Map.of(PROCESS,"Tagging"),"Report User",ZonedDateTime.parse("2026-12-04T14:30:00+05:30[Asia/Kolkata]"));
     }
     @Test void includesAllSourcesAndKeepsPhysicalCountForIncompleteRanges() {
         var data=sample();assertEquals(3,data.rows().size());assertEquals(610L,data.pages());
@@ -71,7 +71,7 @@ class ProductionReportServiceTest {
     @Test void pdfRepeatsColumnHeadersAndContainsEveryRecord() throws Exception {
         List<ProductionWorkDetailResponse> many=new ArrayList<>();
         for(int i=1;i<=120;i++)many.add(row(SOURCE_A,"BDM-chap"+i,"FILE-"+i+"-END",i,i));
-        var data=ProductionReportService.reportData(book(),many,List.of(new ProductionSourceFile(SOURCE_A,"Book",600,true)),Map.of(),Map.of());
+        var data=ProductionReportService.reportData(book(),many,List.of(new ProductionSourceFile(SOURCE_A,"Book",600)),Map.of(),Map.of());
         PdfReader reader=new PdfReader(ProductionReportService.pdf(data));
         try {
             assertTrue(reader.getNumberOfPages()>1);StringBuilder text=new StringBuilder();
@@ -101,7 +101,7 @@ class ProductionReportServiceTest {
         assertEquals("Employee A",ProductionReportService.qcNames(r,Map.of(EMP_B,"EMPLOYEE A"),Map.of(PROCESS,"QC")));
     }
     @Test void pdfBrandingAndQcColumnAreExported() throws Exception {
-        var data=ProductionReportService.reportData(book(),List.of(row(SOURCE_A,"FM","FM_Book",1,20)),List.of(new ProductionSourceFile(SOURCE_A,"Book",600,true)),Map.of(EMP_B,"Employee B"),Map.of(PROCESS,"QC"),"Report User",ZonedDateTime.parse("2026-12-04T14:30:00+05:30[Asia/Kolkata]"));
+        var data=ProductionReportService.reportData(book(),List.of(row(SOURCE_A,"FM","FM_Book",1,20)),List.of(new ProductionSourceFile(SOURCE_A,"Book",600)),Map.of(EMP_B,"Employee B"),Map.of(PROCESS,"QC"),"Report User",ZonedDateTime.parse("2026-12-04T14:30:00+05:30[Asia/Kolkata]"));
         assertEquals("Employee A | Employee B",data.rows().get(0)[9]);
         try(var wb=new XSSFWorkbook(new ByteArrayInputStream(ProductionReportService.excel(data)))) {
             assertEquals("Employee A | Employee B",wb.getSheetAt(0).getRow(11).getCell(9).getStringCellValue());
@@ -132,7 +132,7 @@ class ProductionReportServiceTest {
     @Test void importedCountWithoutBoundariesIsBlankAndFooterCountsSourcesOnce() throws Exception {
         var imported=row(SOURCE_A,"BDM","Imported",null,null).toBuilder().importedFile(true).sourcePageCount(25).build();
         var other=row(SOURCE_B,"BKM","Other",null,null).toBuilder().importedFile(true).sourcePageCount(40).build();
-        var sources=List.of(new ProductionSourceFile(SOURCE_A,"Imported",25,true),new ProductionSourceFile(SOURCE_B,"Other",40,true));
+        var sources=List.of(new ProductionSourceFile(SOURCE_A,"Imported",25),new ProductionSourceFile(SOURCE_B,"Other",40));
         var data=ProductionReportService.reportData(book(),List.of(imported,other),sources,Map.of(),Map.of());
         assertEquals(65L,data.pages());assertNull(data.rows().get(0)[4]);assertNull(data.rows().get(0)[5]);assertNull(data.rows().get(0)[6]);
         try(var wb=new XSSFWorkbook(new ByteArrayInputStream(ProductionReportService.excel(data)))) {
@@ -156,7 +156,7 @@ class ProductionReportServiceTest {
     @Test void reportFooterUsesRegisteredSourceCountInsteadOfEditedRanges() throws Exception {
         var a=row(SOURCE_A,"BDM","A",1,30).toBuilder().sourcePageCount(50).build();
         var b=row(SOURCE_B,"BKM","B",1,60).toBuilder().sourcePageCount(80).build();
-        var sources=List.of(new ProductionSourceFile(SOURCE_A,"A",50,true),new ProductionSourceFile(SOURCE_B,"B",80,true));
+        var sources=List.of(new ProductionSourceFile(SOURCE_A,"A",50),new ProductionSourceFile(SOURCE_B,"B",80));
         var data=ProductionReportService.reportData(book(),List.of(a,b),sources,Map.of(),Map.of());
         assertEquals(30,data.rows().get(0)[6]);assertEquals(60,data.rows().get(1)[6]);assertEquals(130L,data.pages());
         try(var wb=new XSSFWorkbook(new ByteArrayInputStream(ProductionReportService.excel(data)))) {
@@ -164,10 +164,10 @@ class ProductionReportServiceTest {
         }
         assertEquals(130L,ProductionReportService.reportData(book(),List.of(b),sources,Map.of(),Map.of()).pages());
     }
-    @Test void footerExcludesManualAndUnverifiedCountsAndAllocationTotals() {
-        var sources=List.of(new ProductionSourceFile(SOURCE_A,"A",50,true),new ProductionSourceFile(SOURCE_B,"B",80,false),new ProductionSourceFile(UUID.randomUUID(),"Legacy",100));
+    @Test void footerUsesRegisteredCountsIncludingLegacyAndNeverAllocationTotals() {
+        var sources=List.of(new ProductionSourceFile(SOURCE_A,"A",50),new ProductionSourceFile(SOURCE_B,"B",80),new ProductionSourceFile(UUID.randomUUID(),"Legacy",100));
         var data=ProductionReportService.reportData(book(),List.of(row(SOURCE_A,"BDM","A",101,150)),sources,Map.of(),Map.of());
-        assertEquals(50L,data.pages());assertEquals(50,data.rows().get(0)[6]);
+        assertEquals(230L,data.pages());assertEquals(50,data.rows().get(0)[6]);
         assertEquals(0L,ProductionReportService.reportData(book(),List.of(row(SOURCE_A,"BDM","A",1,50)),List.of(),Map.of(),Map.of()).pages());
     }
 }

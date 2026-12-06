@@ -546,7 +546,7 @@ export const sourceSplitLabel = (rows,source,prefix,kind,imported=false,numberin
 };
 export const sourceRow = (source,key,rows,type=null,imported=!type) => {
   const label=type?sourceSplitLabel(rows,source,type.prefix,type.kind,false,type.numbering):'';
-  return {key,sourceFileId:source.id,sourceFileName:source.filename,sourcePageCount:source.pageCount??null,sourcePageCountDetected:source.detected===true,importedFile:imported,
+  return {key,sourceFileId:source.id,sourceFileName:source.filename,sourcePageCount:source.pageCount??null,importedFile:imported,
     chapterArticleBatch:label,isbn:'',pdfName:type?sourceArticleName(label,source.filename):source.filename,
     startPage:imported&&source.pageCount?'1':'',endPage:imported&&source.pageCount?String(source.pageCount):'',employeeId:'',processId:'',employeeIds:[],processIds:[],taskCreatorId:'',assignedDate:'',dueDate:'',remarks:'',status:'Pending',pagesCompleted:0};
 };
@@ -662,7 +662,7 @@ export const sourceCoverage = (source,rows) => {
   if(source.pageCount&&covered>source.pageCount)outOfRange=true;
   return {covered,overlap,incomplete:matching.length-ranges.length,uncovered:source.pageCount?Math.max(0,source.pageCount-covered):null,outOfRange};
 };
-export const taskAllocationIssue = (r,total) => optionalWorkIssue(r,total) || (!r.chapterArticleBatch?'Select File Split.':!r.startPage||!r.endPage?'Enter Start and End Page.':!workSelection(r.employeeIds,r.employeeId).length?'Select Employee Assigned.':!workSelection(r.processIds,r.processId).length?'Select Process.':!r.assignedDate?'Enter Assign Date.':r.sourceFileId&&!r.pdfName?'Enter File/Article.':'');
+export const taskAllocationIssue = (r,total) => optionalWorkIssue(r,total) || (!r.chapterArticleBatch?'Select File Split.':!r.startPage||!r.endPage?'Enter Start and End Page.':!workSelection(r.employeeIds,r.employeeId).length?'Select Employee Assigned.':!workSelection(r.processIds,r.processId).length?'Select Process.':!r.assignedDate?'Enter Assign Date.':r.sourceFileId&&!r.pdfName?'Enter File/Article.':normalizePdfName(r.pdfName).length>200?'File/Article must be 200 characters or fewer to create a task.':'');
 
 export const formatWorkRange = (start, end) => start || end ? `${start || '…'}-${end || '…'}` : 'Enter range';
 export const visibleProductionJobs = (jobs, expandedId) => expandedId == null ? jobs : jobs.filter(job => job.id === expandedId);
@@ -709,12 +709,12 @@ export const workTotalPages = row => {
   return pair?.a&&pair?.b&&pair.b.n>=pair.a.n?pair.b.n-pair.a.n+1:null;
 };
 export const workPageTotals = rows => rows.map(workTotalPages);
-// Only verified physical PDF counts from the source catalogue contribute to the footer.
+// Only registered source PDF counts contribute to the footer; never allocation ranges.
 export const workCombinedPageCount = (rows,total,pageTotals,sources) => {
   const known=new Map();
-  for(const source of sources??rows.map(r=>({id:r.sourceFileId,pageCount:r.sourcePageCount,detected:r.sourcePageCountDetected}))) {
+  for(const source of sources??rows.map(r=>({id:r.sourceFileId,pageCount:r.sourcePageCount}))) {
     const count=Number(source.pageCount);
-    if(source.id&&source.detected===true&&Number.isSafeInteger(count)&&count>0)known.set(source.id,count);
+    if(source.id&&Number.isSafeInteger(count)&&count>0)known.set(source.id,count);
   }
   return [...known.values()].reduce((sum,n)=>sum+n,0);
 };
@@ -1109,7 +1109,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
   const sourcePreview=(()=>{
     if(!sourceModal)return {entries:[],error:''};
     try {
-      if(sourceMode==='pdf'){const entries=selectedPdfs.filter(x=>!x.error).map(x=>({...sourceImportEntry(x.filename,x.pageCount),detected:!x.manual&&x.detected===true}));return {entries:entries.length?validateSourceEntries(entries):[],error:''};}
+      if(sourceMode==='pdf'){const entries=selectedPdfs.filter(x=>!x.error).map(x=>sourceImportEntry(x.filename,x.pageCount));return {entries:entries.length?validateSourceEntries(entries):[],error:''};}
       if(!sourceText.trim())return {entries:[],error:''};
       return {entries:sourceModal==='single'?[parseSingleSource(sourceText,sourcePages)]:parseSourceImport(sourceText),error:''};
     }catch(e){return {entries:[],error:e.message};}
@@ -1210,7 +1210,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
       setSources(old=>[...old.filter(x=>!registered.some(f=>f.id===x.id)),...registered]);
       setSourceId(registered[registered.length-1].id);
       setRows(old=>{
-        const next=old.map(r=>{const f=registered.find(x=>x.id===r.sourceFileId);return f?{...r,sourcePageCount:f.pageCount,sourcePageCountDetected:f.detected===true}:r;});
+        const next=old.map(r=>{const f=registered.find(x=>x.id===r.sourceFileId);return f?{...r,sourcePageCount:f.pageCount}:r;});
         for(const f of registered)if(!next.some(r=>r.sourceFileId===f.id)){
           let row=sourceRow(f,`new-${++nextKey.current}`,next,null,sourceModal==='bulk');
           if(sourceModal==='bulk')row=initialBulkSplit(row,next,bulkPrefix,bulkSuffix,suffixCatalog);
@@ -1218,7 +1218,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
         }
         return next;
       });
-      setOriginal(old=>Object.fromEntries(Object.entries(old).map(([k,r])=>{const f=registered.find(x=>x.id===r.sourceFileId);return [k,f?{...r,sourcePageCount:f.pageCount,sourcePageCountDetected:f.detected===true}:r];})));
+      setOriginal(old=>Object.fromEntries(Object.entries(old).map(([k,r])=>{const f=registered.find(x=>x.id===r.sourceFileId);return [k,f?{...r,sourcePageCount:f.pageCount}:r];})));
       setSourceModal(null);setSourceText('');setSourcePages('');resetPdfSelection();setSaveAllSuccess(false);
       setMessage(sourceModal==='bulk'?(bulkPrefix?'Source files registered and classified. Review pages and Save All.':'Source files registered. Classify the new rows, review page ranges and Save All.'):'Source file registered. Select File Split in the new row and enter page numbers.');
     } catch(e){setError(e.message||'Could not register source files.');}
@@ -1411,7 +1411,6 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
         <button type="button" className="prod-bulk-edit-btn prod-manage-prefix-btn" disabled={saving||!ready} onClick={()=>setManagePrefix(true)}>⚙ Manage Prefix</button><button type="button" className="prod-bulk-edit-btn prod-manage-suffix-btn" disabled={saving||!ready} onClick={()=>setManageSuffix(true)}>⚙ Manage Suffix</button>
       </div>
       {coverage&&<div className="prod-work-source-coverage" role="status">{activeSource.filename}: {coverage.covered}{activeSource.pageCount?` / ${activeSource.pageCount}`:''} distinct pages covered{coverage.incomplete?` · ${coverage.incomplete} incomplete range(s)`:''}{coverage.uncovered?` · ${coverage.uncovered} uncovered pages`:''}{coverage.overlap?' · Overlapping ranges: review page entries':''}{coverage.outOfRange?' · Range exceeds source page count':''}</div>}
-      {sources.some(f=>f.detected!==true)&&<div className="prod-work-source-coverage" role="status">TOTAL PAGE COUNT includes verified PDF detection only. Re-select PDFs with manual or unverified counts to include them.</div>}
       {error&&<div className="prod-work-state" role="alert"><span className="error-text">{error}</span>{!ready&&<button type="button" className="btn-retry" onClick={()=>setRetry(n=>n+1)}>Try Again</button>}</div>}
       <div ref={recordAreaRef} className="prod-work-table-wrap"><table className="prod-work-table" aria-label="Book section assignments"><thead><tr>{['S.No','File Split','ISBN','File/Article','Start Page','End Page','Total Pages','Employee Assigned','Process','QC / VALID Employee','Task Creator','Assign Date','Due Date','Status','Task','Edit','Save','Delete'].map(h=><th key={h}>{h==='File Split'?<span className="prod-split-range-heading">{h}<button type="button" className="prod-split-range-trigger" title="Assign File Split by record range" aria-label="Assign File Split by record range" aria-haspopup="dialog" disabled={saving||!ready||!rows.length} onClick={()=>setRangeOpen(true)}><svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M3 3h2v5M3 8h4M3 12h4l-4 5h4M10 5h7M10 10h7M10 15h7"/></svg></button></span>:h}</th>)}</tr></thead>
         <tbody>{rows.length===0&&<tr><td colSpan={18}>Use Add File or Bulk Import to create a Work Details record.</td></tr>}{rows.map((r,i)=>{

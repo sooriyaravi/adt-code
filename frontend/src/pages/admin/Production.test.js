@@ -878,9 +878,9 @@ test('committed single source start fills and revises only automatic unsaved end
  expect(commitWorkStart([next[0],{...b,startPage:'31'}],'b',600)[0].endPage).toBe('30');
  expect(commitWorkStart([{...a,endPage:'19'},b],'b',600)[0].endPage).toBe('19');
 });
-test('footer excludes manual and historical unverified counts, never allocation ranges',()=>{
+test('footer includes all registered counts, never allocation ranges',()=>{
  const sources=[{id:'a',pageCount:50,detected:true},{id:'b',pageCount:40,detected:false},{id:'c',pageCount:60}];
- expect(workCombinedPageCount([{startPage:'1',endPage:'500'}],600,undefined,sources)).toBe(50);
+ expect(workCombinedPageCount([{startPage:'1',endPage:'500'}],600,undefined,sources)).toBe(150);
  expect(workCombinedPageCount([{startPage:'1',endPage:'500'}],600,undefined,[])).toBe(0);
 });
 test('offset numeric pages fit the physical source by span, not absolute labels',()=>{
@@ -888,4 +888,10 @@ test('offset numeric pages fit the physical source by span, not absolute labels'
  expect(optionalWorkIssue(row,25)).toBe('');expect(workTotalPages(row)).toBe(50);
  expect(optionalWorkIssue({...row,endPage:'151'},25)).toBe('Enter a valid page range within the source file or book total.');
  expect(sourceCoverage({id:'offset',pageCount:50},[row])).toEqual({covered:50,overlap:false,incomplete:0,uncovered:0,outOfRange:false});
+});
+
+test('task publication keeps the existing 200-character database limit without truncating names',()=>{
+ const row={...sourceRow({id:'long',filename:'Source',pageCount:30},'long',[],{prefix:'BDM',kind:''},true),startPage:'1',endPage:'30',employeeIds:['e'],processIds:['p'],assignedDate:'2026-12-04'};
+ expect(taskAllocationIssue({...row,pdfName:'x'.repeat(200)},600)).toBe('');
+ expect(taskAllocationIssue({...row,pdfName:'x'.repeat(201)},600)).toBe('File/Article must be 200 characters or fewer to create a task.');
 });

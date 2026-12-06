@@ -63,7 +63,7 @@ public class ProductionAllocationService {
             if(name==null||name.contains("/")||name.contains("\\")) throw new BadRequestException("Enter a filename, not a path.");
             if(file.pageCount()!=null&&file.pageCount()<1) throw new BadRequestException("Source page count must be positive.");
             if(!names.add(name.toLowerCase(Locale.ROOT))) throw new BadRequestException("Duplicate source filename: "+name);
-            result.add(drafts.registerSource(jobId,name,file.pageCount(),file.detected()));
+            result.add(drafts.registerSource(jobId,name,file.pageCount()));
         }
         return result;
     }
@@ -108,7 +108,7 @@ public class ProductionAllocationService {
             if(link!=null) {
                 var source=sourceFiles.get(link.sourceFileId());
                 if(source!=null) { visible.setSourceFileId(source.id()); visible.setSourceFileName(source.filename());
-                    visible.setSourcePageCount(source.pageCount()); visible.setSourcePageCountDetected(source.detected()); visible.setImportedFile(link.importedFile()); }
+                    visible.setSourcePageCount(source.pageCount()); visible.setImportedFile(link.importedFile()); }
             }
             return visible;
         }).toList();
@@ -347,6 +347,7 @@ public class ProductionAllocationService {
                 else validateSourceName(pdfName,c.assignmentId(),pdfNames);
             }
             if (publish) {
+                if(!c.statusOnly()&&!c.delete()) taskScope(pdfName,c.chapterArticleBatch());
                 if(source!=null && pdfName==null) throw new BadRequestException("Enter File/Article before creating tasks.");
                 // Filename is saved separately from allocation changes; use the current saved value at dispatch.
                 c = new ProductionWorkChange(c.assignmentId(),c.employeeId(),c.processId(),c.chapterArticleBatch(),c.isbn(),c.startPage(),c.endPage(),c.assignedDate(),c.dueDate(),c.remarks(),c.delete(),c.draft(),c.clientKey(),c.status(),c.statusOnly(),c.taskCreatorId(),c.taskCreatorSpecified(),c.employeeIds(),c.processIds(),c.grouped(),pdfName,false,sourceId,imported,c.startPageLabel(),c.endPageLabel(),base!=null&&!base.isTaskCreated()?c.taskOptions():null);
@@ -642,6 +643,7 @@ public class ProductionAllocationService {
     // The published task scope is separate from the planning row's File Split.
     static String taskScope(String pdfName, String chapter) {
         String name=normalizePdfName(pdfName);
+        if(name!=null && name.length()>200) throw new BadRequestException("File/Article must be 200 characters or fewer to create a task.");
         return name==null?trim(chapter,200):name;
     }
 
@@ -742,12 +744,13 @@ public class ProductionAllocationService {
             return drafts.save(job.getId(),draftId,c,chapter,isbn,remarks,status,creatorId);
         }
         String range = c.pageRange();
+        String scope=taskScope(c.pdfName(),chapter);
         boolean unchanged = old != null && Objects.equals(a.getUser().getId(), c.employeeId())
                 && Objects.equals(existingCreator, creatorId)
                 && Objects.equals(old.getAssignedDate(), assignedDate)
                 && Objects.equals(old.getProcess().getId(), c.processId())
                 && Objects.equals(normalize(old.getAssignedPagesStr(),job.getPageCount()), normalize(range,job.getPageCount()))
-                && Objects.equals(trim(old.getChapterArticleBatch(),200), chapter)
+                && Objects.equals(old.getChapterArticleBatch(), scope)
                 && Objects.equals(old.getDueDate(), c.dueDate());
         if (unchanged) {
             if (hasHistory && !Objects.equals(a.getProductionIsbn(), isbn)) throw new BadRequestException("ISBN is locked after work starts.");
@@ -760,7 +763,7 @@ public class ProductionAllocationService {
         boolean shared = old != null && employees.findByTaskId(old.getId()).size() > 1;
         Task target = old;
         if (old == null || shared) {
-            target = createThroughTaskManagement(job,c,process,creator,chapter,chapter,old);
+            target = createThroughTaskManagement(job,c,process,creator,chapter,scope,old);
             if (shared) { // Preserve the assignment UUID; only unstarted work can move.
                 old.getEmployeeAssignments().remove(a);
                 a.setTask(target);
@@ -774,7 +777,7 @@ public class ProductionAllocationService {
             if (target.getEstimateHours() == null) target.setEstimateHours(java.math.BigDecimal.ZERO);
             target.setProcess(process); target.setAssignedPages(count); target.setAssignedPagesStr(range);
             target.setAssignedBy(creator); target.setAssignedDate(assignedDate); target.setTotalPages(count);
-            target.setChapterArticleBatch(chapter); target.setDueDate(c.dueDate());
+            target.setChapterArticleBatch(scope); target.setDueDate(c.dueDate());
             target = tasks.save(target);
             TaskJobAssignment link = jobLinks.get(0);
             link.setAssignedPages(count); links.save(link);

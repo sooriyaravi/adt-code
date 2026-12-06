@@ -51,6 +51,20 @@ class ProductionAllocationOptionalFieldsTest {
         var legacy=new ProductionGroupStore.Group(group,List.of(e),List.of(p),List.of(member),true);
         assertFalse(ProductionGroupStore.conflict(d,legacy,List.of(m.toBuilder().chapterArticleBatch("BDM-ch1").build())));
     }
+    @Test void publishedScopeUsesExistingAssignmentMetadataAndDetectsPartialSnapshots() {
+        UUID group=UUID.randomUUID(), a=UUID.randomUUID(), b=UUID.randomUUID();
+        var g=new ProductionGroupStore.Group(group,List.of(),List.of(),List.of(a,b),true);
+        String scope="x".repeat(200), stored=ProductionGroupStore.scopePrefix(group)+scope;
+        assertTrue(stored.length()<=255);
+        assertEquals(scope,ProductionGroupStore.visiblePdfName(stored));
+        assertEquals("legacy_filename",ProductionGroupStore.visiblePdfName("legacy_filename"));
+        var good=ProductionGroupStore.withPublishedScope(g,List.of(new ProductionGroupStore.ScopeMember(a,stored),new ProductionGroupStore.ScopeMember(b,stored)));
+        assertEquals(scope,good.taskScope());assertFalse(good.scopeConflict());
+        var partial=ProductionGroupStore.withPublishedScope(g,List.of(new ProductionGroupStore.ScopeMember(a,stored),new ProductionGroupStore.ScopeMember(b,null)));
+        assertTrue(partial.scopeConflict());
+        var legacy=ProductionGroupStore.withPublishedScope(g,List.of(new ProductionGroupStore.ScopeMember(a,"old"),new ProductionGroupStore.ScopeMember(b,null)));
+        assertNull(legacy.taskScope());assertFalse(legacy.scopeConflict());
+    }
     @Test void allBlankIsStoredWithoutCreatingAnExecutableTask() {
         Job job=Job.builder().pageCount(200).build();
         UUID jobId=UUID.randomUUID(), draftId=UUID.randomUUID(); job.setId(jobId);

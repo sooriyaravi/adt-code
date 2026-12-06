@@ -173,7 +173,7 @@ public class ProductionReportService {
             sorted.sort((a,b)->{if(a.getSourceFileId()==null)return b.getSourceFileId()==null?0:-1;if(b.getSourceFileId()==null)return 1;int c=Integer.compare(order.getOrDefault(a.getSourceFileId(),Integer.MAX_VALUE),order.getOrDefault(b.getSourceFileId(),Integer.MAX_VALUE));return c==0?(saved.stream().anyMatch(r->Objects.equals(r.getSourceFileId(),a.getSourceFileId())&&printedLabels(r))?0:Integer.compare(startSort(a),startSort(b))):c;});
         }
         Map<UUID,Integer> knownPages=new HashMap<>();
-        for(var source:sources)if(source.id()!=null&&Boolean.TRUE.equals(source.detected())&&source.pageCount()!=null&&source.pageCount()>0)knownPages.put(source.id(),source.pageCount());
+        for(var source:sources)if(source.id()!=null&&source.pageCount()!=null&&source.pageCount()>0)knownPages.put(source.id(),source.pageCount());
         List<Object[]> rows=new ArrayList<>();long pages=knownPages.values().stream().mapToLong(Integer::longValue).sum();
         for(var r:sorted) {
             Integer[] p=range(r);Integer n=total(r,j.getPageCount());

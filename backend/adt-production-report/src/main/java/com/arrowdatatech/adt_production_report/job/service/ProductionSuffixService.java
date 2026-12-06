@@ -18,7 +18,7 @@ public class ProductionSuffixService {
     @Transactional(readOnly=true)
     public List<ProductionSplitSuffix> list() {
         return jdbc.query("SELECT id, category, code, name, numbering, active, deleted FROM production_split_suffixes WHERE NOT (category='FM' AND code='fm') ORDER BY CASE category WHEN 'FM' THEN 1 WHEN 'BDM' THEN 2 ELSE 3 END, display_order",
-            (rs,i)->new ProductionSplitSuffix(rs.getObject("id",UUID.class),rs.getString("category"),rs.getString("code"),rs.getString("name"),rs.getString("numbering"),rs.getBoolean("active"),rs.getBoolean("deleted")));
+            (rs,i)->new ProductionSplitSuffix(rs.getObject("id",UUID.class),rs.getString("category"),rs.getString("code"),rs.getString("name").toUpperCase(Locale.ROOT),rs.getString("numbering"),rs.getBoolean("active"),rs.getBoolean("deleted")));
     }
 
     static ProductionSplitSuffix validated(ProductionSplitSuffix input) {

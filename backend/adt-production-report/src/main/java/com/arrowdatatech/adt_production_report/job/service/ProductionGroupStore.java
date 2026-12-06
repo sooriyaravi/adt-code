@@ -21,7 +21,10 @@ public class ProductionGroupStore {
     }
     private final UserRepository users;
     private final ProcessRepository processes;
-    record Group(UUID id,List<UUID> employees,List<UUID> processes,List<UUID> members,boolean materialized,String taskScope) {
+    record Group(UUID id,List<UUID> employees,List<UUID> processes,List<UUID> members,boolean materialized,String taskScope,boolean scopeConflict) {
+        Group(UUID id,List<UUID> employees,List<UUID> processes,List<UUID> members,boolean materialized,String taskScope) {
+            this(id,employees,processes,members,materialized,taskScope,false);
+        }
         Group(UUID id,List<UUID> employees,List<UUID> processes,List<UUID> members,boolean materialized) {
             this(id,employees,processes,members,materialized,null);
         }
@@ -32,11 +35,17 @@ public class ProductionGroupStore {
     private static String encode(List<UUID> ids) {return ids.stream().map(UUID::toString).collect(Collectors.joining(","));}
     List<Group> list(UUID jobId) {
         return jdbc.query("""
-            SELECT g.id,array_to_string(g.employee_ids,',') AS employees,array_to_string(g.process_ids,',') AS processes,g.materialized,g.task_scope
+            SELECT g.id,array_to_string(g.employee_ids,',') AS employees,array_to_string(g.process_ids,',') AS processes,g.materialized
             FROM production_work_groups g JOIN production_work_drafts d ON d.id=g.id WHERE d.job_id=?
-            """,(rs,n)->new Group(rs.getObject("id",UUID.class),parse(rs.getString("employees")),parse(rs.getString("processes")),List.of(),rs.getBoolean("materialized"),rs.getString("task_scope")),jobId)
-            .stream().map(g->new Group(g.id(),g.employees(),g.processes(),jdbc.query(
-                    "SELECT assignment_id FROM production_work_group_members WHERE group_id=? ORDER BY assignment_id",(rs,n)->rs.getObject(1,UUID.class),g.id()),g.materialized(),g.taskScope())).toList();
+            """,(rs,n)->new Group(rs.getObject("id",UUID.class),parse(rs.getString("employees")),parse(rs.getString("processes")),List.of(),rs.getBoolean("materialized")),jobId)
+            .stream().map(g->{
+                var members=jdbc.query("""
+                    SELECT m.assignment_id,a.production_pdf_name FROM production_work_group_members m
+                    JOIN task_employee_assignments a ON a.id=m.assignment_id
+                    WHERE m.group_id=? ORDER BY m.assignment_id
+                    """,(rs,n)->new ScopeMember(rs.getObject(1,UUID.class),rs.getString(2)),g.id());
+                return withPublishedScope(g,members);
+            }).toList();
     }
     Group require(UUID jobId, UUID id) {
         return list(jobId).stream().filter(g->g.id().equals(id)).findFirst().orElseThrow(()->new BadRequestException("Work group no longer exists. Reload the details."));
@@ -46,13 +55,35 @@ public class ProductionGroupStore {
     void save(UUID id,List<UUID> employees,List<UUID> processes,List<UUID> members) {
         jdbc.update("""
             INSERT INTO production_work_groups(id,employee_ids,process_ids,materialized) VALUES (?,string_to_array(?,',')::uuid[],string_to_array(?,',')::uuid[],?)
-            ON CONFLICT(id) DO UPDATE SET employee_ids=EXCLUDED.employee_ids,process_ids=EXCLUDED.process_ids,materialized=EXCLUDED.materialized,task_scope=NULL
+            ON CONFLICT(id) DO UPDATE SET employee_ids=EXCLUDED.employee_ids,process_ids=EXCLUDED.process_ids,materialized=EXCLUDED.materialized
             """,id,encode(employees),encode(processes),!members.isEmpty());
         jdbc.update("DELETE FROM production_work_group_members WHERE group_id=?",id);
         for(UUID member:members) jdbc.update("INSERT INTO production_work_group_members(group_id,assignment_id) VALUES (?,?)",id,member);
     }
+    // V82 already provides a 255-character assignment filename metadata field.
+    // Store a group-qualified publication snapshot there, independent of local draft renames.
+    // Old plain filenames are not snapshots and retain the legacy split comparison.
+    private static final String SCOPE_MARKER="@ADT_SCOPE:";
+    record ScopeMember(UUID id,String metadata) {}
+    static String scopePrefix(UUID id) {return SCOPE_MARKER+id+":";}
+    static String visiblePdfName(String metadata) {
+        if(metadata!=null && metadata.matches("(?s)^@ADT_SCOPE:[0-9a-f-]{36}:.*$"))
+            return metadata.substring(SCOPE_MARKER.length()+37);
+        return metadata;
+    }
+    static Group withPublishedScope(Group g,List<ScopeMember> members) {
+        String prefix=scopePrefix(g.id());
+        var scopes=members.stream().map(ScopeMember::metadata).filter(Objects::nonNull)
+                .filter(s->s.startsWith(prefix)).map(s->s.substring(prefix.length())).toList();
+        boolean inconsistent=!scopes.isEmpty() && (scopes.size()!=members.size() || new HashSet<>(scopes).size()!=1 || scopes.get(0).isBlank());
+        return new Group(g.id(),g.employees(),g.processes(),members.stream().map(ScopeMember::id).toList(),g.materialized(),scopes.isEmpty()?null:scopes.get(0),inconsistent);
+    }
     void setTaskScope(UUID id,String scope) {
-        jdbc.update("UPDATE production_work_groups SET task_scope=? WHERE id=?",scope,id);
+        if(scope==null || scope.isBlank() || scope.length()>200) throw new BadRequestException("Invalid published task scope.");
+        jdbc.update("""
+            UPDATE task_employee_assignments a SET production_pdf_name=?
+            FROM production_work_group_members m WHERE m.group_id=? AND m.assignment_id=a.id
+            """,scopePrefix(id)+scope,id);
     }
     Map<UUID,String> employeeNames(List<UUID> ids) {
         Map<UUID,String> result=new LinkedHashMap<>();
@@ -71,7 +102,7 @@ public class ProductionGroupStore {
     }
     static String pair(UUID employee, UUID process) {return employee+":"+process;}
     static boolean conflict(ProductionWorkDetailResponse d,Group g,List<ProductionWorkDetailResponse> members) {
-        if(members.size()!=g.members().size())return true;
+        if(g.scopeConflict()||members.size()!=g.members().size())return true;
         if(members.isEmpty())return g.materialized();
         if(!g.materialized())return true;
         Set<String> expected=new HashSet<>();
