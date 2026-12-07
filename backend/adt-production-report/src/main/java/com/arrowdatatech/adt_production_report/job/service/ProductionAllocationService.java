@@ -150,8 +150,15 @@ public class ProductionAllocationService {
         }
         List<ProductionWorkDetailResponse> result = new ArrayList<>(actual.stream().filter(r->!hidden.contains(r.getAssignmentId())).toList());
         result.addAll(draftRows);
+        boolean timestampsAvailable=drafts.hasWorkTimestamps();
         var times=drafts.workTimes(jobId,false);
         for(var row:result) {
+            if (!timestampsAvailable) {
+                // Task creation time is not the Work Details assignment time.
+                row.setAssignedAt(null);
+                row.setCompletedAt(null);
+                continue;
+            }
             var saved=times.get(row.getAssignmentId());
             if(saved!=null) {
                 if(saved.assignedAt()!=null) row.setAssignedAt(saved.assignedAt());
@@ -169,6 +176,7 @@ public class ProductionAllocationService {
         var es=selection(c.employeeIds(),c.employeeId()); var ps=selection(c.processIds(),c.processId());
         UUID creator=c.taskCreatorId();
         var times=drafts.pendingTimes(jobId,row.getAssignmentId());
+        boolean timestampsAvailable=drafts.hasWorkTimestamps();
         return row.toBuilder().pendingTaskChanges(true).pendingTaskStatusOnly(c.statusOnly())
                 .pendingTaskConflict(!Objects.equals(pending.baseline(),drafts.snapshot(row)))
                 .employeeIds(es).processIds(ps).employeeNames(groups.employeeNames(es)).processNames(groups.processNames(ps))
@@ -178,8 +186,8 @@ public class ProductionAllocationService {
                 .chapterArticleBatch(c.chapterArticleBatch()).isbn(c.isbn()).remarks(c.remarks())
                 .draftStartPage(c.startPage()).draftEndPage(c.endPage()).draftStartPageLabel(c.startPageLabel()).draftEndPageLabel(c.endPageLabel()).assignedPagesStr(null)
                 .assignedDate(c.assignedDate()).dueDate(c.dueDate()).status(c.status())
-                .assignedAt(times==null?row.getAssignedAt():times.assignedAt())
-                .completedAt(!"Completed".equals(c.status())?null:times!=null?times.completedAt():"Completed".equals(row.getStatus())?row.getCompletedAt():null).build();
+                .assignedAt(!timestampsAvailable?null:times==null?row.getAssignedAt():times.assignedAt())
+                .completedAt(!timestampsAvailable||!"Completed".equals(c.status())?null:times!=null?times.completedAt():"Completed".equals(row.getStatus())?row.getCompletedAt():null).build();
     }
 
     @Transactional
@@ -386,7 +394,7 @@ public class ProductionAllocationService {
             if (savedId != null) {
                 // On ordinary Save/Save All the effective local status is authoritative.
                 // Publishing already-saved changes transfers their timestamps rather than resetting them.
-                if(!c.pdfNameOnly()) {
+                if(!c.pdfNameOnly() && drafts.hasWorkTimestamps()) {
                     var times=nextWorkTimes(previous,c.assignedDate(),c.status(),OffsetDateTime.now(java.time.ZoneOffset.UTC).truncatedTo(java.time.temporal.ChronoUnit.MICROS));
                     boolean staged=!publish && base!=null && base.isTaskCreated();
                     drafts.saveWorkTimes(jobId,savedId,staged,times);

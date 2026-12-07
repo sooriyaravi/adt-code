@@ -54,6 +54,7 @@ class ProductionWorkTimestampsTest {
         Job job=Job.builder().pageCount(200).build();job.setId(jobId);
         var jobs=mock(JobRepository.class);when(jobs.findById(jobId)).thenReturn(Optional.of(job));
         var jobService=mock(JobService.class);var drafts=mock(ProductionDraftStore.class);
+        when(drafts.hasWorkTimestamps()).thenReturn(true);
         Map<UUID,ProductionWorkDetailResponse> rows=new LinkedHashMap<>();
         Map<UUID,ProductionDraftStore.WorkTimes> stored=new HashMap<>();
         when(drafts.list(jobId)).thenAnswer(i->rows.values().stream().map(r->r.toBuilder().build()).toList());
@@ -82,6 +83,7 @@ class ProductionWorkTimestampsTest {
     @Test void pendingLinkedFinishIsVisibleAndDiscardRestoresLiveStatus() {
         UUID jobId=UUID.randomUUID(),id=UUID.randomUUID(),task=UUID.randomUUID();
         var jobs=mock(JobRepository.class);var jobService=mock(JobService.class);var drafts=mock(ProductionDraftStore.class);
+        when(drafts.hasWorkTimestamps()).thenReturn(true);
         when(jobs.findById(jobId)).thenReturn(Optional.of(Job.builder().build()));
         when(jobService.getProductionWorkDetails(jobId)).thenAnswer(i->List.of(row("Pending",FIRST,null).toBuilder().assignmentId(id).taskId(task).build()));
         var pending=new ProductionDraftStore.PendingChange(change(id,"Completed","one"),null);
@@ -93,5 +95,18 @@ class ProductionWorkTimestampsTest {
         assertTrue(visible.isPendingTaskChanges());assertEquals(FINISH,visible.getCompletedAt());
         var restored=service.discardPending(jobId,id).get(0);
         assertEquals("Pending",restored.getStatus());assertNull(restored.getCompletedAt());
+    }
+
+    @Test void v89DoesNotExposeTaskCreationAsAssignmentTimeOrWriteTimestampMetadata() {
+        UUID jobId=UUID.randomUUID(),id=UUID.randomUUID(),task=UUID.randomUUID();
+        var jobs=mock(JobRepository.class);var jobService=mock(JobService.class);var drafts=mock(ProductionDraftStore.class);
+        when(jobs.findById(jobId)).thenReturn(Optional.of(Job.builder().build()));
+        when(jobService.getProductionWorkDetails(jobId)).thenReturn(List.of(
+            row("Pending",FIRST,null).toBuilder().assignmentId(id).taskId(task).build()));
+        var visible=service(jobs,jobService,drafts).getWorkDetails(jobId).get(0);
+        assertEquals(DATE,visible.getAssignedDate());
+        assertNull(visible.getAssignedAt());
+        assertNull(visible.getCompletedAt());
+        verify(drafts,never()).saveWorkTimes(any(),any(),anyBoolean(),any());
     }
 }

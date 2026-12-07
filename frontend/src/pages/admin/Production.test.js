@@ -430,7 +430,7 @@ test('unprefixed filenames and exact suffix-like base text are preserved',()=>{
   expect(articleBase({chapterArticleBatch:'FM',pdfName:'FM_Book-7'})).toBe('Book-7');
 });
 
-import { sourceRow, sourceSplitLabel, sourceArticleName, classifyWorkRow, sameWorkSource, workPageLimit, parseSourceImport, prepareWorkBoundaries, sourceCoverage, taskAllocationIssue } from './Production';
+import { sourceRow, sourceSplitLabel, sourceArticleName, classifyWorkRow, sameWorkSource, workPageLimit, parseSourceImport, sourceCoverage, taskAllocationIssue } from './Production';
 const sourceA={id:'source-a',filename:'Book',pageCount:600};
 const sourceB={id:'source-b',filename:'Chapter01',pageCount:80};
 test('registered single PDF creates an instant unassigned split with the correct source identity',()=>{
@@ -910,6 +910,7 @@ test('Work Details timestamps use IST, include seconds and keep the assigned cal
 });
 test('Work Details never invents a historical timestamp', () => {
   expect(workTimestampDisplay('2026-12-07',null)).toEqual({date:'07-Dec-2026',time:''});
+  expect(workTimestampDisplay('2026-12-07',null,true)).toEqual({date:'07-Dec-2026',time:''});
   expect(workTimestampDisplay(null,null,true)).toEqual({date:'',time:''});
   expect(workTimestampDisplay(null,'invalid',true)).toEqual({date:'',time:''});
 });

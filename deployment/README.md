@@ -22,7 +22,7 @@ Run `bash deployment/status.sh`, identify a known-good revision with its correct
 ## Limits
 - Uses subscription 726ff4a6-9384-4829-8eda-3b6b8d332c40, resource group Cloudlogic-websites, registry arrowdatatechacr, app adt-timewise, container timewise, Single revision mode and 100% latest-revision routing.
 - The script does not execute application tests, inspect production DB backups or prove migration compatibility; confirmations are manual gates, not automatic tests. The revision suffix is only a source-commit hint, not a trusted database baseline. Unknown baseline or changed migration files require explicit database review.
-- Flyway repair/migrate may change production data or migration metadata even before readiness. Verify backup/restore and compatibility; application rollback is not database rollback. Do not approve if these checks cannot be completed.
+- Flyway migrate may change production data or migration metadata even before readiness. The production profile loads only the primary migration directory and does not run automatic repair. Verify backup/restore and compatibility; application rollback is not database rollback. Do not approve if these checks cannot be completed.
 - No automatic retry or rollback. If an Azure call fails, inspect status/run history before retrying. If a build has no log access, run status may still be available. Cloud Shell is ephemeral; save release details externally.
 - Avoid concurrent releases and verify no independent CI/CD pipeline changes production. The pre-deployment check reduces but does not eliminate races.
 - A GitHub push alone does not trigger these scripts. They do not create a GitHub Actions workflow. No secret values are embedded.
