@@ -192,4 +192,31 @@ class ProductionAllocationOptionalFieldsTest {
         verify(drafts,never()).delete(jobId,keep);
         verifyNoInteractions(tasks,links,employees,taskService);
     }
+    @Test void saveAndSaveAllAcceptBlankDraftsWithoutCreatingTasksOrClearingDefaultFilename() {
+        UUID jobId=UUID.randomUUID(), first=UUID.randomUUID(), second=UUID.randomUUID(), third=UUID.randomUUID(), actor=UUID.randomUUID();
+        Job job=Job.builder().pageCount(200).build(); job.setId(jobId);
+        when(jobs.findById(jobId)).thenReturn(java.util.Optional.of(job));
+        when(drafts.defaultPdfName(jobId)).thenReturn("ExistingBook");
+        when(drafts.save(eq(jobId),isNull(),any(),isNull(),isNull(),isNull(),eq("Pending"),isNull())).thenReturn(first,second,third);
+        var row1=ProductionWorkDetailResponse.builder().assignmentId(first).draft(true).status("Pending").build();
+        var row2=ProductionWorkDetailResponse.builder().assignmentId(second).draft(true).status("Pending").build();
+        var row3=ProductionWorkDetailResponse.builder().assignmentId(third).draft(true).status("Pending").build();
+        when(drafts.list(jobId)).thenReturn(List.of(),List.of(row1),List.of(row1),List.of(row1,row2,row3));
+        java.util.function.Function<String,ProductionWorkChange> blank=key->new ProductionWorkChange(null,null,null,null,"",null,null,null,null,null,false,true,key,"Pending",false,null,true,List.of(),List.of(),false,"",false);
+        try(var security=mockStatic(com.arrowdatatech.adt_production_report.common.util.SecurityUtils.class)) {
+            security.when(com.arrowdatatech.adt_production_report.common.util.SecurityUtils::getCurrentUserId).thenReturn(actor);
+            var saved=service.save(jobId,List.of(blank.apply("new-1")));
+            assertEquals(1,saved.size()); assertEquals("new-1",saved.get(0).getClientKey());
+            var all=service.save(jobId,List.of(blank.apply("new-2"),blank.apply("new-3")));
+            assertEquals(3,all.size());
+            assertEquals("new-2",all.stream().filter(r->second.equals(r.getAssignmentId())).findFirst().orElseThrow().getClientKey());
+            assertEquals("new-3",all.stream().filter(r->third.equals(r.getAssignmentId())).findFirst().orElseThrow().getClientKey());
+        }
+        verify(drafts,times(3)).save(eq(jobId),isNull(),any(),isNull(),isNull(),isNull(),eq("Pending"),isNull());
+        verify(drafts,never()).saveDefaultPdfName(any(),any());
+        verify(groups).save(first,List.of(),List.of(),List.of());
+        verify(groups).save(second,List.of(),List.of(),List.of());
+        verify(groups).save(third,List.of(),List.of(),List.of());
+        verifyNoInteractions(tasks,links,employees,processes,logs,taskService);
+    }
 }

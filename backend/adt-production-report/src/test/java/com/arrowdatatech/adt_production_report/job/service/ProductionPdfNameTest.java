@@ -45,9 +45,19 @@ class ProductionPdfNameTest {
     }
     @Test void uppercaseSuffixPreservesBaseAndOldCustomSuffixes() {
         assertEquals("MyBook-ref",ProductionAllocationService.articleBase("WD_MyBook-ref-NOTE2","WD-note2"));
-        assertEquals("WD_MyBook-ref-NOTE2",ProductionAllocationService.canonicalArticleName("WD_MyBook-ref-note2","WD-note2"));
-        assertEquals("BDM_MyBook-CH1",ProductionAllocationService.canonicalArticleName("MyBook","BDM-ch1"));
+        assertEquals("WD_MyBook-ref-NOTE-2",ProductionAllocationService.canonicalArticleName("WD_MyBook-ref-note2","WD-note2"));
+        assertEquals("BDM_MyBook-CH-1",ProductionAllocationService.canonicalArticleName("MyBook","BDM-ch1"));
         assertEquals("WD_MyBook-ref-NOTE2",ProductionAllocationService.taskScope("WD_MyBook-ref-NOTE2","WD-note2"));
+    }
+    @Test void hyphenatedSuffixRoundTripsWithoutDuplicatingFileName() {
+        assertEquals("Book",ProductionAllocationService.articleBase("BDM_Book-CH-1","BDM-ch1"));
+        assertEquals("Book",ProductionAllocationService.articleBase("BDM_Book-CH1","BDM-ch1"));
+        assertEquals("Book",ProductionAllocationService.cleanArticleDefault("BDM_Book-CH-1"));
+        assertEquals("Book-CH-1",ProductionAllocationService.cleanArticleDefault("Book-CH-1"));
+        assertEquals("BDM_Book-CH",ProductionAllocationService.canonicalArticleName("Book","BDM-ch"));
+        assertEquals("BDM_Book-CH-1",ProductionAllocationService.canonicalArticleName("BDM_Book-CH-1","BDM-ch1"));
+        assertEquals("BDM_Book-CH-1",ProductionAllocationService.taskDescription("BDM_Book-CH-1","BDM-ch1"));
+        assertEquals("WD_Book-NOTE-12",ProductionAllocationService.canonicalArticleName("WD_Book-NOTE12","WD-note12"));
     }
     @Test void supportsEmptyAndRejectsOversize() {
         assertNull(ProductionAllocationService.normalizePdfName(""));
@@ -66,7 +76,7 @@ class ProductionPdfNameTest {
         assertEquals("Book",ProductionAllocationService.articleBase("FM_Book-copy1","FM-copy1"));
         assertEquals("Book",ProductionAllocationService.articleBase("BKM_Book-gloss12","BKM-gloss12"));
         assertEquals("FM_Book-copy2",ProductionAllocationService.taskDescription("FM_Book-copy2","FM-copy2"));
-        assertEquals("BKM_Book-GLOSS12",ProductionAllocationService.canonicalArticleName("Book","BKM-gloss12"));
+        assertEquals("BKM_Book-GLOSS-12",ProductionAllocationService.canonicalArticleName("Book","BKM-gloss12"));
         assertEquals("Book-7",ProductionAllocationService.articleBase("FM_Book-7-2","FM-2"));
     }
     @Test void recoversOldDefaultsWithoutInheritingPreviousPrefixOrSuffix() {
@@ -79,7 +89,7 @@ class ProductionPdfNameTest {
     @Test void canonicalizesNewAndEditedFileArticlesForTheirOwnSplit() {
         assertEquals("BKM_57676-REF",ProductionAllocationService.canonicalArticleName("BKM_BDM_57676-ch2-ref","BKM-ref"));
         assertEquals("BKM_57676-REF",ProductionAllocationService.canonicalArticleName("BDM_57676-ch2","BKM-ref"));
-        assertEquals("BDM_57676-CH3",ProductionAllocationService.canonicalArticleName("BDM_57676-ref2","BDM-ch3"));
+        assertEquals("BDM_57676-CH-3",ProductionAllocationService.canonicalArticleName("BDM_57676-ref2","BDM-ch3"));
         assertEquals("FM_57676",ProductionAllocationService.canonicalArticleName("BKM_57676-ref2","FM"));
         assertEquals("FM_Book-7-2",ProductionAllocationService.canonicalArticleName("FM_Book-7-2","FM-2"));
         assertEquals("Legacy",ProductionAllocationService.canonicalArticleName("Legacy","Chapter 1"));

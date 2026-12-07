@@ -47,7 +47,7 @@ public class ProductionReportService {
         this.jobs=jobs; this.allocations=allocations; this.groups=groups;
     }
 
-    static final String[] HEADERS={"S.No.","File Split","ISBN","File/Article","Start Page","End Page","Total Pages","Employee Assigned","Process","QC / VALID Employee","Task Creator","Assign Date","Due Date","Status","Task Creation Status"};
+    static final String[] HEADERS={"S.No.","File Split","ISBN","File/Article","Start Page","End Page","Total Pages","Employee Assigned","Process","QC / VALID Employee","Task Creator","Assigned Date","Due Date","COMPLETED TIME","Status","Task Creation Status"};
     static final String[] SUMMARY_LABELS={"Client","Project","Task Name","Receive Date","Job ID","ISBN","Batch","Title Name","Page","PDF Type","Complexity","File Status"};
     private static final String[] SUMMARY_COLORS={"15803d","6d28d9","0369a1","92400e","1d4ed8","4338ca","9a3412","be185d","0f766e","86198f","3f6212","475569"};
     private static final String[] SUMMARY_BG={"f0fdf4","ede9fe","e0f2fe","fef3c7","dbeafe","e0e7ff","ffedd5","fce7f3","ccfbf1","fae8ff","ecfccb","f1f5f9"};
@@ -183,11 +183,21 @@ public class ProductionReportService {
             if(r.isGroupConflict()&&!r.isPendingTaskChanges())task+=" / Review Tasks";
             rows.add(new Object[]{rows.size()+1,category(r.getChapterArticleBatch()),r.getIsbn(),pdfName(r.getPdfName()),start,end,n,
                 names(selection(r.getEmployeeIds(),r.getEmployeeId()),r.getEmployeeId(),r.getEmployeeName(),r.getEmployeeNames(),employeeNames),
-                names(selection(r.getProcessIds(),r.getProcessId()),r.getProcessId(),r.getProcessName(),r.getProcessNames(),processNames),qcNames(r,employeeNames,processNames),creator,r.getAssignedDate(),r.getDueDate(),status(r.getStatus()),task});
+                names(selection(r.getProcessIds(),r.getProcessId()),r.getProcessId(),r.getProcessName(),r.getProcessNames(),processNames),qcNames(r,employeeNames,processNames),creator,assignedTime(r),r.getDueDate(),completedTime(r),status(r.getStatus()),task});
         }
         return new ReportData(summary,rows,pages,generatedBy,generatedAt);
     }
 
+    private static final java.time.format.DateTimeFormatter WORK_TIME=java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss",Locale.ENGLISH);
+    static Object assignedTime(ProductionWorkDetailResponse row) {
+        if(row.getAssignedDate()==null || row.getAssignedAt()==null) return row.getAssignedDate();
+        return DATE.format(row.getAssignedDate())+" "+WORK_TIME.format(row.getAssignedAt().atZoneSameInstant(REPORT_ZONE));
+    }
+    static String completedTime(ProductionWorkDetailResponse row) {
+        if(row.getCompletedAt()==null) return "";
+        var time=row.getCompletedAt().atZoneSameInstant(REPORT_ZONE);
+        return DATE.format(time)+" "+WORK_TIME.format(time);
+    }
     private static String text(Object value) {return value==null||value.toString().isBlank()?"—":value instanceof LocalDate d?DATE.format(d):value.toString();}
     private static boolean populated(Object value) {return value!=null&&!value.toString().isBlank()&&!Set.of("—","-").contains(value.toString().trim());}
     private static String[] palette(int col,Object v,Map<String,String> colors) {
@@ -200,8 +210,8 @@ public class ProductionReportService {
         String s=Objects.toString(v,"");
         if(col==1)return switch(s){case "FM"->new String[]{"e0f2fe","0369a1"};case "BDM"->new String[]{"dcfce7","15803d"};case "BKM"->new String[]{"f3e8ff","7e22ce"};default->new String[]{"ffffff",INK};};
         if(col==7||col==9)return new String[]{"eef2ff","4338ca"};
-        if(col==13)return switch(s){case "FINISH"->new String[]{"dcfce7","15803d"};case "WIP"->new String[]{"dbeafe","1d4ed8"};default->new String[]{"fef3c7","92400e"};};
-        if(col==14&&s.startsWith("Task Created"))return new String[]{"dcfce7","15803d"};
+        if(col==14)return switch(s){case "FINISH"->new String[]{"dcfce7","15803d"};case "WIP"->new String[]{"dbeafe","1d4ed8"};default->new String[]{"fef3c7","92400e"};};
+        if(col==15&&s.startsWith("Task Created"))return new String[]{"dcfce7","15803d"};
         return new String[]{"ffffff",INK};
     }
     private static BaseColor color(String hex){return new BaseColor(Integer.parseInt(hex.substring(0,2),16),Integer.parseInt(hex.substring(2,4),16),Integer.parseInt(hex.substring(4,6),16));}
@@ -225,7 +235,7 @@ public class ProductionReportService {
             XSSFSheet sheet=wb.createSheet("Work Details");
             XSSFCellStyle title=style(wb,BEIGE,INK,true,false),header=style(wb,HEADER,INK,true,false),normal=style(wb,"ffffff",INK,false,false);
             XSSFCellStyle date=style(wb,"ffffff",INK,false,true);
-            int[] widths={7,12,20,34,13,13,13,36,34,36,23,17,17,17,23};
+            int[] widths={7,12,20,34,13,13,13,36,34,36,23,28,17,28,17,23};
             for(int i=0;i<widths.length;i++)sheet.setColumnWidth(i,widths[i]*256);
             XSSFCellStyle brand=style(wb,"1e293b","ffffff",true,false,16),brandTitle=style(wb,"1e293b","ffffff",true,false,13);
             Row company=sheet.createRow(0),reportTitle=sheet.createRow(1),metadata=sheet.createRow(2);
@@ -238,7 +248,7 @@ public class ProductionReportService {
             merged(sheet,metadata,3,8,data.jobLabel(),header);
             merged(sheet,metadata,9,HEADERS.length-1,"Generated on: "+data.generatedLabel(),header);
             merged(sheet,sheet.createRow(3),0,HEADERS.length-1,"Generated by: "+data.generatedBy(),header);
-            int[] summaryStarts={0,2,5,7,10,12},summaryEnds={1,4,6,9,11,14};
+            int[] summaryStarts={0,2,5,7,10,12},summaryEnds={1,4,6,9,11,15};
             for(int group=0;group<2;group++){
                 Row labels=sheet.createRow(4+group*2),values=sheet.createRow(5+group*2);labels.setHeightInPoints(22);values.setHeightInPoints(30);
                 for(int k=0;k<6;k++){
@@ -255,7 +265,7 @@ public class ProductionReportService {
                 Row row=sheet.createRow(rowIndex++);int lines=1;
                 for(int i=0;i<rowData.length;i++){
                     Cell c=row.createCell(i);Object v=rowData[i];write(c,v);
-                    String[] p=palette(i,v,data.prefixColors());boolean special=i==1||i==7||i==9||i==13||i==14;
+                    String[] p=palette(i,v,data.prefixColors());boolean special=i==1||i==7||i==9||i==14||i==15;
                     c.setCellStyle(v instanceof LocalDate?date:special?styles.computeIfAbsent(p[0]+p[1]+((i==7||i==9)?"normal":"bold"),k->style(wb,p[0],p[1],!k.endsWith("normal"),false)):normal);
                     if(v!=null)lines=Math.max(lines,Math.max(1,(v.toString().length()+Math.max(1,widths[i]-2)-1)/Math.max(1,widths[i]-2)));
                 }
@@ -309,15 +319,15 @@ public class ProductionReportService {
                 }
             }
             doc.add(summary);Paragraph section=new Paragraph("Work Details",font(bf,12,true,INK));section.setSpacingAfter(5);doc.add(section);
-            PdfPTable table=new PdfPTable(new float[]{.48f,.8f,1.15f,2.1f,.7f,.7f,.7f,2.0f,1.8f,2.0f,1.15f,1.0f,1.0f,.95f,1.2f});table.setWidthPercentage(100);table.setHeaderRows(1);table.setSplitRows(true);table.setSplitLate(false);
+            PdfPTable table=new PdfPTable(new float[]{.48f,.8f,1.15f,2.1f,.7f,.7f,.7f,2.0f,1.8f,2.0f,1.15f,2.1f,1.0f,2.1f,.95f,1.2f});table.setWidthPercentage(100);table.setHeaderRows(1);table.setSplitRows(true);table.setSplitLate(false);
             for(String h:HEADERS)table.addCell(pdfCell(h,bf,9,true,HEADER,INK,LINE));
             for(Object[] row:data.rows())for(int i=0;i<row.length;i++){
-                String[] p=palette(i,row[i],data.prefixColors());table.addCell(pdfCell(text(row[i]),bf,9,i==1||i==13||i==14,p[0],p[1],LINE));
+                String[] p=palette(i,row[i],data.prefixColors());table.addCell(pdfCell(i==13 && Objects.toString(row[i],"").isBlank()?"":text(row[i]),bf,9,i==1||i==14||i==15,p[0],p[1],LINE));
             }
             if(data.rows().isEmpty()){PdfPCell empty=pdfCell("No saved Work Details records.",bf,10,false,"ffffff",MUTED,LINE);empty.setColspan(HEADERS.length);table.addCell(empty);}
             PdfPCell totalLabel=pdfCell("Total Page Count",bf,10,true,HEADER,INK,LINE);totalLabel.setColspan(6);totalLabel.setHorizontalAlignment(Element.ALIGN_RIGHT);table.addCell(totalLabel);
             table.addCell(pdfCell(Long.toString(data.pages()),bf,10,true,"e0f2fe","0369a1",LINE));
-            PdfPCell recordCount=pdfCell("Total Records: "+data.rows().size(),bf,10,true,HEADER,INK,LINE);recordCount.setColspan(8);table.addCell(recordCount);doc.add(table);
+            PdfPCell recordCount=pdfCell("Total Records: "+data.rows().size(),bf,10,true,HEADER,INK,LINE);recordCount.setColspan(HEADERS.length-7);table.addCell(recordCount);doc.add(table);
         } finally {doc.close();}
         // Stamp after pagination so the footer can show the actual total on every page.
         ByteArrayOutputStream finished=new ByteArrayOutputStream();PdfReader reader=new PdfReader(out.toByteArray());

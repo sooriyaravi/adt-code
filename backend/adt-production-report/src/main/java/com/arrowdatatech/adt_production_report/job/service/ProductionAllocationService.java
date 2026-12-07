@@ -140,12 +140,24 @@ public class ProductionAllocationService {
             d.setGroupProtected(members.stream().anyMatch(ProductionWorkDetailResponse::isTaskUpdateProtected));
             d.setTaskUpdateProtected(d.isGroupProtected() || d.isGroupConflict());
             if (!members.isEmpty()) {
+                // Task Management shows task creation time alongside the assigned date.
+                // For legacy grouped tasks use the earliest actual linked task creation.
+                d.setAssignedAt(members.stream().map(ProductionWorkDetailResponse::getAssignedAt)
+                    .filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(null));
                 Set<String> statuses = new HashSet<>(); members.forEach(m->statuses.add(m.getStatus()));
                 d.setStatus(statuses.size()==1?statuses.iterator().next():"Mixed");
             }
         }
         List<ProductionWorkDetailResponse> result = new ArrayList<>(actual.stream().filter(r->!hidden.contains(r.getAssignmentId())).toList());
         result.addAll(draftRows);
+        var times=drafts.workTimes(jobId,false);
+        for(var row:result) {
+            var saved=times.get(row.getAssignmentId());
+            if(saved!=null) {
+                if(saved.assignedAt()!=null) row.setAssignedAt(saved.assignedAt());
+                row.setCompletedAt("Completed".equals(row.getStatus())?saved.completedAt():null);
+            }
+        }
         return result;
     }
 
@@ -156,6 +168,7 @@ public class ProductionAllocationService {
         var c=pending.change();
         var es=selection(c.employeeIds(),c.employeeId()); var ps=selection(c.processIds(),c.processId());
         UUID creator=c.taskCreatorId();
+        var times=drafts.pendingTimes(jobId,row.getAssignmentId());
         return row.toBuilder().pendingTaskChanges(true).pendingTaskStatusOnly(c.statusOnly())
                 .pendingTaskConflict(!Objects.equals(pending.baseline(),drafts.snapshot(row)))
                 .employeeIds(es).processIds(ps).employeeNames(groups.employeeNames(es)).processNames(groups.processNames(ps))
@@ -164,7 +177,9 @@ public class ProductionAllocationService {
                 .taskCreatorName(creator==null?null:groups.employeeNames(List.of(creator)).get(creator))
                 .chapterArticleBatch(c.chapterArticleBatch()).isbn(c.isbn()).remarks(c.remarks())
                 .draftStartPage(c.startPage()).draftEndPage(c.endPage()).draftStartPageLabel(c.startPageLabel()).draftEndPageLabel(c.endPageLabel()).assignedPagesStr(null)
-                .assignedDate(c.assignedDate()).dueDate(c.dueDate()).status(c.status()).build();
+                .assignedDate(c.assignedDate()).dueDate(c.dueDate()).status(c.status())
+                .assignedAt(times==null?row.getAssignedAt():times.assignedAt())
+                .completedAt(!"Completed".equals(c.status())?null:times!=null?times.completedAt():"Completed".equals(row.getStatus())?row.getCompletedAt():null).build();
     }
 
     @Transactional
@@ -312,7 +327,8 @@ public class ProductionAllocationService {
             }
             if(source==null&&!c.delete()&&!c.pdfNameOnly()&&!c.statusOnly()) validateOptionalFields(c,job.getPageCount());
             UUID savedId;
-            String previousSplit=base==null?null:overlayPending(jobId,base).getChapterArticleBatch();
+            var previous=base==null?null:overlayPending(jobId,base);
+            String previousSplit=previous==null?null:previous.getChapterArticleBatch();
             if(!publish && !c.delete() && !Objects.equals(previousSplit,c.chapterArticleBatch())) {
                 String split=c.chapterArticleBatch();
                 var parsed=ARTICLE_SPLIT.matcher(Objects.toString(split, ""));
@@ -368,6 +384,17 @@ public class ProductionAllocationService {
                 savedId = storeOnly(job,c,base);
             }
             if (savedId != null) {
+                // On ordinary Save/Save All the effective local status is authoritative.
+                // Publishing already-saved changes transfers their timestamps rather than resetting them.
+                if(!c.pdfNameOnly()) {
+                    var times=nextWorkTimes(previous,c.assignedDate(),c.status(),OffsetDateTime.now(java.time.ZoneOffset.UTC).truncatedTo(java.time.temporal.ChronoUnit.MICROS));
+                    boolean staged=!publish && base!=null && base.isTaskCreated();
+                    drafts.saveWorkTimes(jobId,savedId,staged,times);
+                    if(publish && c.assignmentId()!=null && !savedId.equals(c.assignmentId())) {
+                        drafts.deleteWorkTimes(jobId,c.assignmentId(),false);
+                        drafts.deleteWorkTimes(jobId,c.assignmentId(),true);
+                    }
+                }
                 if(source!=null) {
                     drafts.saveSourceLink(jobId,savedId,source.id(),imported);
                     if(c.assignmentId()!=null&&!savedId.equals(c.assignmentId())) drafts.deleteSourceLink(jobId,c.assignmentId());
@@ -377,7 +404,7 @@ public class ProductionAllocationService {
                     boolean targetDraft = publish ? c.grouped() || wantsGroup(c) || (base!=null && !base.isTaskCreated()) : base==null || base.isDraft();
                     drafts.savePdfName(jobId,savedId,targetDraft,pdfName);
                     String nextDefault=cleanArticleDefault(articleBase(pdfName,c.chapterArticleBatch()));
-                    if (source==null && !publish && c.pdfName()!=null && (base==null || !Objects.equals(nextDefault,cleanArticleDefault(articleBase(pdfNames.get(c.assignmentId()),previousSplit)))))
+                    if (source==null && !publish && c.pdfName()!=null && (base==null ? nextDefault!=null : !Objects.equals(nextDefault,cleanArticleDefault(articleBase(pdfNames.get(c.assignmentId()),previousSplit)))))
                         drafts.saveDefaultPdfName(jobId,nextDefault);
                     pdfNames.put(savedId,pdfName);
                 }
@@ -393,11 +420,23 @@ public class ProductionAllocationService {
         return result;
     }
 
+    static ProductionDraftStore.WorkTimes nextWorkTimes(ProductionWorkDetailResponse previous, LocalDate assignedDate,
+            String status, OffsetDateTime now) {
+        OffsetDateTime assigned=previous==null?null:previous.getAssignedAt();
+        // A date already present on a historical draft is not evidence of a precise time.
+        if(assigned==null && assignedDate!=null && (previous==null || previous.getAssignedDate()==null)) assigned=now;
+        String nextStatus=Objects.toString(status, "").trim();
+        boolean finished="Completed".equalsIgnoreCase(nextStatus) || "FINISH".equalsIgnoreCase(nextStatus);
+        OffsetDateTime completed=finished?(previous!=null && "Completed".equals(previous.getStatus())?previous.getCompletedAt():now):null;
+        return new ProductionDraftStore.WorkTimes(assigned,completed);
+    }
+
     /** Removal is scoped to this book's Production view, never the executable task. */
     void removeLocal(UUID jobId, ProductionWorkDetailResponse base) {
         if(base==null) throw new BadRequestException("Select a saved Work Details record.");
         UUID id=base.getAssignmentId();
         drafts.clearPending(jobId,id);
+        drafts.deleteWorkTimes(jobId,id,false);
         if(base.isGrouped()) {
             for(UUID member:groups.require(jobId,id).members()) {
                 drafts.hideAssignment(jobId,member);
@@ -428,8 +467,8 @@ public class ProductionAllocationService {
             var m=ARTICLE_PREFIX.matcher(name);
             if(!m.matches()) break;
             String suffix="FM".equalsIgnoreCase(m.group(1))
-                ? "(?i)-(?:(?:copy|toc|ack|forw|dedi)(?:[1-9]\\d*)?|[2-9]|[1-9]\\d+)$"
-                : "(?i)-(?:(?:ch|chap|part|ref|app|index|con)(?:[1-9]\\d*)?|[2-9]|[1-9]\\d+)$";
+                ? "(?i)-(?:(?:copy|toc|ack|forw|dedi)(?:-?[1-9]\\d*)?|[2-9]|[1-9]\\d+)$"
+                : "(?i)-(?:(?:ch|chap|part|ref|app|index|con)(?:-?[1-9]\\d*)?|[2-9]|[1-9]\\d+)$";
             name=normalizePdfName(m.group(2).replaceFirst(suffix,""));
         }
         return name;
@@ -442,9 +481,18 @@ public class ProductionAllocationService {
         var m=ARTICLE_SPLIT.matcher(split.strip());
         if(!m.matches()) return name;
         String head=m.group(1)+"_", tail=m.group(2)==null?"":"-"+m.group(2);
-        if(name.startsWith(head) && name.length()>=head.length()+tail.length() && name.regionMatches(true,name.length()-tail.length(),tail,0,tail.length()))
-            name=name.substring(head.length(),name.length()-tail.length());
+        String formatted=m.group(2)==null?"":"-"+displaySuffix(m.group(2));
+        for(String candidate : new String[]{formatted,tail}) {
+            if(name.startsWith(head) && name.length()>=head.length()+candidate.length() && name.regionMatches(true,name.length()-candidate.length(),candidate,0,candidate.length())) {
+                name=name.substring(head.length(),name.length()-candidate.length());
+                break;
+            }
+        }
         return cleanArticleDefault(name);
+    }
+
+    private static String displaySuffix(String suffix) {
+        return suffix.replaceFirst("^([a-z]+)([0-9]+)$", "$1-$2").toUpperCase(Locale.ROOT);
     }
 
     /** New or explicitly edited names are canonicalized; legacy labels stay unchanged. */
@@ -454,7 +502,7 @@ public class ProductionAllocationService {
         var m=ARTICLE_SPLIT.matcher(split.strip());
         if(!m.matches()) return name;
         String base=articleBase(name,split);
-        return base==null?null:normalizePdfName(m.group(1)+"_"+base+(m.group(2)==null?"":"-"+m.group(2).toUpperCase(Locale.ROOT)));
+        return base==null?null:normalizePdfName(m.group(1)+"_"+base+(m.group(2)==null?"":"-"+displaySuffix(m.group(2))));
     }
 
     static boolean generatedArticle(String name,String split) {
@@ -817,7 +865,7 @@ public class ProductionAllocationService {
                 throw new BadRequestException("Stop the active Workwise timer before changing status.");
             a.setStatus(status);
             // Status is administrative; never infer completed page counts or ranges.
-            a.setCompletedDate("Completed".equals(status) ? LocalDate.now() : null);
+            a.setCompletedDate("Completed".equals(status) ? LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")) : null);
         }
         a.setUpdatedAt(OffsetDateTime.now());
         employees.saveAndFlush(a);

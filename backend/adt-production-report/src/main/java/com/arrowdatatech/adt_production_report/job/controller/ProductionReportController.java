@@ -16,7 +16,7 @@ public class ProductionReportController {
 
     // Use the existing authenticated JSON API envelope, including its token refresh handling.
     @GetMapping("/{id}/production/work-details/report")
-    @PreAuthorize("hasAnyRole('Admin','Manager','Team Leader')")
+    @PreAuthorize("@workDetailsAccess.canManage()")
     public ResponseEntity<ApiResponse<ProductionReportService.Download>> download(@PathVariable UUID id,@RequestParam String format) {
         return ResponseEntity.ok(ApiResponse.success("Work Details report generated",reports.export(id,format,SecurityUtils.getCurrentUserId())));
     }

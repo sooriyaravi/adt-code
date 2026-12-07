@@ -12,22 +12,21 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/jobs/production/work-details/suffixes")
 @RequiredArgsConstructor
-@PreAuthorize("hasAnyRole('Admin','Manager','Team Leader')")
 public class ProductionSuffixController {
     private final ProductionSuffixService suffixes;
-    @GetMapping
+    @GetMapping @PreAuthorize("@workDetailsAccess.canView()")
     public ApiResponse<List<ProductionSplitSuffix>> list() {
         return ApiResponse.success("Split suffixes retrieved",suffixes.list());
     }
-    @PostMapping
+    @PostMapping @PreAuthorize("@workDetailsAccess.canManage()")
     public ApiResponse<List<ProductionSplitSuffix>> add(@RequestBody ProductionSplitSuffix input) {
         suffixes.save(null,input); return list();
     }
-    @PutMapping("/{id}")
+    @PutMapping("/{id}") @PreAuthorize("@workDetailsAccess.canManage()")
     public ApiResponse<List<ProductionSplitSuffix>> update(@PathVariable UUID id,@RequestBody ProductionSplitSuffix input) {
         suffixes.save(id,input); return list();
     }
-    @DeleteMapping("/{id}")
+    @DeleteMapping("/{id}") @PreAuthorize("@workDetailsAccess.canManage()")
     public ApiResponse<List<ProductionSplitSuffix>> delete(@PathVariable UUID id) {
         suffixes.delete(id); return list();
     }

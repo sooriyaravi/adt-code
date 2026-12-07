@@ -543,7 +543,8 @@ public class WorkwiseService {
                                         : 0;
 
                         // Cumulative pages = saved total + this session's input
-                        int totalPagesNow = previousPagesCompleted + pagesThisSession;
+                        int totalPagesNow = CompletedPageRanges.totalAfterSession(
+                                        assignedPages, previousPagesCompleted, pagesThisSession);
 
                         // BUG FIX: >= not ==
                         boolean canComplete = assignedPages == null
@@ -579,12 +580,18 @@ public class WorkwiseService {
                         if (timeLog.getTask() != null && tea != null) {
                                 final TaskEmployeeAssignment teaFinal = tea;
 
+                                Task assignedTask = timeLog.getTask();
+                                int[] bounds = assignedTask.getJobAssignments().size() == 1
+                                        ? CompletedPageRanges.bounds(assignedTask.getAssignedPagesStr(), assignedTask.getTotalPages()) : null;
                                 if (request.getCompletedPageRange() != null && !request.getCompletedPageRange().isBlank()) {
-                                        Task assignedTask = timeLog.getTask();
-                                        int[] bounds = assignedTask.getJobAssignments().size() == 1
-                                                ? CompletedPageRanges.bounds(assignedTask.getAssignedPagesStr(), assignedTask.getTotalPages()) : null;
+                                        // Backward compatibility for clients supplying exact page ranges.
                                         teaFinal.setCompletedPageRange(CompletedPageRanges.append(teaFinal.getCompletedPageRange(),
                                                 request.getCompletedPageRange(), pagesThisSession, bounds));
+                                } else {
+                                        // Count-only stops preserve known ranges until full completion is confirmed.
+                                        teaFinal.setCompletedPageRange(CompletedPageRanges.completeAllocation(
+                                                teaFinal.getCompletedPageRange(), assignedPages, totalPagesNow,
+                                                bounds, "FINISH".equals(timeLogStatus)));
                                 }
                                 teaFinal.setPagesCompleted(totalPagesNow);
                                 teaFinal.setCompletedDate("FINISH".equals(timeLogStatus) ? endTime.toLocalDate() : null);

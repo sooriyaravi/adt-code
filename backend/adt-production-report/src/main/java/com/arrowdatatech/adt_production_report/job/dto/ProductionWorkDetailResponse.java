@@ -4,6 +4,7 @@ import lombok.Builder;
 import lombok.Getter;
 
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 
 /** One employee assignment for a task linked to the selected production job. */
@@ -53,6 +54,8 @@ public class ProductionWorkDetailResponse {
     private Integer pagesCompleted;
     @lombok.Setter private String status;
     private LocalDate assignedDate;
+    @lombok.Setter private OffsetDateTime assignedAt;
+    @lombok.Setter private OffsetDateTime completedAt;
     private boolean multiJob;
     private boolean sharedAssignment;
 }

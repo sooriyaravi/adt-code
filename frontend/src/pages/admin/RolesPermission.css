@@ -498,7 +498,7 @@
 
 /* Assign Permission Grid */
 .rp-assign-perm-grid {
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
   gap: 12px;
 }
 
@@ -512,6 +512,8 @@
   background: #f9fbfd;
   cursor: pointer;
   transition: all 0.2s;
+  box-sizing: border-box;
+  min-width: 0;
 }
 
 .rp-assign-perm-item.selected {
@@ -522,16 +524,24 @@
 .rp-assign-perm-info {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  flex: 1;
 }
 
 .rp-assign-perm-name {
   font-weight: 600;
   font-size: 13px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .rp-assign-perm-id {
   font-size: 11px;
   color: #888;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* Step Header with Select All */

@@ -18,6 +18,7 @@ const RESOURCES_LIST = [
   { id: "shifts", label: "Shifts", icon: "⏱️" },
   { id: "timelogs", label: "Time Logs", icon: "➡️" },
   { id: "production", label: "Production", icon: "🏭" },
+  { id: "production_work_details", label: "Prod-Work Details", icon: "📝" },
   { id: "hourly_graph", label: "Hourly Graph", icon: "📝" },
   { id: "reports", label: "Reports", icon: "📈" },
   { id: "activity_logs", label: "Activity Logs", icon: "📋" },

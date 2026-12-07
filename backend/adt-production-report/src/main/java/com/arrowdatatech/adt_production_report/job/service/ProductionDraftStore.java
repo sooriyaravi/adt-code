@@ -79,6 +79,35 @@ public class ProductionDraftStore {
         jdbc.update("DELETE FROM production_work_source_links WHERE job_id=? AND record_id=?",jobId,recordId);
     }
 
+    // Separate committed and staged timestamps so discarding pending task edits restores
+    // the live row's previous metadata. All writes share the existing job transaction lock.
+    record WorkTimes(java.time.OffsetDateTime assignedAt, java.time.OffsetDateTime completedAt) {}
+
+    java.util.Map<UUID,WorkTimes> workTimes(UUID jobId, boolean pending) {
+        var result = new java.util.HashMap<UUID,WorkTimes>();
+        jdbc.query("SELECT record_id,assigned_at,completed_at FROM production_work_timestamps WHERE job_id=? AND pending=?",
+            (org.springframework.jdbc.core.RowCallbackHandler) rs -> result.put(rs.getObject(1,UUID.class),
+                new WorkTimes(rs.getObject(2,java.time.OffsetDateTime.class),rs.getObject(3,java.time.OffsetDateTime.class))),jobId,pending);
+        return result;
+    }
+
+    WorkTimes pendingTimes(UUID jobId, UUID id) {
+        return jdbc.query("SELECT assigned_at,completed_at FROM production_work_timestamps WHERE job_id=? AND record_id=? AND pending=TRUE",
+            (rs,n)->new WorkTimes(rs.getObject(1,java.time.OffsetDateTime.class),rs.getObject(2,java.time.OffsetDateTime.class)),jobId,id)
+            .stream().findFirst().orElse(null);
+    }
+
+    void saveWorkTimes(UUID jobId, UUID id, boolean pending, WorkTimes times) {
+        jdbc.update("""
+            INSERT INTO production_work_timestamps(job_id,record_id,pending,assigned_at,completed_at) VALUES (?,?,?,?,?)
+            ON CONFLICT(job_id,record_id,pending) DO UPDATE SET assigned_at=EXCLUDED.assigned_at,completed_at=EXCLUDED.completed_at
+            """,jobId,id,pending,times.assignedAt(),times.completedAt());
+    }
+
+    void deleteWorkTimes(UUID jobId, UUID id, boolean pending) {
+        jdbc.update("DELETE FROM production_work_timestamps WHERE job_id=? AND record_id=? AND pending=?",jobId,id,pending);
+    }
+
     record PendingChange(ProductionWorkChange change, com.fasterxml.jackson.databind.JsonNode baseline) {}
 
     com.fasterxml.jackson.databind.JsonNode snapshot(ProductionWorkDetailResponse row) {
@@ -89,6 +118,8 @@ public class ProductionDraftStore {
         snapshot.remove("sourcePageCount"); snapshot.remove("importedFile");
         snapshot.remove("taskUpdateProtected");
         snapshot.remove("pendingTaskStatusOnly");
+        // Work Details timestamps are local metadata, not executable task conflict fields.
+        snapshot.remove("assignedAt"); snapshot.remove("completedAt");
         // Keep existing pending-task baselines compatible with rows predating page labels.
         if(row.getDraftStartPageLabel()==null)snapshot.remove("draftStartPageLabel");
         if(row.getDraftEndPageLabel()==null)snapshot.remove("draftEndPageLabel");
@@ -114,6 +145,7 @@ public class ProductionDraftStore {
 
     void clearPending(UUID jobId, UUID id) {
         jdbc.update("DELETE FROM production_work_pending_changes WHERE job_id=? AND record_id=?",jobId,id);
+        deleteWorkTimes(jobId,id,true);
     }
     private final com.arrowdatatech.adt_production_report.user.repository.UserRepository users;
 

@@ -360,7 +360,7 @@ function SearchableDropdown({ title, icon, items, selected, onChange,
 }
 
 // ── TaskModal ─────────────────────────────────────────────────────
-export function TaskModal({ mode, task, onClose, onSave, productionJob=null, productionTaskCreated=false,
+export function TaskModal({ mode, task, onClose, onSave, productionJob=null, productionTaskCreated=false, productionBulk=null,
   projects = [], clients = [], workflows = [], processes = [], employees = [] }) {
 
   const TaskFields = productionTaskCreated ? "fieldset" : React.Fragment;
@@ -669,6 +669,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
           <button className="tm-modal-close" onClick={onClose}>✕</button>
         </div>
 
+        {productionBulk&&<div className="tm-one-col" role="status" style={{padding:"10px 20px",color:"#1e40af",background:"#eff6ff"}}>Create separate tasks for {productionBulk.count} selected records. Common task details apply to every record; each retains its own File/Article and page range.</div>}
         {productionTaskCreated && <div role="status" style={{padding:"10px 20px",color:"#166534",background:"#dcfce7",fontSize:"0.85rem"}}>Task already created. This is a preview of Work Details, not the linked task editor. Use Task Management to edit existing tasks.</div>}
         <div className="tm-modal-body">
           <TaskFields {...taskFieldsProps}>
@@ -800,9 +801,9 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
               <div className="tm-field-label">📄 Pages</div>
               <input type="number" className="tm-form-input"
                 placeholder="Job pages"
-                disabled={!!productionJob} value={form.totalPages}
+                disabled={!!productionJob} value={productionBulk?productionBulk.totalPages:form.totalPages}
                 onChange={e => setF("totalPages", e.target.value)} />
-              {form.pagesType === "All Pages" && form.totalPages && (
+              {!productionBulk && form.pagesType === "All Pages" && form.totalPages && (
                 <div style={{
                   marginTop: '6px',
                   fontSize: '0.78rem',
@@ -819,7 +820,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
 
             <div>
               <div className="tm-field-label">📄 Assigned Pages</div>
-              <select className="tm-form-select" disabled={!!productionJob} value={form.pagesType}
+              {productionBulk?<input className="tm-form-input" readOnly value="Per selected record"/>:<><select className="tm-form-select" disabled={!!productionJob} value={form.pagesType}
                 onChange={e => setF("pagesType", e.target.value)}>
                 <option value="">-- Select --</option>
                 <option value="All Pages">All Pages</option>
@@ -852,12 +853,12 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
                     📄 {countPrintedPages(form.pagesStart,form.pagesEnd)} pages assigned
                   </div>
                 )}
-              {errors.pages&&<span className="tm-form-error">{errors.pages}</span>}
+              </>}{errors.pages&&<span className="tm-form-error">{errors.pages}</span>}
             </div>
 
             <div>
               <div className="tm-field-label">📑 Chapter / Article / Book</div>
-              {productionJob ? <input className="tm-form-input" readOnly value={task?.chapter||""} /> : <>
+              {productionJob ? <input className="tm-form-input" readOnly value={productionBulk?`${productionBulk.count} selected records`:task?.chapter||""} /> : <>
               <select className="tm-form-select" value={form.chapterType}
                 onChange={e => setF("chapterType", e.target.value)}>
                 <option value="">-- Select --</option>
@@ -1007,12 +1008,12 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
 
 
           {/* Row 8 (Last Line): Description, Path */}
-          {productionJob&&<div className="tm-one-col"><div><div className="tm-field-label">File / Article (from Work Details)</div><input className="tm-form-input" readOnly value={task?.description||""}/></div></div>}
+          {productionJob&&<div className="tm-one-col"><div><div className="tm-field-label">File / Article (from Work Details)</div><input className="tm-form-input" readOnly value={productionBulk?"Individual File / Article for each record":task?.description||""}/></div></div>}
           <div className="tm-one-col" style={{ alignItems: "start" }}>
             <div>
               <div className="tm-field-label">📝 Description</div>
               <textarea className="tm-form-textarea"
-                placeholder="Enter task description (optional)"
+                placeholder={productionBulk?"Common instructions (optional; file identity added automatically)":"Enter task description (optional)"}
                 value={form.description}
                 onChange={e => setF("description", e.target.value)}
 

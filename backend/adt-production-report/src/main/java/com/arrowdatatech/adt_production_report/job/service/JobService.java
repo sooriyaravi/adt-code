@@ -778,6 +778,7 @@ public class JobService {
                                         .pagesCompleted(assignment.getPagesCompleted())
                                         .status(assignment.getStatus())
                                         .assignedDate(task.getAssignedDate())
+                                        .assignedAt(task.getCreatedAt())
                                         .multiJob(multiJob)
                                         .sharedAssignment(sharedAssignment)
                                         .build();
@@ -796,6 +797,22 @@ public class JobService {
     // ─────────────────────────────────────────────
     // UPDATE PRODUCTION STATUS
     // ─────────────────────────────────────────────
+    /** Limited Work Details status action; do not expose arbitrary Production updates through this grant. */
+    @Transactional
+    public JobResponse updateWorkDetailsFileStatus(UUID id, String qcStatus) {
+        if (qcStatus == null || !java.util.Set.of("FINISH", "WIP", "YTS", "RTU", "UPLOADED", "PENDING", "HOLD", "QUERY", "REVERT").contains(qcStatus)) {
+            throw new com.arrowdatatech.adt_production_report.common.exception.BadRequestException("Invalid File Status.");
+        }
+        Job job = findJob(id);
+        UpdateProductionRequest request = new UpdateProductionRequest();
+        request.setQcStatus(qcStatus);
+        request.setProcessStatus("UPLOADED".equals(qcStatus) ? "FINISH" : job.getProcessStatus());
+        request.setEndDate("UPLOADED".equals(qcStatus) ? job.getEndDate() : null);
+        request.setStartMonth(job.getStartMonth());
+        request.setRefType(job.getReferenceType());
+        return updateProductionStatus(id, request);
+    }
+
     @Transactional
     public JobResponse updateProductionStatus(UUID id, UpdateProductionRequest request) {
         Job job = findJob(id);

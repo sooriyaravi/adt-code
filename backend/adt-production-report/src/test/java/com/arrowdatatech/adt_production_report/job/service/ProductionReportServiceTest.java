@@ -41,8 +41,31 @@ class ProductionReportServiceTest {
         assertEquals("FM",data.rows().get(0)[1]);assertEquals("BDM",data.rows().get(1)[1]);assertEquals("BKM",data.rows().get(2)[1]);
         assertNull(data.rows().get(1)[5]);assertNull(data.rows().get(1)[6]);
         assertEquals("Employee A | Employee B",data.rows().get(0)[7]);assertEquals("Tagging",data.rows().get(0)[8]);assertEquals("",data.rows().get(0)[9]);
-        assertEquals("Employee A",data.rows().get(0)[10]);assertEquals("PENDING",data.rows().get(0)[13]);assertEquals("Not Created",data.rows().get(0)[14]);
+        assertEquals("Employee A",data.rows().get(0)[10]);assertEquals("",data.rows().get(0)[13]);assertEquals("PENDING",data.rows().get(0)[14]);assertEquals("Not Created",data.rows().get(0)[15]);
         assertEquals("0012345678901",data.summary()[5]);
+    }
+    @Test void timestampsAreIncludedInBothReportsWithoutInventingHistoricalTimes() throws Exception {
+        var r=row(SOURCE_A,"FM","FM_Book",1,20).toBuilder().status("Completed")
+            .assignedAt(java.time.OffsetDateTime.parse("2026-12-04T05:01:24Z"))
+            .completedAt(java.time.OffsetDateTime.parse("2026-12-04T06:12:35Z")).build();
+        var data=ProductionReportService.reportData(book(),List.of(r),List.of(),Map.of(),Map.of());
+        assertEquals("04-Dec-2026 10:31:24",data.rows().get(0)[11]);
+        assertEquals("04-Dec-2026 11:42:35",data.rows().get(0)[13]);
+        try(var wb=new XSSFWorkbook(new ByteArrayInputStream(ProductionReportService.excel(data)))) {
+            var sheet=wb.getSheetAt(0);
+            assertEquals("Assigned Date",sheet.getRow(10).getCell(11).getStringCellValue());
+            assertEquals("COMPLETED TIME",sheet.getRow(10).getCell(13).getStringCellValue());
+            assertEquals("04-Dec-2026 10:31:24",sheet.getRow(11).getCell(11).getStringCellValue());
+            assertEquals("04-Dec-2026 11:42:35",sheet.getRow(11).getCell(13).getStringCellValue());
+        }
+        PdfReader reader=new PdfReader(ProductionReportService.pdf(data));
+        try {
+            String text=PdfTextExtractor.getTextFromPage(reader,1);
+            assertTrue(text.contains("10:31:24"));assertTrue(text.contains("11:42:35"));
+        } finally {reader.close();}
+        var historical=r.toBuilder().assignedAt(null).completedAt(null).build();
+        assertEquals(DATE,ProductionReportService.assignedTime(historical));
+        assertEquals("",ProductionReportService.completedTime(historical));
     }
     @Test void legacyWholeBookAndMultiBookRemainAccurate() {
         var whole=ProductionWorkDetailResponse.builder().assignedPagesStr("All Pages").taskCreated(true).status("Completed").build();

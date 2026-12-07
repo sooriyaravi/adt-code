@@ -1103,15 +1103,25 @@
 .production-container .job-code-col { white-space: nowrap; }
 .prod-work-toggle {
   border: 0;
-  background: transparent;
-  color: #475569;
+  background: #6b7280;
+  color: #fff;
+  margin-right: 6px;
   font: inherit;
   font-size: 0.7rem;
-  padding: 4px 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  box-sizing: border-box;
+  width: 20px;
+  height: 16px;
+  min-height: 0;
+  line-height: 1;
+  padding: 0;
   cursor: pointer;
   border-radius: 4px;
 }
-.prod-work-toggle:hover, .prod-work-toggle:focus-visible { background: #e2e8f0; color: #1e3a8a; }
+.prod-work-toggle:hover, .prod-work-toggle:focus-visible { background: #4b5563; color: #fff; }
 .production-table > tbody > .prod-work-detail-row > td {
   padding: 0;
   background: #f8fafc;
@@ -1262,11 +1272,13 @@
 .prod-work-task-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:4px; min-width:40px; }
 .prod-work-table { --prod-work-action-height:30px; }
 .prod-work-table .btn-save-row { box-sizing:border-box; height:var(--prod-work-action-height); display:inline-flex; align-items:center; justify-content:center; white-space:nowrap; }
-.prod-work-table .prod-work-create-task { display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; width:36px; height:var(--prod-work-action-height); padding:2px; border:1px solid #991b1b; border-radius:6px; background:#FF0000; color:#fff; cursor:pointer; }
-.prod-work-table .prod-work-create-task[data-created="true"] { background:#00FF00; color:#fff; border-color:#4ade80; }
+.prod-work-table .prod-work-create-task { display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; width:36px; height:var(--prod-work-action-height); padding:2px; border:1px solid #991b1b; border-radius:6px; background:#C62424; color:#fff; cursor:pointer; }
+.prod-work-table .prod-work-create-task[data-created="true"] { background:#128212; color:#fff; border-color:#128212; }
 .prod-work-table .prod-work-create-task:hover:not(:disabled) { filter:brightness(.95); }
 .prod-work-table .prod-work-create-task:focus-visible { outline:2px solid #64748b; outline-offset:2px; }
-.prod-work-table .prod-work-create-task:disabled { cursor:not-allowed; opacity:.7; }
+.prod-work-table .prod-work-create-task:disabled { cursor:not-allowed; opacity:1; }
+.prod-work-table .prod-work-timestamp { display:inline-block; white-space:nowrap; text-align:center; font-variant-numeric:tabular-nums; }
+.prod-work-table .prod-work-timestamp-time { color:#6b7280; margin-left:3px; }
 .prod-work-table .prod-work-create-task .prod-work-task-image { display:block; width:24px; height:24px; object-fit:contain; flex-shrink:0; pointer-events:none; }
 .prod-work-table .prod-work-task-update svg { display:block; flex-shrink:0; }
 .prod-work-task-actions small { width:100%; color:#92400e; }
@@ -1618,3 +1630,52 @@
     grid-row: 3;
   }
 }
+
+/* Work Details bulk selection: only mounted while Bulk Task mode is active. */
+.production-table .prod-work-table .prod-bulk-task-select { width:34px; min-width:34px; text-align:center; padding:4px; }
+.prod-bulk-task-select input { width:16px; height:16px; accent-color:#2563eb; cursor:pointer; vertical-align:middle; }
+.prod-bulk-task-select input:disabled { cursor:not-allowed; }
+.production-table .prod-work-table tr.prod-bulk-task-selected > td { background-color:#eff6ff; }
+.prod-work-source-toolbar .prod-bulk-task-btn { background:#1e3a5f; color:#fff; border-color:#1e3a5f; }
+.prod-work-source-toolbar .prod-bulk-task-btn:hover:not(:disabled) { background:#142b49; }
+.prod-bulk-task-count { font-size:12px; font-weight:600; color:#334155; white-space:nowrap; }
+.prod-work-toggle[aria-expanded="true"] { background:#6b7280; color:#fff; }
+
+/* Work Details access: non-interactive records. */
+.prod-work-view-only td { text-align: center; }
+
+
+/* Consistent Production record and summary item geometry; existing colors are untouched. */
+.production-table { --prod-record-item-height:28px; }
+.production-table > tbody > .prod-main-record > td { height:36px; vertical-align:middle; }
+.production-table > tbody > .prod-main-record > td > :is(.proj-badge,.badge--workflow,.complexity-badge,.inline-select,.inline-date-input,.btn-save-row,.employee-input-wrapper),
+.production-table > tbody > .prod-main-record > td > .employee-input-wrapper > .inline-employee-input {
+  box-sizing:border-box; height:var(--prod-record-item-height); min-height:0;
+  padding-block:0 !important; font-size:.75rem !important; font-weight:600 !important;
+  line-height:1.4 !important; vertical-align:middle;
+}
+.production-table > tbody > .prod-main-record > td > :is(.proj-badge,.badge--workflow,.complexity-badge) {
+  display:inline-flex !important; align-items:center; justify-content:center;
+  padding-inline:10px !important; border-radius:6px !important; white-space:nowrap;
+}
+.production-table > tbody > .prod-main-record > td > .employee-input-wrapper > .inline-employee-input { height:100%; }
+.production-table > tbody > .prod-main-record > td > :is(.inline-select,.inline-date-input,.btn-save-row,.employee-input-wrapper) { border-radius:6px; }
+.production-table .prod-wds-summary-table .prod-wds-value {
+  height:var(--prod-record-item-height); padding:0 8px !important;
+  border:1px solid transparent; border-radius:6px; font-size:.75rem; font-weight:600;
+  line-height:26px; vertical-align:middle; max-width:100%; text-overflow:ellipsis;
+}
+/* Read-only records use the same colored, non-mutating allocation presentation. */
+.prod-work-table .prod-work-employee-display { box-sizing:border-box; height:var(--prod-record-item-height,28px); border-radius:6px; }
+.prod-work-table .prod-work-employee-display .inline-employee-input { height:100%; padding-block:0; text-align:center; }
+.prod-work-table .prod-work-static-split { width:auto; min-width:96px; cursor:default; }
+.prod-work-table .prod-work-static-status { display:inline-flex; align-items:center; justify-content:center; cursor:default; }
+.prod-work-toolbar .prod-final-status > .prod-work-static-status { width:140px; flex:0 0 140px; cursor:default; }
+.prod-work-table .prod-work-status.archived { background:#e0e7ff; color:#4338ca; }
+.prod-work-table .prod-work-status.cancelled { background:#fee2e2; color:#b91c1c; }
+/* Match work-row controls without changing the separately compact Job ID arrow. */
+.production-table .prod-work-panel .prod-work-table { --prod-work-action-height:28px; }
+.production-table .prod-work-panel .prod-work-table tbody :is(.prod-work-page-input,.prod-work-split-trigger,.prod-work-status,.prod-work-add-split,.prod-work-icon) {
+  box-sizing:border-box; height:var(--prod-work-action-height); min-height:0; padding-block:0;
+}
+.production-table .prod-work-panel .prod-work-table tbody .prod-work-create-task { padding:1px; }

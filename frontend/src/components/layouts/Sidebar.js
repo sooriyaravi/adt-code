@@ -133,6 +133,7 @@ const Sidebar = ({ isMobileOpen, onCloseMobile }) => {
 
     // 2. Employee Only Mode: Show only employee pages
     if (isEmployeeOnly) {
+      if (item.name === 'PRODUCTION') return hasPermission('production.view');
       return ['DASHBOARD', 'WORKWISE', 'DIGICONVERTOR', 'HOURLY GRAPH', 'CALENDAR', 'TASK', 'LEAVE'].includes(item.name);
     }
 

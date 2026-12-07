@@ -156,6 +156,7 @@ const getAllowedRoutes = (roles, permissions) => {
     allowed.push(`/workwise/${prefix}/calendar`);
     allowed.push(`/workwise/${prefix}/tasks`);
     allowed.push(`/workwise/${prefix}/leaves`);
+    if (permissions?.includes('production.view')) allowed.push(`/workwise/${prefix}/production`);
     return allowed;
   }
 

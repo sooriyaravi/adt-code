@@ -26,6 +26,39 @@ public final class CompletedPageRanges {
         all.forEach((a,b) -> result.add(a.equals(b) ? a.toString() : a + "-" + b));
         return result.toString();
     }
+    /** Validate counts for both count-only and legacy explicit-range stop requests.
+     * A zero-page stop remains possible even for a historical over-counted allocation. */
+    static int totalAfterSession(Integer assignedPages, int previousPages, int sessionPages) {
+        long total = (long) previousPages + sessionPages;
+        if (sessionPages < 0 || total > Integer.MAX_VALUE
+                || (assignedPages != null && sessionPages > 0 && total > assignedPages)) {
+            throw new BadRequestException("Pages completed must be a non-negative count within the remaining assigned pages.");
+        }
+        return (int) total;
+    }
+
+    /** Infer only the entire allocation, never the individual pages of a partial session.
+     * The range must describe exactly this employee's allocated page count. */
+    static String completeAllocation(String existing, Integer assignedPages, int totalCompleted,
+                                     int[] allocationBounds, boolean finished) {
+        if (!finished || assignedPages == null || assignedPages <= 0
+                || totalCompleted != assignedPages || allocationBounds == null
+                || (long) allocationBounds[1] - allocationBounds[0] + 1 != assignedPages) {
+            return existing;
+        }
+        // Do not replace inconsistent historical range data with a guessed correction.
+        if (existing != null && !existing.isBlank()) {
+            try {
+                if (add(new TreeMap<>(), existing, allocationBounds) == assignedPages) return existing;
+            } catch (BadRequestException e) {
+                return existing;
+            }
+        }
+        return allocationBounds[0] == allocationBounds[1]
+                ? Integer.toString(allocationBounds[0])
+                : allocationBounds[0] + "-" + allocationBounds[1];
+    }
+
     private static long add(TreeMap<Integer,Integer> all, String text, int[] bounds) {
         if (text == null || text.isBlank()) return 0;
         if (text.length() > 10000) throw new BadRequestException("Page range is too long.");

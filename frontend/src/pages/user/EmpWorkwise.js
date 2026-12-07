@@ -170,7 +170,6 @@ export default function EmpWorkwise() {
   const [showStop, setShowStop] = useState(false);
   const [stopVal, setStopVal] = useState(null);
   const [pagesDone, setPagesDone] = useState('');
-  const [completedPageRange, setCompletedPageRange] = useState('');
   const [stopStatus, setStopStatus] = useState('stopped');
   const [holdReason, setHoldReason] = useState('');
   const [holdOther, setHoldOther] = useState('');
@@ -421,7 +420,6 @@ export default function EmpWorkwise() {
   // ── Fetch stop validation when popup opens ────────────────────
   useEffect(() => {
     if (!showStop || !timeLogId) return;
-    setCompletedPageRange('');
     apiCall(`/workwise/stop-validation/${timeLogId}`)
       .then(d => {
         setStopVal(d);
@@ -496,9 +494,10 @@ export default function EmpWorkwise() {
       alert('Please enter the number of pages completed this session.');
       return;
     }
-    const pages = parseInt(pagesDone) || 0;
-    if (stopVal?.pageRangeSupported && pages > 0 && !completedPageRange.trim()) {
-      alert('Please enter the exact completed page range for this session.');
+    const pages = Number(pagesDone);
+    if (!Number.isSafeInteger(pages) || pages < 0 ||
+        (remainingPages() !== null && pages > remainingPages())) {
+      alert('Enter a valid whole number of pages within the remaining assigned pages.');
       return;
     }
 
@@ -524,7 +523,6 @@ export default function EmpWorkwise() {
       const result = await apiCall('/workwise/stop', 'POST', {
         timeLogId: timeLogId,
         pagesCompleted: pages,
-        completedPageRange: stopVal?.pageRangeSupported ? completedPageRange.trim() || null : null,
         markTaskCompleted: stopStatus === 'completed',
         status: stopStatus,
         onHoldReason: holdReason || null,
@@ -782,13 +780,6 @@ export default function EmpWorkwise() {
                 }}
               />
 
-              {stopVal?.pageRangeSupported && (
-                <div style={{ marginTop: 10 }}>
-                  <label>Completed Page Range (this session)</label>
-                  <input className="ww-popup-input" value={completedPageRange}
-                    onChange={e => setCompletedPageRange(e.target.value)} placeholder="e.g. 1-20, 25-30" />
-                </div>
-              )}
               {/* Live cumulative feedback */}
               {stopVal?.assignedPages != null && pagesDone !== '' && (
                 <div className={`ww-popup-hint ${canComplete() ? 'hint-success' : 'hint-warn'

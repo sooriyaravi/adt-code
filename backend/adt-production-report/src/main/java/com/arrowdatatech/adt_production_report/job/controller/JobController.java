@@ -22,28 +22,29 @@ import java.util.UUID;
 public class JobController {
 
         private final JobService jobService;
+        private final com.arrowdatatech.adt_production_report.job.service.WorkDetailsAccess workDetailsAccess;
         private final com.arrowdatatech.adt_production_report.job.service.ProductionAllocationService productionAllocationService;
 
         @GetMapping("/{id}/production/work-details/source-files")
-        @PreAuthorize("hasAnyRole('Admin','Manager','Team Leader')")
+        @PreAuthorize("@workDetailsAccess.canView()")
         public ResponseEntity<ApiResponse<List<com.arrowdatatech.adt_production_report.job.dto.ProductionSourceFile>>> getProductionSourceFiles(@PathVariable UUID id) {
                 return ResponseEntity.ok(ApiResponse.success("Source files retrieved",productionAllocationService.getSourceFiles(id)));
         }
 
         @PostMapping("/{id}/production/work-details/source-files")
-        @PreAuthorize("hasAnyRole('Admin','Manager','Team Leader')")
+        @PreAuthorize("@workDetailsAccess.canManage()")
         public ResponseEntity<ApiResponse<List<com.arrowdatatech.adt_production_report.job.dto.ProductionSourceFile>>> registerProductionSourceFiles(@PathVariable UUID id,@RequestBody List<com.arrowdatatech.adt_production_report.job.dto.ProductionSourceFile> files) {
                 return ResponseEntity.ok(ApiResponse.success("Source files registered",productionAllocationService.registerSourceFiles(id,files)));
         }
 
         @PostMapping("/{id}/production/work-details/source-files/delete")
-        @PreAuthorize("hasAnyRole('Admin','Manager','Team Leader')")
+        @PreAuthorize("@workDetailsAccess.canManage()")
         public ResponseEntity<ApiResponse<List<ProductionWorkDetailResponse>>> deleteProductionSourceFiles(@PathVariable UUID id,@RequestBody List<UUID> sourceIds) {
                 return ResponseEntity.ok(ApiResponse.success("Source files removed",productionAllocationService.deleteSourceFiles(id,sourceIds)));
         }
 
         @PutMapping("/{id}/production/work-details")
-        @PreAuthorize("hasAnyRole('Admin','Manager','Team Leader')")
+        @PreAuthorize("@workDetailsAccess.canManage()")
         public ResponseEntity<ApiResponse<List<ProductionWorkDetailResponse>>> saveProductionWorkDetails(
                         @PathVariable UUID id, @RequestBody List<ProductionWorkChange> changes) {
                 return ResponseEntity.ok(ApiResponse.success("Production allocations saved",
@@ -51,14 +52,14 @@ public class JobController {
         }
 
         @PostMapping("/{id}/production/work-details/{recordId}/create-task")
-        @PreAuthorize("hasAnyRole('Admin','Manager','Team Leader')")
+        @PreAuthorize("@workDetailsAccess.canManage()")
         public ResponseEntity<ApiResponse<List<ProductionWorkDetailResponse>>> createProductionTasks(
                         @PathVariable UUID id, @PathVariable UUID recordId, @RequestBody(required = false) ProductionWorkChange allocation) {
                 return ResponseEntity.ok(ApiResponse.success("Production tasks sent", allocation == null ? productionAllocationService.createTasks(id, recordId) : productionAllocationService.createTasksWithAllocation(id, recordId, allocation)));
         }
 
         @DeleteMapping("/{id}/production/work-details/{recordId}/pending")
-        @PreAuthorize("hasAnyRole('Admin','Manager','Team Leader')")
+        @PreAuthorize("@workDetailsAccess.canManage()")
         public ResponseEntity<ApiResponse<List<ProductionWorkDetailResponse>>> discardPendingProductionTasks(
                         @PathVariable UUID id, @PathVariable UUID recordId) {
                 return ResponseEntity.ok(ApiResponse.success("Pending task changes discarded", productionAllocationService.discardPending(id, recordId)));
@@ -219,7 +220,7 @@ public class JobController {
 
         // GET /jobs/production/search
         @GetMapping("/production/search")
-        @PreAuthorize("hasAnyRole('Admin','Manager','Team Leader')")
+        @PreAuthorize("hasAnyRole('Admin','Manager','Team Leader') or @workDetailsAccess.canView()")
         public ResponseEntity<ApiResponse<PagedResponse<JobResponse>>> searchProductionJobs(
                         @RequestParam(required = false) UUID projectId,
                         @RequestParam(required = false) UUID clientId,
@@ -252,7 +253,7 @@ public class JobController {
         }
 
         @GetMapping("/{id}/production/work-details/pdf-default")
-        @PreAuthorize("hasAnyRole('Admin','Manager','Team Leader')")
+        @PreAuthorize("@workDetailsAccess.canView()")
         public ResponseEntity<ApiResponse<java.util.Map<String,String>>> getProductionPdfDefault(@PathVariable UUID id) {
                 return ResponseEntity.ok(ApiResponse.success("Production PDF default retrieved",
                                 java.util.Map.of("pdfName",productionAllocationService.getDefaultPdfName(id))));
@@ -260,11 +261,26 @@ public class JobController {
 
         // GET /jobs/{id}/production/work-details
         @GetMapping("/{id}/production/work-details")
-        @PreAuthorize("hasAnyRole('Admin','Manager','Team Leader')")
+        @PreAuthorize("@workDetailsAccess.canView()")
         public ResponseEntity<ApiResponse<List<ProductionWorkDetailResponse>>> getProductionWorkDetails(
                         @PathVariable UUID id) {
                 return ResponseEntity.ok(ApiResponse.success("Production work details retrieved",
                                 productionAllocationService.getWorkDetails(id)));
+        }
+
+        @GetMapping("/production/work-details/access")
+        @PreAuthorize("@workDetailsAccess.canView()")
+        public ResponseEntity<ApiResponse<java.util.Map<String,Boolean>>> getWorkDetailsAccess() {
+                return ResponseEntity.ok(ApiResponse.success("Work Details access retrieved",
+                        java.util.Map.of("canManage",workDetailsAccess.canManage())));
+        }
+
+        @PutMapping("/{id}/production/work-details/file-status")
+        @PreAuthorize("@workDetailsAccess.canManage()")
+        public ResponseEntity<ApiResponse<JobResponse>> updateWorkDetailsFileStatus(
+                        @PathVariable UUID id, @RequestBody java.util.Map<String,String> input) {
+                return ResponseEntity.ok(ApiResponse.success("File Status saved",
+                        jobService.updateWorkDetailsFileStatus(id,input.get("qcStatus"))));
         }
 
         // PUT /jobs/{id}/production
