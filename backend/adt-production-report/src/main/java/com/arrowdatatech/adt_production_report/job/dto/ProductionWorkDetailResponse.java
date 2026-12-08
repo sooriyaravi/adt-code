@@ -28,6 +28,10 @@ public class ProductionWorkDetailResponse {
     @lombok.Setter private Integer sourcePageCount;
     @lombok.Setter private boolean importedFile;
     private UUID taskId;
+    public record LinkedTask(UUID id, String label) {}
+    @lombok.Setter private java.util.List<LinkedTask> linkedTasks;
+    @lombok.Setter private boolean linkedScheduleEditable;
+    @lombok.Setter private boolean linkedAllocationEditable;
     private boolean draft;
     private Integer draftStartPage;
     private Integer draftEndPage;
@@ -56,6 +60,8 @@ public class ProductionWorkDetailResponse {
     private LocalDate assignedDate;
     @lombok.Setter private OffsetDateTime assignedAt;
     @lombok.Setter private OffsetDateTime completedAt;
+    @lombok.Setter private OffsetDateTime workwiseStartedAt;
+    @lombok.Setter private OffsetDateTime workwiseEndedAt;
     private boolean multiJob;
     private boolean sharedAssignment;
 }

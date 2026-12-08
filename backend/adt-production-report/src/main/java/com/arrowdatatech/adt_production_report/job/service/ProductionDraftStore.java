@@ -120,6 +120,9 @@ public class ProductionDraftStore {
         snapshot.remove("pendingTaskStatusOnly");
         // Work Details timestamps are local metadata, not executable task conflict fields.
         snapshot.remove("assignedAt"); snapshot.remove("completedAt");
+        snapshot.remove("workwiseStartedAt"); snapshot.remove("workwiseEndedAt");
+        // Read-only editor lookup metadata must not invalidate previously saved baselines.
+        snapshot.remove("linkedTasks");
         // Keep existing pending-task baselines compatible with rows predating page labels.
         if(row.getDraftStartPageLabel()==null)snapshot.remove("draftStartPageLabel");
         if(row.getDraftEndPageLabel()==null)snapshot.remove("draftEndPageLabel");
@@ -268,6 +271,16 @@ public class ProductionDraftStore {
             """, id,jobId,c.employeeId(),c.processId(),chapter,isbn,c.startPage(),c.endPage(),c.startPageLabel(),c.endPageLabel(),c.assignedDate(),c.dueDate(),remarks,status,creatorId);
         if (count != 1) throw new BadRequestException("Draft does not belong to this job.");
         return id;
+    }
+
+    void updateLinkedTaskSchedule(UUID jobId, UUID id, LocalDate assigned, LocalDate due, UUID creator) {
+        if (jdbc.update("UPDATE production_work_drafts SET assigned_date=?, due_date=?, task_creator_id=? WHERE job_id=? AND id=?", assigned, due, creator, jobId, id)!=1)
+            throw new BadRequestException("Work Details record no longer exists. Reload the details.");
+    }
+
+    void updateLinkedTaskAllocation(UUID jobId, UUID id, UUID employee, UUID process, int start, int end, String startLabel, String endLabel) {
+        if (jdbc.update("UPDATE production_work_drafts SET employee_id=?, process_id=?, start_page=?, end_page=?, start_page_label=?, end_page_label=? WHERE job_id=? AND id=?", employee,process,start,end,startLabel,endLabel,jobId,id)!=1)
+            throw new BadRequestException("Work Details record no longer exists. Reload the details.");
     }
 
     public UUID creatorId(UUID jobId, UUID id) {

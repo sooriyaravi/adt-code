@@ -50,7 +50,7 @@ const badgeClass = (s) => {
 };
 
 // Map backend response → frontend shape
-const mapTask = (t) => ({
+export const mapTask = (t) => ({
   id: t.id,
   title: t.taskTitle || "",
   projectId: t.projectId || null,
@@ -93,7 +93,7 @@ const mapTask = (t) => ({
 
 // ── CheckboxList ──────────────────────────────────────────────────
 function CheckboxList({ title, icon, items, selected, onChange,
-  allowDeselect, labelKey = null, valueKey = null, required = false, showSearch = false }) {
+  allowDeselect, labelKey = null, valueKey = null, required = false, showSearch = false, disabled = false, single = false }) {
   const getValue = (item) => valueKey ? item[valueKey] : item;
   const getLabel = (item) => labelKey ? item[labelKey] : item;
 
@@ -110,7 +110,9 @@ function CheckboxList({ title, icon, items, selected, onChange,
     filteredItems.every(i => selected.includes(getValue(i)));
 
   const toggle = (item) => {
+    if (disabled) return;
     const val = getValue(item);
+    if (single) { onChange(selected.includes(val) ? [] : [val]); return; }
     onChange(selected.includes(val)
       ? selected.filter(s => s !== val)
       : [...selected, val]);
@@ -132,12 +134,12 @@ function CheckboxList({ title, icon, items, selected, onChange,
         </div>
         <div style={{ display: "flex", gap: 10 }}>
           {allowDeselect && selected.length > 0 && (
-            <button className="tm-deselect-btn" onClick={() => onChange([])}>
+            <button className="tm-deselect-btn" disabled={disabled} onClick={() => onChange([])}>
               Deselect All
             </button>
           )}
-          {!allSel && (
-            <button className="tm-select-all-btn"
+          {!allSel && !single && (
+            <button className="tm-select-all-btn" disabled={disabled}
               onClick={() => onChange([...new Set([...selected, ...filteredItems.map(getValue)])])}>
               Select All
             </button>
@@ -175,6 +177,7 @@ function CheckboxList({ title, icon, items, selected, onChange,
               <input
                 type="checkbox"
                 checked={selected.includes(val)}
+                disabled={disabled}
                 onChange={() => toggle(item)}
               />
               <span style={{ lineHeight: 1.3 }}>
@@ -230,7 +233,7 @@ const Overlay = ({ onClose, children }) => (
 
 // ── SearchableDropdown ────────────────────────────────────────────
 function SearchableDropdown({ title, icon, items, selected, onChange,
-  valueKey = null, labelKey = null, placeholder = "Select...", isMulti = false, required = false }) {
+  valueKey = null, labelKey = null, placeholder = "Select...", isMulti = false, required = false, disabled = false }) {
   const [isOpen, setIsOpen] = useState(false);
   const [searchVal, setSearchVal] = useState("");
   const dropdownRef = useRef(null);
@@ -290,12 +293,12 @@ function SearchableDropdown({ title, icon, items, selected, onChange,
       <div className="tm-field-label">
         <span>{icon}</span> {title} {required && <span className="req">*</span>}
       </div>
-      <div className={`tm-dropdown-trigger ${isOpen ? "open" : ""}`} onClick={() => setIsOpen(!isOpen)}>
+      <div className={`tm-dropdown-trigger ${isOpen ? "open" : ""}`} aria-disabled={disabled} style={disabled ? {cursor:"not-allowed"} : undefined} onClick={() => { if (!disabled) setIsOpen(!isOpen); }}>
         <span className="tm-dropdown-trigger-text">{getDisplayText()}</span>
         <span className="tm-dropdown-arrow">▼</span>
       </div>
 
-      {isOpen && (
+      {isOpen && !disabled && (
         <div className="tm-dropdown-content" onClick={e => e.stopPropagation()}>
           <input
             type="text"
@@ -425,8 +428,8 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
       totalPages: task.totalPages?.toString() || "",
       complexity: task.complexity || "",
       serverPath: task.serverPath || "",
-      clientId: productionJob?.clientId || proj?.clientId || "",
-      workflowId: productionJob?.workflowId || proj?.workflowId || "",
+      clientId: productionJob?.clientId || task.clientId || proj?.clientId || "",
+      workflowId: productionJob?.workflowId || task.workflowId || proj?.workflowId || "",
     };
   });
 
@@ -494,7 +497,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
   }, [form.projectId, form.clientId, initialJobIds]);
 
   const setF = (k, v) => {
-    if(productionJob && ["clientId","projectId","workflowId","jobIds","totalPages","pagesType","pagesStart","pagesEnd","chapterType","chapterStart","chapterEnd"].includes(k))return;
+    if(productionJob && (["clientId","projectId","workflowId","jobIds","totalPages","chapterType","chapterStart","chapterEnd"].includes(k)||["pagesType","pagesStart","pagesEnd"].includes(k)))return;
     setForm(p => {
       const next = { ...p, [k]: v };
       if (k === "clientId") {
@@ -778,7 +781,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
             </div>
             <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
               <div className="tm-field-label">⚙️ Process (Stage) <span className="req">*</span></div>
-              <CheckboxList
+              {<CheckboxList
                 title="Available Processes"
                 icon="⚙️"
                 items={processes}
@@ -788,7 +791,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
                 valueKey="id"
                 labelKey="name"
                 required={true}
-              />
+              />}
               {errors.processIds && (
                 <span className="tm-form-error">{errors.processIds}</span>
               )}
@@ -927,7 +930,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
           {/* Row 5: Assigned Employee(s), Assigned By */}
           <div className="tm-two-col" style={{ alignItems: "start" }}>
             <div>
-              <SearchableDropdown
+              {<SearchableDropdown
                 title="Assigned Employee(s)"
                 icon="👥"
                 items={employees}
@@ -938,13 +941,13 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
                 isMulti={true}
                 placeholder="Select Employees"
                 required={true}
-              />
+              />}
               {errors.employeeIds && (
                 <span className="tm-form-error">{errors.employeeIds}</span>
               )}
             </div>
             <div>
-              <SearchableDropdown
+              {<SearchableDropdown
                 title="Assigned By"
                 icon="👤"
                 items={employees}
@@ -954,7 +957,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
                 labelKey="fullName"
                 isMulti={false}
                 placeholder="Select Employee"
-              />
+              />}
             </div>
           </div>
 
@@ -974,12 +977,12 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
             </div>
             <div>
               <div className="tm-field-label">🏷️ Status</div>
-              <select className="tm-form-select" value={form.status}
+              {<select className="tm-form-select" value={form.status}
                 onChange={e => setF("status", e.target.value)}>
                 {(productionJob?["PENDING","WIP","FINISH"]:ALL_STATUSES).map(s => (
                   <option key={s} value={s}>{s}</option>
                 ))}
-              </select>
+              </select>}
             </div>
             <div>
               <div className="tm-field-label">⏱️ Estimate Hours</div>

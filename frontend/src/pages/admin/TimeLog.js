@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import "./TimeLog.css";
 import { apiCall } from "../../utils/api";
+import TimeLogCorrection from "./TimeLogCorrection";
 
 // ── View Modes ────────────────────────────────────────────────────────────────
 const VIEW_MODES = [
@@ -76,11 +77,18 @@ function addMonths(dateStr, n) {
     return d.toISOString().slice(0, 10);
 }
 
+// A shift span is gross; the backend workingSeconds fallback is already net.
+export function productionSeconds(grossSeconds, breakSeconds, lunchSeconds, netFallback = 0) {
+    const nonNegative = value => Math.max(0, Number.isFinite(value) ? value : 0);
+    return grossSeconds == null ? nonNegative(netFallback) : Math.max(0,
+        nonNegative(grossSeconds) - nonNegative(breakSeconds) - nonNegative(lunchSeconds));
+}
+
 // ── Aggregation helpers ───────────────────────────────────────────────────────
-function buildDailyAggrRows(mappedLogs) {
+export function buildDailyAggrRows(mappedLogs) {
     const map = {};
     mappedLogs.forEach(log => {
-        const empKey = log.employee;
+        const empKey = `${log.userId || log.id}:${log.date}`;
         if (!map[empKey]) {
             map[empKey] = {
                 id: log.id,
@@ -130,7 +138,7 @@ function buildDailyAggrRows(mappedLogs) {
         const currentEndTime = log.endTimeRaw ? new Date(log.endTimeRaw) : null;
         if (log.status === "Active") {
             e.checkOutRaw = null; // Still active
-        } else if (currentEndTime && e.checkOutRaw !== null) {
+        } else if (currentEndTime) {
             if (!e.checkOutRaw || currentEndTime > e.checkOutRaw) {
                 e.checkOutRaw = currentEndTime;
             }
@@ -178,9 +186,10 @@ function buildDailyAggrRows(mappedLogs) {
         const latestLunchEnd = lunchEnds.length ? new Date(Math.max(...lunchEnds)) : null;
 
         let finalWorkingSeconds = e.workingSeconds;
-        if (e.manualCheckInRaw || e.checkInRaw) {
+        const hasGrossSpan = !!(e.manualCheckInRaw || e.checkInRaw);
+        if (hasGrossSpan) {
             const startTime = e.manualCheckInRaw || e.checkInRaw;
-            let endTime = e.manualCheckOutRaw || e.checkOutRaw;
+            let endTime = e.manualCheckOutRaw || (e.hasActive ? null : e.checkOutRaw);
             if (!endTime) {
                 const todayStr = new Date().getFullYear() + "-" + 
                                  String(new Date().getMonth() + 1).padStart(2, "0") + "-" + 
@@ -191,19 +200,10 @@ function buildDailyAggrRows(mappedLogs) {
             finalWorkingSeconds = Math.max(0, Math.floor((new Date(endTime) - new Date(startTime)) / 1000));
         }
 
-        let finalLunchSeconds = e.lunchSeconds;
-        if (earliestLunchStart) {
-            const startTime = new Date(earliestLunchStart);
-            let endTime = latestLunchEnd ? new Date(latestLunchEnd) : null;
-            if (!endTime) {
-                const todayStr = new Date().getFullYear() + "-" + 
-                                 String(new Date().getMonth() + 1).padStart(2, "0") + "-" + 
-                                 String(new Date().getDate()).padStart(2, "0");
-                const isToday = e.date === todayStr;
-                endTime = isToday ? new Date() : startTime;
-            }
-            finalLunchSeconds = Math.max(0, Math.floor((endTime - startTime) / 1000));
-        }
+        // Sum actual recorded lunch durations, not the span between separate lunches.
+        const finalLunchSeconds = e.lunchSeconds;
+        const netSeconds = productionSeconds(hasGrossSpan ? finalWorkingSeconds : null,
+            e.breakSeconds, finalLunchSeconds, e.workingSeconds);
 
         return {
             id: e.id,
@@ -221,6 +221,8 @@ function buildDailyAggrRows(mappedLogs) {
             lunchIn: formatTime(earliestLunchStart),
             lunchOut: formatTime(latestLunchEnd),
             lunchHrs: formatSecondsToHrsStr(finalLunchSeconds),
+            productionSeconds: netSeconds,
+            productionHrs: formatSecondsToHrsStr(netSeconds),
             pages: e.pages,
             status: e.hasActive ? "Active" : "Complete",
             timeline: e.timeline
@@ -229,122 +231,20 @@ function buildDailyAggrRows(mappedLogs) {
 }
 
 function groupLogsByDate(logs) {
-    const map = {};
-    logs.forEach(log => {
-        const dateKey = log.date;
-        if (!map[dateKey]) {
-            map[dateKey] = {
-                id: log.id,
-                date: log.date,
-                projectSet: new Set(),
-                checkInRaw: null,
-                checkOutRaw: null,
-                manualCheckInRaw: null,
-                manualCheckOutRaw: null,
-                hasActive: false,
-                workingSeconds: 0,
-                breakCount: 0,
-                breakSeconds: 0,
-                lunchSeconds: 0,
-                pages: 0,
-                timeline: [],
-            };
-        }
-        const e = map[dateKey];
-        if (log.project && log.project !== "No Project") e.projectSet.add(log.project);
-        e.workingSeconds += log.workingSecondsRaw || 0;
-        e.breakCount += log.breakCount || 0;
-        e.breakSeconds += log.breakSecondsRaw || 0;
-        e.lunchSeconds += log.lunchSecondsRaw || 0;
-        e.pages += log.pages || 0;
-        if (log.status === "Active") e.hasActive = true;
-
-        const currentStartTime = log.startTimeRaw ? new Date(log.startTimeRaw) : null;
-        if (currentStartTime && (!e.checkInRaw || currentStartTime < e.checkInRaw)) {
-            e.checkInRaw = currentStartTime;
-        }
-
-        const currentEndTime = log.endTimeRaw ? new Date(log.endTimeRaw) : null;
-        if (log.status === "Active") {
-            e.checkOutRaw = null;
-        } else if (currentEndTime && e.checkOutRaw !== null) {
-            if (!e.checkOutRaw || currentEndTime > e.checkOutRaw) {
-                e.checkOutRaw = currentEndTime;
-            }
-        }
-
-        if (log.manualCheckInRaw) {
-            const mci = new Date(log.manualCheckInRaw);
-            if (!e.manualCheckInRaw || mci < e.manualCheckInRaw) {
-                e.manualCheckInRaw = mci;
-            }
-        }
-
-        if (log.manualCheckOutRaw) {
-            const mco = new Date(log.manualCheckOutRaw);
-            if (!e.manualCheckOutRaw || mco > e.manualCheckOutRaw) {
-                e.manualCheckOutRaw = mco;
-            }
-        }
-
-        if (log.timeline) {
-            e.timeline = [...e.timeline, ...log.timeline];
-        }
-    });
-
-    return Object.values(map).map(e => {
-        const formatTime = (dateObj) => {
-            if (!dateObj) return "—";
-            return dateObj.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-        };
-        const formatSecondsToHrsStr = (totalSecs) => {
-            if (!totalSecs) return "0h 00m";
-            const mins = Math.floor(totalSecs / 60);
-            const h = Math.floor(mins / 60);
-            const m = mins % 60;
-            return `${h}h ${String(m).padStart(2, "0")}m`;
-        };
-
-        e.timeline.sort((a, b) => a.rawTime - b.rawTime);
-
-        let finalWorkingSeconds = e.workingSeconds;
-        if (e.manualCheckInRaw || e.checkInRaw) {
-            const startTime = e.manualCheckInRaw || e.checkInRaw;
-            let endTime = e.manualCheckOutRaw || e.checkOutRaw;
-            if (!endTime) {
-                const todayStr = new Date().getFullYear() + "-" + 
-                                 String(new Date().getMonth() + 1).padStart(2, "0") + "-" + 
-                                 String(new Date().getDate()).padStart(2, "0");
-                const isToday = e.date === todayStr;
-                endTime = isToday ? new Date() : startTime;
-            }
-            finalWorkingSeconds = Math.max(0, Math.floor((new Date(endTime) - new Date(startTime)) / 1000));
-        }
-
-        return {
-            id: e.id,
-            date: e.date,
-            project: Array.from(e.projectSet).join(", ") || "No Project",
-            checkIn: formatTime(e.manualCheckInRaw || e.checkInRaw),
-            checkOut: e.manualCheckOutRaw ? formatTime(e.manualCheckOutRaw) : (e.hasActive ? "—" : formatTime(e.checkOutRaw)),
-            workedHrs: formatSecondsToHrsStr(finalWorkingSeconds),
-            breakCount: e.breakCount,
-            pages: e.pages,
-            status: e.hasActive ? "Active" : "Complete",
-            timeline: e.timeline
-        };
-    }).sort((a, b) => new Date(b.date) - new Date(a.date));
+    // Daily breakdown uses the exact same calculation as the Daily table.
+    return buildDailyAggrRows(logs).sort((a, b) => new Date(b.date) - new Date(a.date));
 }
 
-function buildAggrRows(logs) {
+export function buildAggrRows(logs) {
     const map = {};
     logs.forEach(log => {
-        if (!map[log.employee]) map[log.employee] = {
-            employee: log.employee, initial: log.initial, projects: new Set(),
+        const empKey = log.userId || log.id;
+        if (!map[empKey]) map[empKey] = {
+            userId: log.userId, key: empKey, employee: log.employee, initial: log.initial, projects: new Set(),
             uniqueDates: new Set(), totalWorkedMin: 0, totalBreakMin: 0, totalLunchMin: 0,
-            totalBreakCount: 0, totalPages: 0,
+            totalBreakCount: 0, totalPages: 0, totalProductionSeconds: 0,
         };
-        const e = map[log.employee];
+        const e = map[empKey];
         e.uniqueDates.add(log.date);
         if (log.project && log.project !== "No Project") e.projects.add(log.project);
         e.totalWorkedMin += parseHrsToMin(log.workedHrs);
@@ -353,8 +253,15 @@ function buildAggrRows(logs) {
         e.totalBreakCount += log.breakCount;
         e.totalPages += log.pages;
     });
+    // Period totals sum the daily net shift seconds without double-deducting
+    // breaks from the legacy period workingSeconds totals.
+    buildDailyAggrRows(logs).forEach(day => {
+        const e = map[day.userId || day.id];
+        if (e) e.totalProductionSeconds += day.productionSeconds;
+    });
     return Object.values(map).map(e => ({
         ...e,
+        productionHrs: minsToHrsStr(Math.floor(e.totalProductionSeconds / 60)),
         project: Array.from(e.projects).join(", ") || "No Project",
         totalDays: e.uniqueDates.size,
         workedHrs: minsToHrsStr(e.totalWorkedMin),
@@ -512,6 +419,16 @@ export default function TimeLog() {
     const [projects, setProjects] = useState([]);
     const [logs, setLogs] = useState([]);
     const [loading, setLoading] = useState(false);
+    const [canEditLogs, setCanEditLogs] = useState(false);
+    const [correction, setCorrection] = useState(null);
+    const [correctionRefresh, setCorrectionRefresh] = useState(0);
+    useEffect(() => {
+        let live = true;
+        apiCall('/workwise/admin/corrections/access').then(result => { if (live) setCanEditLogs(result?.canEdit === true); }).catch(() => { if (live) setCanEditLogs(false); });
+        return () => { live = false; };
+    }, []);
+    const openCorrection = record => { if (canEditLogs && record.userId) setCorrection(record); };
+    const editHandler = canEditLogs ? openCorrection : null;
 
     // Format Date to YYYY-MM-DD
     const formatDateStr = (date) => {
@@ -707,6 +624,7 @@ export default function TimeLog() {
                 const mergedLogs = [...mappedLogs];
 
                 checkInsList.forEach(ci => {
+                    if ((filterEmp !== "All" && ci.userId !== filterEmp) || filterProj !== "All") return;
                     const hasUser = ci.userId ? loggedUserIds.has(ci.userId) : false;
                     if (ci.checkInTime && !hasUser) {
                         const startTime = new Date(ci.checkInTime);
@@ -758,7 +676,7 @@ export default function TimeLog() {
         };
 
         fetchLogs();
-    }, [viewMode, periodDate, filterEmp, filterProj]);
+    }, [viewMode, periodDate, filterEmp, filterProj, correctionRefresh]);
 
     // Period navigation
     const navigatePeriod = (dir) => {
@@ -955,6 +873,7 @@ export default function TimeLog() {
                             summary={summary}
                             expandedId={expandedId}
                             toggleExpand={toggleExpand}
+                            onEdit={editHandler}
                         />
                     )}
 
@@ -967,6 +886,7 @@ export default function TimeLog() {
                             expandedId={expandedId}
                             toggleExpand={toggleExpand}
                             periodLogs={filteredAggr}
+                            onEdit={editHandler}
                         />
                     )}
 
@@ -979,16 +899,18 @@ export default function TimeLog() {
                             expandedId={expandedId}
                             toggleExpand={toggleExpand}
                             periodLogs={filteredAggr}
+                            onEdit={editHandler}
                         />
                     )}
                 </>
             )}
+            {correction && <TimeLogCorrection record={correction} onClose={()=>setCorrection(null)} onSaved={()=>{setCorrection(null);setCorrectionRefresh(n=>n+1);}}/>}
         </div>
     );
 }
 
 // ── Daily Table ───────────────────────────────────────────────────────────────
-function DailyTable({ filtered, total, summary, expandedId, toggleExpand }) {
+function DailyTable({ filtered, total, summary, expandedId, toggleExpand, onEdit }) {
     return (
         <div className="tl-table-card">
             <div className="tl-table-container">
@@ -999,20 +921,21 @@ function DailyTable({ filtered, total, summary, expandedId, toggleExpand }) {
                             <th className="th-shift" colSpan={3}><span className="th-group-label">Shift</span></th>
                             <th className="th-break" colSpan={2}><span className="th-group-label">Break</span></th>
                             <th className="th-lunch" colSpan={4}><span className="th-group-label">Lunch</span></th>
-                            <th className="th-output" colSpan={3}><span className="th-group-label">Output</span></th>
+                            <th className="th-output" colSpan={4}><span className="th-group-label">Output</span></th>
+                            {onEdit&&<th className="th-action" rowSpan={2}>Action</th>}
                         </tr>
                         <tr className="tr-subhead">
                             <th>Employee</th><th>Date</th><th>Project</th>
                             <th>Check In</th><th>Check Out</th><th>Worked Hrs</th>
                             <th>Breaks</th><th>Break Hrs</th>
                             <th>Lunches</th><th>Lunch In</th><th>Lunch Out</th><th>Lunch Hrs</th>
-                            <th>Pages</th><th>Status</th><th>Timeline</th>
+                            <th>Pages</th><th>Status</th><th>Timeline</th><th className="th-production-hours">Total Production Hours</th>
                         </tr>
                     </thead>
                     <tbody>
                         {filtered.length === 0 ? (
                             <tr>
-                                <td colSpan={15} className="tl-empty">
+                                <td colSpan={onEdit?17:16} className="tl-empty">
                                     <div className="tl-empty-inner">
                                         <span className="tl-empty-icon">📭</span>
                                         <span>No records match the current filters.</span>
@@ -1058,10 +981,12 @@ function DailyTable({ filtered, total, summary, expandedId, toggleExpand }) {
                                             {expandedId === log.id ? "▲" : "▼"}
                                         </button>
                                     </td>
+                                    <td><span className="hrs-pill hrs-pill--production" title="Shift span less recorded breaks and lunch; falls back to net task time if no shift span is available">{log.productionHrs}</span></td>
+                                    {onEdit&&<td><button type="button" className="tl-correction-edit" title={log.userId?'Edit Time Log':'No linked user account'} aria-label={`Edit ${log.employee} time log`} disabled={!log.userId} onClick={()=>onEdit(log)}>✎</button></td>}
                                 </tr>
                                 {expandedId === log.id && (
                                     <tr className="tl-timeline-row">
-                                        <td colSpan={14}>
+                                        <td colSpan={onEdit?17:16}>
                                             <div className="tl-timeline-wrap">
                                                 <div className="tl-timeline-header">
                                                     <span className="tl-timeline-title">
@@ -1095,7 +1020,7 @@ function DailyTable({ filtered, total, summary, expandedId, toggleExpand }) {
 }
 
 // ── Aggregated Table (Weekly + Monthly) ───────────────────────────────────────
-function AggrTable({ mode, rows, total, summary, expandedId, toggleExpand, periodLogs }) {
+function AggrTable({ mode, rows, total, summary, expandedId, toggleExpand, periodLogs, onEdit }) {
     const modeLabel = mode === "weekly" ? "Work Summary" : "Monthly Work Summary";
     const emptyMsg = mode === "weekly" ? "No records for this week." : "No records for this month.";
 
@@ -1109,7 +1034,7 @@ function AggrTable({ mode, rows, total, summary, expandedId, toggleExpand, perio
                             <th className="th-shift" colSpan={3}><span className="th-group-label">{modeLabel}</span></th>
                             <th className="th-break" colSpan={2}><span className="th-group-label">Break</span></th>
                             <th className="th-lunch" colSpan={1}><span className="th-group-label">Lunch</span></th>
-                            <th className="th-output" colSpan={3}><span className="th-group-label">Output</span></th>
+                            <th className="th-output" colSpan={4}><span className="th-group-label">Output</span></th>
                         </tr>
                         <tr className="tr-subhead tr-subhead--aggr">
                             <th>Employee</th>
@@ -1123,12 +1048,13 @@ function AggrTable({ mode, rows, total, summary, expandedId, toggleExpand, perio
                             <th>Total Pages</th>
                             <th>Avg Pages/Day</th>
                             <th>Day Logs</th>
+                            <th className="th-production-hours">Total Production Hours</th>
                         </tr>
                     </thead>
                     <tbody>
                         {rows.length === 0 ? (
                             <tr>
-                                <td colSpan={11} className="tl-empty">
+                                <td colSpan={12} className="tl-empty">
                                     <div className="tl-empty-inner">
                                         <span className="tl-empty-icon">📭</span>
                                         <span>{emptyMsg}</span>
@@ -1136,7 +1062,7 @@ function AggrTable({ mode, rows, total, summary, expandedId, toggleExpand, perio
                                 </td>
                             </tr>
                         ) : rows.map((row, idx) => {
-                            const empLogs = periodLogs.filter(l => l.employee === row.employee);
+                            const empLogs = periodLogs.filter(l => (l.userId || l.id) === row.key);
                             return (
                                 <React.Fragment key={idx}>
                                     <tr className={`tl-row ${expandedId === idx ? "tl-row--expanded" : ""}`}>
@@ -1164,11 +1090,12 @@ function AggrTable({ mode, rows, total, summary, expandedId, toggleExpand, perio
                                                 {expandedId === idx ? "▲" : "▼"}
                                             </button>
                                         </td>
+                                        <td><span className="hrs-pill hrs-pill--production" title="Sum of daily net shift hours (distinct from legacy task-hour totals)">{row.productionHrs}</span></td>
                                     </tr>
                                     {expandedId === idx && (
                                         <tr className="tl-timeline-row">
-                                            <td colSpan={11}>
-                                                <DailyBreakdown logs={empLogs} employee={row.employee} />
+                                            <td colSpan={12}>
+                                                <DailyBreakdown logs={empLogs} employee={row.employee} userId={row.userId} onEdit={onEdit} />
                                             </td>
                                         </tr>
                                     )}
@@ -1184,7 +1111,7 @@ function AggrTable({ mode, rows, total, summary, expandedId, toggleExpand, perio
 }
 
 // ── Daily Breakdown ───────────────────────────────────────────────────────────
-function DailyBreakdown({ logs, employee }) {
+function DailyBreakdown({ logs, employee, userId, onEdit }) {
     const dailyLogs = groupLogsByDate(logs);
     return (
         <div className="tl-timeline-wrap tl-breakdown-wrap">
@@ -1201,6 +1128,7 @@ function DailyBreakdown({ logs, employee }) {
                             <span className={`status-badge ${STATUS_META[log.status]?.cls}`}>
                                 {STATUS_META[log.status]?.icon} {log.status}
                             </span>
+                            {onEdit&&<button type="button" className="tl-correction-edit" disabled={!userId} aria-label={`Edit ${employee} on ${log.date}`} title="Edit daily Time Log" onClick={()=>onEdit({userId,employee,date:log.date})}>✎</button>}
                         </div>
                         <div className="tl-bd-stats">
                             <div className="tl-bd-stat">
@@ -1210,6 +1138,10 @@ function DailyBreakdown({ logs, employee }) {
                             <div className="tl-bd-stat">
                                 <span className="tl-bd-stat-label">Worked</span>
                                 <span className="hrs-pill hrs-pill--worked">{log.workedHrs}</span>
+                            </div>
+                            <div className="tl-bd-stat">
+                                <span className="tl-bd-stat-label">Total Production Hours</span>
+                                <span className="hrs-pill hrs-pill--production">{log.productionHrs}</span>
                             </div>
                             <div className="tl-bd-stat">
                                 <span className="tl-bd-stat-label">Check In</span>

@@ -1103,25 +1103,26 @@
 .production-container .job-code-col { white-space: nowrap; }
 .prod-work-toggle {
   border: 0;
-  background: #6b7280;
-  color: #fff;
+  background: #EAB308;
+  color: #000;
   margin-right: 6px;
   font: inherit;
-  font-size: 0.7rem;
+  font-size: 0.55rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   vertical-align: middle;
   box-sizing: border-box;
-  width: 20px;
-  height: 16px;
+  width: 15px;
+  height: 12px;
   min-height: 0;
   line-height: 1;
   padding: 0;
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: 2px;
 }
-.prod-work-toggle:hover, .prod-work-toggle:focus-visible { background: #4b5563; color: #fff; }
+.prod-work-toggle:hover, .prod-work-toggle:focus-visible { background: #CA8A04; color: #000; }
+.prod-work-toggle:focus-visible { outline: 2px solid #A16207; outline-offset: 2px; }
 .production-table > tbody > .prod-work-detail-row > td {
   padding: 0;
   background: #f8fafc;
@@ -1436,8 +1437,13 @@
   max-height: clamp(120px, calc(100vh - 385px), 52vh);
   overflow: auto; overscroll-behavior: contain;
 }
+/* Keep the entire two-row header together, above the scrolling body and footer. */
+.production-table .prod-work-panel .prod-work-table-wrap .prod-work-table thead {
+  position: sticky; top: 0; z-index: 3; background: #f8fafc;
+}
 .production-table .prod-work-panel .prod-work-table-wrap .prod-work-table thead th {
-  position: sticky !important; top: 0; z-index: 3 !important; background: #f1f5f9;
+  position: static !important; top: auto !important; z-index: auto !important;
+  background: #f8fafc !important;
 }
 .prod-work-panel .prod-work-table .prod-work-page-input { width: 92px; min-width: 80px; }
 
@@ -1639,7 +1645,8 @@
 .prod-work-source-toolbar .prod-bulk-task-btn { background:#1e3a5f; color:#fff; border-color:#1e3a5f; }
 .prod-work-source-toolbar .prod-bulk-task-btn:hover:not(:disabled) { background:#142b49; }
 .prod-bulk-task-count { font-size:12px; font-weight:600; color:#334155; white-space:nowrap; }
-.prod-work-toggle[aria-expanded="true"] { background:#6b7280; color:#fff; }
+.prod-work-toggle[aria-expanded="true"] { background:#EAB308; color:#000; }
+.prod-work-toggle[aria-expanded="true"]:hover, .prod-work-toggle[aria-expanded="true"]:focus-visible { background:#CA8A04; }
 
 /* Work Details access: non-interactive records. */
 .prod-work-view-only td { text-align: center; }
@@ -1667,7 +1674,7 @@
 }
 /* Read-only records use the same colored, non-mutating allocation presentation. */
 .prod-work-table .prod-work-employee-display { box-sizing:border-box; height:var(--prod-record-item-height,28px); border-radius:6px; }
-.prod-work-table .prod-work-employee-display .inline-employee-input { height:100%; padding-block:0; text-align:center; }
+.prod-work-table .prod-work-employee-display .inline-employee-input { height:100%; padding-block:0; text-align:left; }
 .prod-work-table .prod-work-static-split { width:auto; min-width:96px; cursor:default; }
 .prod-work-table .prod-work-static-status { display:inline-flex; align-items:center; justify-content:center; cursor:default; }
 .prod-work-toolbar .prod-final-status > .prod-work-static-status { width:140px; flex:0 0 140px; cursor:default; }
@@ -1679,3 +1686,23 @@
   box-sizing:border-box; height:var(--prod-work-action-height); min-height:0; padding-block:0;
 }
 .production-table .prod-work-panel .prod-work-table tbody .prod-work-create-task { padding:1px; }
+
+/* Work Details only: grouped completion columns and manual reload. */
+.prod-work-source-toolbar .prod-work-refresh-btn { margin-left:auto; width:28px; height:28px; padding:0; display:inline-flex; align-items:center; justify-content:center; background:#2563eb; border-color:#2563eb; color:#fff; flex-shrink:0; }
+.prod-work-source-toolbar .prod-work-refresh-btn + .prod-manage-prefix-btn { margin-left:0; }
+.production-table .prod-work-panel .prod-work-table-wrap .prod-work-table thead tr:first-child th:not([rowspan]) { height:32px; box-sizing:border-box; padding:4px 10px; white-space:nowrap; }
+.production-table .prod-work-panel .prod-work-table-wrap .prod-work-table thead tr.prod-work-time-subhead th { white-space:nowrap; }
+
+/* Existing Task Management pencil, without a background in Work Details. */
+.prod-work-table .prod-work-task-edit, .prod-work-table .prod-work-task-edit:hover { background:transparent; border:0; box-shadow:none; }
+.prod-work-table .prod-work-task-edit:disabled { opacity:.4; cursor:not-allowed; transform:none; }
+.prod-work-table .prod-work-create-task[data-created="true"]:disabled { cursor:default; }
+
+/* Retain optional pre-task planning edits inline after removing the old row modal. */
+.prod-work-table .prod-work-isbn-edit { width:100%; min-width:90px; text-align:center; }
+.prod-work-table .prod-work-draft-selection { width:220px; min-width:180px; max-width:260px; margin-inline:auto; }
+.prod-work-table .prod-work-draft-selection .multi-select-header { min-height:28px !important; height:28px; box-sizing:border-box; padding:0 8px !important; font-size:inherit !important; }
+.prod-work-table .prod-work-draft-employee .multi-select-header { background:#eef2ff !important; border-color:#818cf8 !important; }
+.prod-work-table .prod-work-draft-process .multi-select-header { background:#ecfdf5 !important; border-color:#34d399 !important; }
+.prod-work-table .prod-work-draft-creator { width:100%; min-width:180px; text-align:left; background:#fff7ed; border-color:#fb923c; }
+.prod-work-table .prod-work-draft-date { min-width:130px; text-align:center; }

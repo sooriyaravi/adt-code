@@ -1456,3 +1456,64 @@ td.tl-empty {
         font-size: 0.76rem;
     }
 }
+/* Historical correction editor: scoped to Time Log, no live timer styles changed. */
+.tl-correction-edit { display:inline-flex; align-items:center; justify-content:center; width:28px; height:26px; color:#92400e; background:#fef3c7; border:1px solid #fcd34d; border-radius:5px; font-size:18px; cursor:pointer; }
+.tl-correction-edit:disabled,.tl-correction-modal button:disabled { opacity:.55; cursor:not-allowed; }
+.tl-correction-overlay { position:fixed; inset:0; z-index:1400; display:flex; align-items:center; justify-content:center; padding:20px; background:rgba(15,23,42,.48); box-sizing:border-box; }
+.tl-correction-modal { display:flex; flex-direction:column; width:min(820px,100%); max-height:90vh; border-radius:12px; background:#fff; box-shadow:0 18px 56px #0f172a40; color:#1e293b; overflow:hidden; font-size:14px; }
+.tl-correction-header,.tl-correction-footer { display:flex; align-items:center; gap:10px; padding:14px 20px; border-bottom:1px solid #e2e8f0; flex-shrink:0; }
+.tl-correction-header h2 { margin:0; font-size:19px; flex:1; }
+.tl-correction-header button { background:transparent; border:0; font-size:26px; cursor:pointer; color:#64748b; }
+.tl-correction-body { padding:16px 20px; overflow-y:auto; min-height:0; }
+.tl-correction-identity { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:12px; background:#f1f5f9; border-radius:6px; }
+.tl-correction-identity span { color:#475569; }
+.tl-correction-tabs { display:flex; flex-wrap:wrap; gap:6px; border-bottom:1px solid #e2e8f0; margin:16px 0; }
+.tl-correction-tabs button { background:transparent; border:0; border-bottom:2px solid transparent; padding:10px 12px; font-weight:600; color:#475569; cursor:pointer; }
+.tl-correction-tabs button.active { color:#1d4ed8; border-bottom-color:#2563eb; }
+.tl-correction-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.tl-correction-field { display:flex; flex-direction:column; gap:5px; margin:9px 0; min-width:0; font-weight:500; }
+.tl-correction-field input,.tl-correction-field textarea { width:100%; box-sizing:border-box; min-width:0; padding:9px; border:1px solid #cbd5e1; border-radius:5px; color:#1e293b; font:inherit; background:#fff; }
+.tl-correction-field input:disabled,.tl-correction-field textarea:disabled { background:#f1f5f9; }
+.tl-correction-session { margin:12px 0; border:1px solid #e2e8f0; border-radius:7px; padding:12px; }
+.tl-correction-session small { display:block; color:#64748b; margin-top:5px; overflow-wrap:anywhere; }
+.tl-correction-session-heading { display:flex; justify-content:space-between; gap:10px; align-items:center; }
+.tl-correction-break { border-top:1px solid #e2e8f0; margin-top:10px; padding-top:10px; }
+.tl-correction-total { color:#166534; padding:9px; background:#f0fdf4; border-radius:5px; }
+.tl-correction-note { color:#475569; font-size:12px; line-height:1.5; }
+.tl-correction-error { color:#b91c1c; padding:10px; border-radius:6px; background:#fef2f2; overflow-wrap:anywhere; }
+.tl-correction-confirm { display:flex; align-items:flex-start; gap:8px; font-size:12px; line-height:1.5; }
+.tl-correction-footer { border-top:1px solid #e2e8f0; border-bottom:0; justify-content:flex-end; }
+.tl-correction-footer button { padding:9px 14px; border-radius:6px; font:inherit; font-weight:600; cursor:pointer; }
+.tl-correction-cancel { background:#fff; color:#475569; border:1px solid #cbd5e1; }
+.tl-correction-save { background:#128212; color:#fff; border:1px solid #128212; }
+.tl-correction-history pre { max-height:260px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font-size:11px; background:#f8fafc; padding:8px; }
+@media(max-width:600px){.tl-correction-grid{grid-template-columns:1fr}.tl-correction-overlay{padding:8px}.tl-correction-body{padding:12px}.tl-correction-footer{flex-wrap:wrap}}
+
+
+/* Net production time and independent edit-action header. */
+.tl-table .th-production-hours {
+    background: #dcfce7;
+    color: #166534;
+    border-left: 2px solid var(--color-border);
+}
+.tl-table thead tr:first-child th.th-action {
+    background: var(--output-bg);
+    color: var(--output-text);
+    border-top: 3px solid var(--output-top);
+    border-left: 2px solid var(--color-border);
+    border-bottom: 2px solid var(--color-border);
+    vertical-align: middle;
+}
+.hrs-pill--production {
+    background: #dcfce7;
+    color: #166534;
+    border: 1px solid #bbf7d0;
+}
+
+/* Time Log numeric badges: preserve their palettes and use black value text. */
+.tl-wrapper .hrs-pill,
+.tl-wrapper .days-badge,
+.tl-wrapper .break-count,
+.tl-wrapper .pages-val {
+    color: #000000;
+}

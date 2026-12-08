@@ -58,6 +58,14 @@ public class JobController {
                 return ResponseEntity.ok(ApiResponse.success("Production tasks sent", allocation == null ? productionAllocationService.createTasks(id, recordId) : productionAllocationService.createTasksWithAllocation(id, recordId, allocation)));
         }
 
+        @PutMapping("/{id}/production/work-details/{recordId}/tasks/{taskId}")
+        @PreAuthorize("@workDetailsAccess.canManage() and (hasAnyRole('Admin','Manager','Team Leader') or hasAuthority('tasks.update'))")
+        public ResponseEntity<ApiResponse<List<ProductionWorkDetailResponse>>> updateLinkedProductionTask(
+                        @PathVariable UUID id, @PathVariable UUID recordId, @PathVariable UUID taskId,
+                        @RequestBody ProductionLinkedTaskEdit edit) {
+                return ResponseEntity.ok(ApiResponse.success("Linked task updated",productionAllocationService.updateLinkedTask(id,recordId,taskId,edit)));
+        }
+
         @DeleteMapping("/{id}/production/work-details/{recordId}/pending")
         @PreAuthorize("@workDetailsAccess.canManage()")
         public ResponseEntity<ApiResponse<List<ProductionWorkDetailResponse>>> discardPendingProductionTasks(

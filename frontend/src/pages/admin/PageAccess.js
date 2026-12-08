@@ -26,6 +26,7 @@ const ALL_PAGES = [
   { name: 'HOURLY GRAPH', icon: '📝', permCode: 'hourly_graph.view' },
   { name: 'ACTIVITY LOG', icon: '💻', permCode: 'activity_logs.view' },
   { name: 'TIME LOG', icon: '⏱️', permCode: 'timelogs.view_all' },
+  { name: 'TIME LOG - EDIT', icon: '✏️', permCode: 'timelogs.update' },
   { name: 'INVOICE', icon: '💰', permCode: 'invoices.view' },
   { name: 'CHAT MONITOR', icon: '💬', permCode: 'chat_monitor.view' },
   { name: 'CONTACT INQUIRY', icon: '📬', permCode: 'contact_inquiries.view' },

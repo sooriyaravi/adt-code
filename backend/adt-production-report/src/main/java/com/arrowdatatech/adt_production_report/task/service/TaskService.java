@@ -220,6 +220,12 @@ public class TaskService {
     // ─────────────────────────────────────────────
     @Transactional
     public TaskResponse updateTask(UUID id, CreateTaskRequest request) {
+        return updateTask(id, request, false);
+    }
+
+    /** Work Details links address assignment IDs; retain them when an employee is unchanged. */
+    @Transactional
+    public TaskResponse updateTask(UUID id, CreateTaskRequest request, boolean preserveAssignmentIds) {
 
         taskRepository.lockActiveTask(id).orElseThrow(() -> new ResourceNotFoundException("Task", "id", id));
         Task task = taskRepository.findById(id)
@@ -311,7 +317,7 @@ public class TaskService {
         }
 
         if (request.getEmployeeAssignments() != null) {
-            boolean preserveDetails = taskEmployeeRepository.hasProductionGroupMembers(id)
+            boolean preserveDetails = preserveAssignmentIds || taskEmployeeRepository.hasProductionGroupMembers(id)
                     || previous.stream().anyMatch(a -> a.getCompletedPageRange() != null
                     || a.getCompletedDate() != null || a.getProductionRemarks() != null
                     || a.getProductionIsbn() != null || a.getProductionPdfName() != null);

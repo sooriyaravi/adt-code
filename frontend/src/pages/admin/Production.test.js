@@ -3,7 +3,7 @@ import { reconcileWorkSuffixes } from "./Production";
 import { bulkTaskRowIssue, workTaskAllocation, workTaskOptions, runBulkWorkTasks } from './Production';
 import { workTimestampDisplay } from './Production';
 import { productionPaginationItems } from './Production';
-import { rowSaveState, workStatusOptions, defaultWorkStatus, toolbarSplitChoice } from './Production';
+import { rowSaveState, workStatusOptions, workDisplayStatus, defaultWorkStatus, toolbarSplitChoice } from './Production';
 import { cleanArticleDefault, articleParts, articleBase, articleInputBase, articleName, nextArticleSplit, articleDuplicate, changeArticleBase, splitShortcut } from "./Production";
 import { normalizePdfName, pdfNameOnlyChange } from './Production';
 import { workQcEmployees, workSelection, workTaskAction, workTaskIconState, workTaskUpdateBlocked } from './Production';
@@ -309,10 +309,12 @@ test('inline status options have Pending first and no blank choice',()=>{
     expect(allocationDraft({status}).status).toBe('Pending');
   }
 });
-test('mixed and legacy statuses remain visible without becoming selectable values',()=>{
-  expect(workStatusOptions('Mixed')[0]).toEqual(['Mixed','Mixed statuses',true]);
-  expect(workStatusOptions('Archived')[0]).toEqual(['Archived','Archived',true]);
-  expect(workStatusOptions('Mixed').slice(1)).toEqual(workStatusOptions('Pending'));
+test('mixed and legacy statuses display only the three labels without mutating stored statuses',()=>{
+  expect(workStatusOptions('Mixed')).toEqual(workStatusOptions('Pending'));
+  expect(workDisplayStatus('Mixed')).toBe('In Progress');
+  expect(workDisplayStatus('Archived')).toBe('In Progress');
+  expect(workDisplayStatus('Completed')).toBe('Completed');
+  expect(workDisplayStatus('Pending')).toBe('Pending');
   for(const status of ['Pending','In Progress','Completed','Mixed','Archived']) {
     expect(allocationDraft({status}).status).toBe(status);
   }
@@ -430,7 +432,7 @@ test('unprefixed filenames and exact suffix-like base text are preserved',()=>{
   expect(articleBase({chapterArticleBatch:'FM',pdfName:'FM_Book-7'})).toBe('Book-7');
 });
 
-import { sourceRow, sourceSplitLabel, sourceArticleName, classifyWorkRow, sameWorkSource, workPageLimit, parseSourceImport, sourceCoverage, taskAllocationIssue } from './Production';
+import { sourceRow, sourceSplitLabel, sourceArticleName, classifyWorkRow, sameWorkSource, workPageLimit, parseSourceImport, prepareWorkBoundaries, sourceCoverage, taskAllocationIssue } from './Production';
 const sourceA={id:'source-a',filename:'Book',pageCount:600};
 const sourceB={id:'source-b',filename:'Chapter01',pageCount:80};
 test('registered single PDF creates an instant unassigned split with the correct source identity',()=>{
@@ -903,14 +905,13 @@ test('task publication keeps the existing 200-character database limit without t
 });
 
 
-test('Work Details timestamps use IST, include seconds and keep the assigned calendar date', () => {
-  expect(workTimestampDisplay('2026-12-07','2026-12-07T05:01:24Z')).toEqual({date:'07-Dec-2026',time:'10:31:24'});
+test('Work Details shows assigned date only and completion timestamps in IST with seconds', () => {
+  expect(workTimestampDisplay('2026-12-07','2026-12-07T05:01:24Z')).toEqual({date:'07-Dec-2026',time:''});
   expect(workTimestampDisplay(null,'2026-12-06T20:12:35Z',true)).toEqual({date:'07-Dec-2026',time:'01:42:35'});
-  expect(workTimestampDisplay('2026-09-07','2026-09-08T05:01:24Z')).toEqual({date:'07-Sep-2026',time:'10:31:24'});
+  expect(workTimestampDisplay('2026-09-07','2026-09-08T05:01:24Z')).toEqual({date:'07-Sep-2026',time:''});
 });
 test('Work Details never invents a historical timestamp', () => {
   expect(workTimestampDisplay('2026-12-07',null)).toEqual({date:'07-Dec-2026',time:''});
-  expect(workTimestampDisplay('2026-12-07',null,true)).toEqual({date:'07-Dec-2026',time:''});
   expect(workTimestampDisplay(null,null,true)).toEqual({date:'',time:''});
   expect(workTimestampDisplay(null,'invalid',true)).toEqual({date:'',time:''});
 });
@@ -1014,4 +1015,28 @@ test('a partially filled blank record can be saved while task allocation stays s
   expect(optionalWorkIssue(row,200)).toBe('');
   expect(workRangePayload(row,200)).toEqual({startPage:12,endPage:null});
   expect(bulkTaskRowIssue(row,200)).toBe('Select File Split and enter Start and End Page.');
+});
+
+
+import {workAddSplitChoice} from './Production';
+test('plus remains available for imported BDM files without a suffix',()=>{
+ const row=initialBulkSplit(sourceRow(sourceA,'a',[],null,true),[],'BDM','',rangeCatalog);
+ const choice=workAddSplitChoice(row,rangePrefixes,rangeCatalog);
+ expect(choice).toEqual(suffixChoice(rangeCatalog[0]));
+ const added=sourceRow(sourceA,'b',[row],choice);
+ expect(added).toMatchObject({sourceFileId:row.sourceFileId,importedFile:false,startPage:'',endPage:'',chapterArticleBatch:'BDM-chap'});
+ expect(row.endPage).toBe(String(sourceA.pageCount));
+});
+test('unclassified imported files can add a blank section without an inactive split',()=>{
+ const row=sourceRow(sourceA,'a',[],null,true);
+ expect(workAddSplitChoice(row,rangePrefixes,rangeCatalog)).toBeNull();
+ expect(workAddSplitChoice({...row,chapterArticleBatch:'BDM'},rangePrefixes,[])).toBeNull();
+ expect(workAddSplitChoice({...row,chapterArticleBatch:'OLD'},rangePrefixes,rangeCatalog)).toBeNull();
+ expect(workAddSplitChoice({...row,chapterArticleBatch:'BDM-chap'},rangePrefixes,[{...rangeCatalog[0],active:false}])).toBeNull();
+ expect(workAddSplitChoice({...row,importedFile:false},rangePrefixes,rangeCatalog)).toBeUndefined();
+});
+test('classified imported and ordinary sections reuse the existing active split shortcut',()=>{
+ const row=sourceRow(sourceA,'a',[],{prefix:'BDM',kind:'chap'});
+ for(const importedFile of [true,false])expect(workAddSplitChoice({...row,importedFile},rangePrefixes,rangeCatalog)).toMatchObject({prefix:'BDM',kind:'chap'});
+ expect(workAddSplitChoice({...row,chapterArticleBatch:'BDM'},rangePrefixes,rangeCatalog)).toBeUndefined();
 });

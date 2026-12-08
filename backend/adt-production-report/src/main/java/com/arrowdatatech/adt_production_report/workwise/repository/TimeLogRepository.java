@@ -18,6 +18,15 @@ public interface TimeLogRepository extends JpaRepository<TimeLog, UUID> {
 
     boolean existsByTaskIdAndUserId(UUID taskId, UUID userId);
 
+    // Read-only projection for Production; no timer or assignment mutations.
+    @Query("""
+            SELECT t.task.id, t.user.id, t.startTime, t.endTime, t.markTaskCompleted, t.status
+            FROM TimeLog t LEFT JOIN t.job j
+            WHERE t.task.id IN :taskIds AND (j.id IS NULL OR j.id = :jobId)
+            """)
+    List<Object[]> findProductionSessionTimes(@Param("taskIds") java.util.Collection<UUID> taskIds,
+                                              @Param("jobId") UUID jobId);
+
     boolean existsByTaskIdAndUserIdAndStatusIn(UUID taskId, UUID userId, List<String> statuses);
 
     Optional<TimeLog> findByUserIdAndStatus(UUID userId, String status);

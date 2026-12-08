@@ -6,7 +6,8 @@ import { createPortal } from 'react-dom';
 import { apiCall, getCurrentUser } from '../../utils/api';
 import productionIcon from '../../img/production.png';
 import workTaskImage from '../../img/work-task-pencil.png';
-import {TaskModal} from './TaskManagement';
+import {TaskModal,mapTask} from './TaskManagement';
+import {linkedTaskChoices,canEditProductionLinkedTask,linkedTaskEditPayload,linkedTaskSharedChanges} from '../../utils/productionLinkedTask';
 import MultiSelectDropdown from '../../components/MultiSelectDropdown';
 import {pageLabelOptions,workPagePair} from '../../utils/productionPageLabels';
 import {parseSourceImport,parseSingleSource,readSelectedPdfs,sourceImportEntry,validateSourceEntries} from '../../utils/productionSourceImport';
@@ -284,14 +285,11 @@ export const alignProductionRow = (wrapper, row, spacer, smooth) => {
   wrapper.scrollTo({ top, behavior: smooth && !reduceMotion ? 'smooth' : 'instant' });
 };
 
-const workStatusClass = (status) => {
-  const value = (status || '').toLowerCase().replace(/\s/g, '');
-  if (['finish', 'completed', 'uploaded'].includes(value)) return 'completed';
-  if (['wip', 'inprogress', 'rtu'].includes(value)) return 'inprogress';
-  if (['hold', 'onhold', 'query', 'cancelled'].includes(value)) return 'cancelled';
-  if (value === 'archived') return 'archived';
-  return 'pending';
+export const workDisplayStatus = status => {
+  const value=String(status??'').trim().toLowerCase();
+  return value==='completed'||value==='finish'?'Completed':!value||value==='pending'?'Pending':'In Progress';
 };
+const workStatusClass = status => ({Completed:'completed','In Progress':'inprogress',Pending:'pending'})[workDisplayStatus(status)];
 
 export const workSelection = (ids,id) => [...new Set((Array.isArray(ids)?ids:id?[id]:[]).filter(Boolean).map(String))];
 // Same QC/VALID classification as JobService.isQcProductionProcess.
@@ -321,9 +319,8 @@ const workDateTimeParts = value => {
 export const workTimestampDisplay = (assignedDate, timestamp, completion=false) => {
   const parts=workDateTimeParts(timestamp);
   const match=typeof assignedDate==='string' && /^(\d{4})-(\d{2})-(\d{2})$/.exec(assignedDate);
-  const savedDate=match?`${match[3]}-${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][Number(match[2])-1]}-${match[1]}`:null;
-  const date=completion?parts?.date||savedDate:savedDate;
-  return {date:date||'',time:date&&parts?parts.time:''};
+  const date=completion?parts?.date:match?`${match[3]}-${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][Number(match[2])-1]}-${match[1]}`:null;
+  return {date:date||'',time:completion&&date&&parts?parts.time:''};
 };
 const WorkTimestamp = ({date, timestamp, completion=false}) => {
   const value=workTimestampDisplay(date,timestamp,completion);
@@ -398,6 +395,23 @@ export const recordSuffix = (catalog,label,selectedBdmSuffix='ch') => {
   if(shortcut.prefix==='FM'&&!shortcut.kind)return {...shortcut,numbering:'repeat',active:true};
   const option=catalog.find(x=>x.category===shortcut.prefix&&suffixKind(x)===shortcut.kind);
   return option?{...suffixChoice(option),active:option.active&&!option.deleted}:{...shortcut,active:true};
+};
+// Undefined means the ordinary split shortcut is unavailable. Null means add an
+// unclassified section of the same imported source, with no inherited page range.
+export const workAddSplitChoice = (row,prefixes,catalog) => {
+  const {category,kind}=splitCheckboxState(row.chapterArticleBatch);
+  const active=activeSplitPrefixes(prefixes).some(x=>x.code===category);
+  const shortcut=recordSuffix(catalog,row.chapterArticleBatch,'chap');
+  if(row.importedFile&&row.sourceFileId){
+    if(!active||!row.chapterArticleBatch)return null;
+    if(category==='BDM'&&!kind){
+      const options=visibleSplitSuffixes(catalog,category);
+      const option=options.find(x=>x.code==='chap')||options.find(x=>x.code==='ch')||options[0];
+      return option?suffixChoice(option):null;
+    }
+    return shortcut.active===false?null:shortcut;
+  }
+  return active&&row.chapterArticleBatch&&shortcut.active!==false&&(category!=='BDM'||kind)?shortcut:undefined;
 };
 export const toolbarSplitChoice = (prefix, selectedBdmSuffix = 'ch') => ({
   prefix, kind: prefix==='BDM' ? (WORK_SUFFIX_OPTIONS.some(([kind])=>kind===selectedBdmSuffix)?selectedBdmSuffix:'ch') : ''
@@ -745,7 +759,7 @@ export const optionalWorkIssue = (r,total) => {
 };
 export const workTaskAction = row => row.pendingTaskChanges ? 'Update Tasks' : row.taskCreated ? 'Task Created' : 'Create Task';
 // Creation state is independent of unpublished edits and comes from the saved backend row.
-export const workTaskIconState = row => ({created:!!row.taskCreated, label:row.taskCreated?'Task created — view Work Details':'Create Task'});
+export const workTaskIconState = row => ({created:!!row.taskCreated, label:row.taskCreated?'Task created':'Create Task'});
 const WorkTaskIcon = () => <img className="prod-work-task-image" src={workTaskImage} alt="" aria-hidden="true" draggable={false}/>;
 // Local editing/removal is independent of publication to executable tasks.
 export const workTaskUpdateBlocked = row => !!(row.multiJob || row.groupConflict || row.pendingTaskConflict || (row.pendingTaskChanges && row.taskUpdateProtected && !row.pendingTaskStatusOnly));
@@ -773,10 +787,14 @@ const ProductionRowSave = ({isSaving,isSuccess,isModified,busy=false,onSave,labe
   if(state==='saved') return <span className="save-success-icon" title="Saved Successfully" role="status" aria-label="Saved Successfully">✅</span>;
   return <button type="button" className="btn-save-row" disabled={state!=='ready'} onClick={onSave} title={label} aria-label={label}>💾 {buttonText}</button>;
 };
-export const workStatusOptions = status => [
-  ...(String(status ?? '').trim()&&!WORK_STATUS_OPTIONS.some(([value])=>value===status)?[[status,status==='Mixed'?'Mixed statuses':status,true]]:[]),
-  ...WORK_STATUS_OPTIONS.map(([value,label])=>[value,label,false])
-];
+export const workStatusOptions = () => WORK_STATUS_OPTIONS.map(([value,label])=>[value,label,false]);
+const WorkStatusChoices = ({status}) => {
+  const stored=defaultWorkStatus(status);
+  const options=workStatusOptions();
+  // Preserve a legacy/Mixed value until the user explicitly chooses a new status.
+  // The hidden selected option displays its mapped label but never appears in the menu.
+  return <>{!options.some(([value])=>value===stored)&&<option value={stored} hidden disabled>{options.find(([value])=>value===workDisplayStatus(stored))?.[1]}</option>}{options.map(([value,label])=><option key={value} value={value}>{label}</option>)}</>;
+};
 
 // Source metadata is the physical PDF count, not a printed page-label range.
 export const knownWorkSourcePages = row => {
@@ -817,52 +835,6 @@ const ArticleNameCell = ({row,disabled,onChange}) => {
   const base=row.sourceFileId?row.pdfName:articleBase(row), parts=row.sourceFileId?null:articleParts(row.chapterArticleBatch);
   if(!editing) return <button type="button" className="prod-article-name-display" disabled={disabled} title={row.sourceFileId?"Edit File/Article":"Edit base filename"} onClick={()=>{setValue(base);setEditing(true);}}>{row.pdfName||'—'}</button>;
   return <div className="prod-article-cell">{parts&&<span>{parts.prefix}_</span>}<input className="inline-select prod-article-base" autoFocus aria-label="File/Article base filename" disabled={disabled} placeholder="Enter filename" value={value} maxLength={255} style={{width:`${Math.max(7,Math.min(40,value.length+1))}ch`}} onChange={e=>{setValue(e.target.value);onChange(e.target.value);}} onBlur={()=>setEditing(false)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur();}}}/>{parts?.suffix&&<span>-{displaySuffix(parts.suffix)}</span>}</div>;
-};
-
-const WorkDetailsModal = ({ draft, job, employees, processes, saving, error, update, close, save, applyToRow, allocate=false }) => {
-  const modalRef=React.useRef(null);
-  const [articleInput,setArticleInput]=useState(()=>draft.pdfName||'');
-  // While typing, parse against the displayed name rather than the changing generated suffix.
-  const articleInputLabel=React.useRef(draft.chapterArticleBatch);
-  useEffect(()=>{
-    const previous=document.activeElement;
-    modalRef.current?.focus();
-    return ()=>previous?.focus();
-  },[]);
-  const empIds=workSelection(draft.employeeIds,draft.employeeId), procIds=workSelection(draft.processIds,draft.processId);
-  const empLabels={...(draft.employeeNames||{}),...Object.fromEntries(employees.map(u=>[String(u.id),u.fullName||u.userCode]))};
-  const procLabels={...(draft.processNames||{}),...Object.fromEntries(processes.map(p=>[String(p.id),p.name]))};
-  if(draft.employeeId&&draft.employeeName)empLabels[draft.employeeId]=draft.employeeName;
-  if(draft.processId&&draft.processName)procLabels[draft.processId]=draft.processName;
-  empIds.forEach(id=>{if(!empLabels[id])empLabels[id]='Existing employee';}); procIds.forEach(id=>{if(!procLabels[id])procLabels[id]='Existing process';});
-  const employeeOptions=(id,name)=> <><option value="">Select Employee</option>{id&&!employees.some(u=>String(u.id)===String(id))&&<option value={id}>{name||'Existing employee'}</option>}{employees.map(u=><option key={u.id} value={u.id}>{u.fullName||u.userCode}</option>)}</>;
-  return createPortal(<div className="modal-overlay prod-work-modal-overlay">
-    <div className="tm-modal prod-work-modal" role="dialog" aria-modal="true" aria-labelledby="prod-work-modal-title" ref={modalRef} tabIndex={-1} onKeyDown={e=>{
-      if(e.key==='Escape'&&!saving){e.preventDefault();close();}
-      if(e.key==='Tab') {const focusable=[...e.currentTarget.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),[role="button"][tabindex="0"]')]; if(!focusable.length)return;const first=focusable[0],last=focusable[focusable.length-1];if(e.shiftKey&&(document.activeElement===first||document.activeElement===e.currentTarget)){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}
-    }}>
-      <div className="tm-modal-header"><div className="tm-modal-header-left"><span>✅</span><h2 id="prod-work-modal-title" className="tm-modal-title">{allocate?'Create Task — Work Details':draft.assignmentId?'Edit Work Details':'Add Work Details'}</h2></div><button type="button" className="tm-modal-close" aria-label="Close" disabled={saving} onClick={close}>✕</button></div>
-      <div className="tm-modal-body">
-        <label><span className="tm-field-label">File Split</span><input className="tm-form-input prod-work-readonly" value={splitCategory(draft.chapterArticleBatch)} readOnly /></label>
-        <label><span className="tm-field-label">ISBN</span><input className="tm-form-input" value={draft.isbn||''} maxLength={100} disabled={saving||allocate} onChange={e=>update('isbn',e.target.value)}/></label>
-        <label><span className="tm-field-label">File/Article</span><input className="tm-form-input" value={articleInput} placeholder="Enter filename without extension" maxLength={255} disabled={saving||allocate} onChange={e=>{setArticleInput(e.target.value);update(draft.sourceFileId?'pdfName':'articleBase',draft.sourceFileId?normalizePdfName(e.target.value):articleInputBase(articleInputLabel.current,e.target.value));}} onBlur={()=>{articleInputLabel.current=draft.chapterArticleBatch;setArticleInput(draft.pdfName||'');}}/></label>
-        <div className="tm-two-col">
-          <label><span className="tm-field-label">Start Page</span><input className="tm-form-input" type="text" maxLength={48} value={draft.startPage||''} disabled={saving||allocate} onChange={e=>update('startPage',e.target.value)}/></label>
-          <label><span className="tm-field-label">End Page</span><input className="tm-form-input" type="text" maxLength={48} value={draft.endPage||''} disabled={saving||allocate} onChange={e=>update('endPage',e.target.value)}/></label>
-        </div>
-        <label><span className="tm-field-label">Total Pages</span><input className="tm-form-input prod-work-readonly" value={workTotalPages(draft,job.pageCount)??''} readOnly /></label>
-        <div className="tm-two-col">
-          <div className="prod-work-multi"><span className="tm-field-label">Employee Assigned</span><MultiSelectDropdown className="prod-work-multi-dropdown" options={[...new Set([...employees.map(u=>String(u.id)),...empIds])]} value={empIds} optionLabels={empLabels} placeholder="Select Employees" disabled={saving} selectAll onChange={v=>update('employeeIds',v)}/></div>
-          <div className="prod-work-multi"><span className="tm-field-label">Process</span><MultiSelectDropdown className="prod-work-multi-dropdown" options={[...new Set([...processes.map(p=>String(p.id)),...procIds])]} value={procIds} optionLabels={procLabels} placeholder="Select Processes" disabled={saving} selectAll onChange={v=>update('processIds',v)}/></div>
-          <label><span className="tm-field-label">Task Creator</span><select className="tm-form-select" value={draft.taskCreatorId||''} disabled={saving} onChange={e=>update('taskCreatorId',e.target.value)}>{employeeOptions(draft.taskCreatorId,draft.taskCreatorName)}</select></label>
-          <label><span className="tm-field-label">Status</span><select className="tm-form-select" value={defaultWorkStatus(draft.status)} disabled={saving} onChange={e=>update('status',e.target.value)}>{workStatusOptions(draft.status).map(([value,label,unavailable])=><option key={value} value={value} disabled={unavailable}>{label}</option>)}</select></label>
-          <label><span className="tm-field-label">Assign Date</span><input className="tm-form-input" type="date" value={draft.assignedDate||''} disabled={saving} onChange={e=>update('assignedDate',e.target.value)}/></label>
-          <label><span className="tm-field-label">Due Date</span><input className="tm-form-input" type="date" min={draft.assignedDate||undefined} value={draft.dueDate||''} disabled={saving} onChange={e=>update('dueDate',e.target.value)}/></label>
-        </div>
-        {error&&<div className="tm-form-error" role="alert">{error}</div>}
-      </div>
-      <div className="tm-modal-footer"><button type="button" className="btn-cancel" disabled={saving} onClick={close}>Cancel</button>{!allocate&&<button type="button" className="btn-cancel" disabled={saving} onClick={applyToRow}>Apply to Row</button>}<button type="button" className="btn-create-task" disabled={saving} onClick={save}>{saving?'Saving...':allocate?'Create Task':'Save'}</button></div>
-    </div></div>,document.body);
 };
 
 const WorkDetailsDeleteModal = ({ row, saving, error, onClose, onDelete, sourceFile=false }) => {
@@ -1150,6 +1122,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [retry, setRetry] = useState(0);
+  const loadedJobRef=React.useRef(null);
   const [modal, setModal] = useState(null);
   const [bulkTaskMode,setBulkTaskMode]=useState(false);
   const [bulkTaskKeys,setBulkTaskKeys]=useState([]);
@@ -1227,6 +1200,12 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
   const normalizeRows = data => (data || []).map(r => ({...allocationDraft(r), assignedDate: r.assignedDate || ''}));
   const dirty = r => !original[r.key] || JSON.stringify(r) !== JSON.stringify(original[r.key]);
   const changes = rows.filter(dirty);
+  const refreshDetails=()=>{
+    if(loading||saving||inFlight.current||modal||sourceModal||managePrefix||manageSuffix||rangeOpen||deleteAllOpen||deleteRow||sourceDelete||reportOpen)return;
+    if((changes.length||finalDirty)&&!window.confirm('Discard unsaved Work Details changes and refresh?'))return;
+    setRetry(n=>n+1);
+  };
+  const refreshIcon=<button type="button" className="prod-bulk-edit-btn prod-work-refresh-btn" title="Refresh Work Details" aria-label="Refresh Work Details" disabled={loading||saving||!ready} onClick={refreshDetails}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button>;
   const eligibleBulkRows=rows.filter(r=>!bulkTaskRowIssue(r,job.pageCount));
   const selectedBulkRows=eligibleBulkRows.filter(r=>bulkTaskKeys.includes(r.key));
   const bulkTaskBusy=saving||!ready||changes.length>0;
@@ -1254,9 +1233,13 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
           drafts.sort((a,b)=>a.sourceFileId&&b.sourceFileId?((sourceOrder.get(a.sourceFileId)??Infinity)-(sourceOrder.get(b.sourceFileId)??Infinity)||(drafts.some(r=>r.sourceFileId===a.sourceFileId&&r.startPage&&!plainPage(r.startPage))?0:pageOrder(a,b))||0):a.sourceFileId?1:b.sourceFileId?-1:0);
         }
         setDefaultPdfName(cleanArticleDefault(defaults?.pdfName));
-        setSuffixCatalog(suffixList||[]);setPrefixes(prefixList||[]);setSources(sourceList||[]);setSourceId((sourceList||[]).at(-1)?.id||'');
+        setSuffixCatalog(suffixList||[]);setPrefixes(prefixList||[]);setSources(sourceList||[]);
+        const sameJob=loadedJobRef.current===job.id;
+        setSourceId(old=>sameJob&&(sourceList||[]).some(f=>f.id===old)?old:(sourceList||[]).at(-1)?.id||'');
+        loadedJobRef.current=job.id;
         if (drafts.some(r=>!r.assignmentId)) throw new Error('Work details are missing assignment identifiers. Restart the updated backend and reload.');
         setRows(drafts); setOriginal(Object.fromEntries(drafts.map(r=>[r.key,r])));
+        setFinalStatus(sameJob?savedFinalStatus:job.qcStatus||'PENDING');setSuccessRows({});setSaveAllSuccess(false);
         setProcesses((p || []).filter(x=>x.isActive !== false)); setEmployees((e || []).filter(u=>u.isActive !== false)); setCanManage(allowed); setReady(true);
       })
       .catch(err => { if (current) setError(err.message); })
@@ -1294,8 +1277,8 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
     setRows(prev=>{
       const prior=prev.find(r=>r.key===afterKey);
       const source=sources.find(f=>f.id===(prior?prior.sourceFileId:sourceId));
-      if(!source)return insertWorkSplit(prev,type,key,job.pageCount,afterKey,'',defaultPdfName,suffixProtected);
-      const row=sourceRow(source,key,prev,type);
+      if(!source)return type?insertWorkSplit(prev,type,key,job.pageCount,afterKey,'',defaultPdfName,suffixProtected):prev;
+      const row=type?sourceRow(source,key,prev,type):{...sourceRow(source,key,prev,null,false),pdfName:''};
       const i=afterKey==null?prev.length:prev.findIndex(r=>r.key===afterKey)+1;
       return reconcileWorkSuffixes(prev,[...prev.slice(0,i),row,...prev.slice(i)],suffixProtected);
     });
@@ -1415,15 +1398,52 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
     } catch(err) {setError(err.message||'Could not send task to Task Management.');if(taskOptions)throw err;return false;}
     finally {inFlight.current=false;setSaving(false);}
   };
-  const openTaskForm=async (row,bulkRows=null)=>{
-    if(inFlight.current)return;
+  const openTaskForm=async (row,bulkRows=null,edit=false)=>{
+    if(inFlight.current||!canManage||!ready||changes.length||!!row.taskCreated!==edit||(edit&&(!canEditProductionLinkedTask(getCurrentUser())||!row.assignmentId)))return;
     setError('');inFlight.current=true;dirtyRef.current='saving';setSaving(true);
-    try{const [projects,clients,workflows]=await Promise.all([apiCall('/projects'),apiCall('/clients'),apiCall('/projects/workflows')]);setTaskLookups({projects,clients,workflows});setModal({row,allocate:true,bulkRows});}
-    catch(e){setError(e.message||'Could not load Add Task.');}finally{inFlight.current=false;setSaving(false);}
+    try{
+      const [projects,clients,workflows,taskEmployees,taskProcesses]=await Promise.all([apiCall('/projects'),apiCall('/clients'),apiCall('/projects/workflows'),edit?apiCall('/users'):Promise.resolve(employees),edit?apiCall('/processes'):Promise.resolve(processes)]);
+      setTaskLookups({projects,clients,workflows,employees:taskEmployees,processes:taskProcesses});
+      if(edit){
+        const choices=linkedTaskChoices(row);
+        if(!choices.length)throw new Error('No linked task ID is available. Refresh Work Details and ensure the updated backend is running.');
+        if(choices.length>1){setModal({row,allocate:true,linkedChoices:choices});return;}
+        const task=await apiCall(`/tasks/${choices[0].id}`);
+        if(!task||task.id!==choices[0].id)throw new Error('The linked task is no longer available. Refresh Work Details.');
+        setModal({row,allocate:true,linkedTask:mapTask(task),linkedChoices:choices});
+      }else setModal({row,allocate:true,bulkRows});
+    }
+    catch(e){setError(e.message||'Could not load task form.');}finally{inFlight.current=false;setSaving(false);}
+  };
+  const chooseLinkedTask=async taskId=>{
+    if(inFlight.current||!modal?.linkedChoices?.some(t=>t.id===taskId)||taskId===modal.linkedTask?.id)return;
+    if(modal.linkedTask&&!window.confirm('Switch linked task? Unsaved edits in this form will be discarded.'))return;
+    inFlight.current=true;setSaving(true);setError('');
+    try{
+      const task=await apiCall(`/tasks/${taskId}`);
+      if(!task||task.id!==taskId)throw new Error('The linked task is no longer available.');
+      setModal(old=>({...old,linkedTask:mapTask(task)}));
+    }catch(e){setError(e.message||'Could not load linked task.');window.alert(e.message||'Could not load linked task.');}
+    finally{inFlight.current=false;setSaving(false);}
+  };
+  const saveLinkedTask=async (form,existingId)=>{
+    if(!canManage||!canEditProductionLinkedTask(getCurrentUser())||inFlight.current||!ready||changes.length||!modal?.linkedTask||existingId!==modal.linkedTask.id||!modal.linkedChoices.some(t=>t.id===existingId))throw new Error('Reload Work Details before updating the linked task.');
+    const sharedChanges=modal.row.grouped&&modal.linkedChoices.length>1&&linkedTaskSharedChanges(form,modal.linkedTask);
+    if(sharedChanges&&!window.confirm('These allocation fields are shared by the linked tasks in this Work Details record. Apply the changes to all of those tasks?'))throw new Error('Update cancelled. No changes were saved.');
+    inFlight.current=true;dirtyRef.current='saving';setSaving(true);setError('');setMessage('');
+    try{
+      const result=await apiCall(`/jobs/${job.id}/production/work-details/${modal.row.assignmentId}/tasks/${existingId}`,'PUT',linkedTaskEditPayload(form,sharedChanges));
+      if(!Array.isArray(result))throw new Error('Update response could not be verified. Refresh Work Details before retrying.');
+      const fresh=normalizeRows(result),byKey=new Map(fresh.map(r=>[r.key,r]));
+      const next=rows.flatMap(r=>byKey.has(r.key)?[byKey.get(r.key)]:[]);
+      const shown=new Set(next.map(r=>r.key));fresh.forEach(r=>{if(!shown.has(r.key))next.push(r);});
+      setRows(next);setOriginal(Object.fromEntries(fresh.map(r=>[r.key,r])));dirtyRef.current=!!finalDirty;setMessage('Existing linked task updated successfully.');setModal(null);onSaved(job.id,job.jobIdCode);
+    }catch(e){setError(e.message||'Could not update linked task.');throw e;}
+    finally{inFlight.current=false;setSaving(false);}
   };
   const saveOriginalTask=async form=>{
     const row=modal.row;
-    if(row.taskCreated)throw new Error('Task already created. Use Task Management to edit linked tasks.');
+    if(row.taskCreated)throw new Error('Task already created. Use the Edit Task pencil.');
     const next=workTaskAllocation(row,form);
     const problem=taskAllocationIssue(next,job.pageCount);if(problem)throw new Error(problem);
     const ok=await sendTask(row,false,next,workTaskOptions(form));if(!ok)throw new Error('Task was not created. Reload Work Details and try again.');
@@ -1500,21 +1520,6 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
       }
     } finally {setSavingAll(false);}
   };
-  const saveModal = async () => {
-    if(!modal)return;
-    if(modal.allocate){const problem=taskAllocationIssue(modal.row,job.pageCount);if(problem){setError(problem);return;}await sendTask(modal.row,false,modal.row);return;}
-    if(await saveRecord(modal.row,modal.isNew,modal.afterKey))setModal(null);
-  };
-  const applyModalToRow = () => {
-    if(!modal||inFlight.current) return;
-    const row={...modal.row,pdfName:normalizePdfName(modal.row.pdfName)};
-    let candidate=rows.map(r=>r.key===row.key?row:r);
-    if(modal.isNew){const i=modal.afterKey==null?candidate.length:candidate.findIndex(r=>r.key===modal.afterKey)+1;candidate.splice(i,0,row);}
-    candidate=reconcileWorkSuffixes(rows,candidate,suffixProtected);
-    const problem=articleDuplicate(candidate.find(r=>r.key===row.key)||row,candidate)?`${row.pdfName}: File/Article already exists in this book.`:issue(row);
-    if(problem){setError(problem);return;}
-    clearRowSuccess(row.key);setRows(row.startPage!==original[row.key]?.startPage?commitWorkStart(candidate,row.key,job.pageCount,locked):candidate);setModal(null);setError('');setMessage('Applied to row. Click its Save button to store the changes.');
-  };
   const remove = r => {
     if (inFlight.current || !ready) return;
     setError(''); setDeleteRow(r);
@@ -1562,15 +1567,16 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
     {loading?<div className="prod-work-state" role="status"><span className="row-spinner"/> Loading work details...</div>:!canManage?<>
       {error&&<div className="prod-work-state" role="alert"><span className="error-text">{error}</span><button type="button" className="btn-retry" onClick={()=>setRetry(n=>n+1)}>Try Again</button></div>}
       {ready&&<>
-        <div className="prod-work-table-wrap" ref={recordAreaRef}><table className="prod-work-table prod-work-view-only" aria-label="Work Details (read only)"><thead><tr>{['S.No','File Split','ISBN','File/Article','Start Page','End Page','Total Pages','Employee Assigned','Process','QC / VALID Employee','Task Creator','Assigned Date','Due Date','COMPLETED DATE / TIME','Status'].map(h=><th key={h}>{h}</th>)}</tr></thead>
-        <tbody>{!rows.length&&<tr><td colSpan={15}>No Work Details records.</td></tr>}{rows.map((r,i)=>{
+        <div className="prod-work-toolbar prod-work-source-toolbar">{refreshIcon}</div>
+        <div className="prod-work-table-wrap" ref={recordAreaRef}><table className="prod-work-table prod-work-view-only" aria-label="Work Details (read only)"><thead><tr>{['S.No','File Split','ISBN','File/Article','Start Page','End Page','Total Pages','Employee Assigned','Process','QC / VALID Employee','Task Creator','Assigned Date','Due Date','Complete Time','Status'].map(h=>h==='Complete Time'?<th key={h} colSpan={2} scope="colgroup">{h}</th>:<th key={h} rowSpan={2}>{h}</th>)}</tr><tr className="prod-work-time-subhead"><th scope="col">Start Time</th><th scope="col">End Time</th></tr></thead>
+        <tbody>{!rows.length&&<tr><td colSpan={16}>No Work Details records.</td></tr>}{rows.map((r,i)=>{
           const rowEmployee=id=>employeeName(id,r.employeeNames?.[id]||(id===r.employeeId?r.employeeName:''));
           const rowProcess=id=>r.processNames?.[id]||(id===r.processId?r.processName:'')||'—';
           const qcEmployees=workQcEmployees(r,rowProcess,rowEmployee);
-          const statusLabel=workStatusOptions(r.status).find(([value])=>value===defaultWorkStatus(r.status))?.[1]||r.status;
+          const statusLabel=workStatusOptions(r.status).find(([value])=>value===workDisplayStatus(r.status))?.[1]||r.status;
           const splitType=splitCategory(r.chapterArticleBatch);
-          return <tr key={r.key}><td>{i+1}</td><td><span className="inline-select prod-work-chapter prod-work-split-trigger prod-work-static-split" data-split={splitType} style={prefixStyle(prefixes,splitType)} title={r.chapterArticleBatch||''}>{r.chapterArticleBatch||'—'}</span></td><td>{r.isbn||'—'}</td><td>{r.pdfName||'—'}</td><td>{r.startPage||'—'}</td><td>{r.endPage||'—'}</td><td>{pageTotals[i]??'—'}</td><td><WorkAllocationDisplay label={`Assigned employees row ${i+1}`} value={workSelection(r.employeeIds,r.employeeId).map(rowEmployee).join(' | ')||'—'}/></td><td><WorkAllocationDisplay kind="process" label={`Processes row ${i+1}`} value={workSelection(r.processIds,r.processId).map(rowProcess).join(' | ')||'—'}/></td><td><WorkAllocationDisplay label={`QC / VALID employees row ${i+1}`} value={qcEmployees||'—'}/></td><td><WorkAllocationDisplay kind="creator" label={`Task creator row ${i+1}`} value={employeeName(r.taskCreatorId,r.taskCreatorName)}/></td><td><WorkTimestamp date={r.assignedDate} timestamp={r.assignedAt}/></td><td>{fmtDate(r.dueDate)||'—'}</td><td><WorkTimestamp date={r.completedDate} timestamp={r.completedAt} completion/></td><td><span className={`inline-select prod-work-status prod-work-static-status ${workStatusClass(r.status)}`}>{statusLabel}</span></td></tr>;
-        })}</tbody><tfoot><tr><td colSpan={6} className="prod-work-total-label">TOTAL PAGE COUNT</td><td className="prod-work-total-number" aria-label="Total Page Count">{combinedPages}</td><td colSpan={8}></td></tr></tfoot></table></div>
+          return <tr key={r.key}><td>{i+1}</td><td><span className="inline-select prod-work-chapter prod-work-split-trigger prod-work-static-split" data-split={splitType} style={prefixStyle(prefixes,splitType)} title={r.chapterArticleBatch||''}>{r.chapterArticleBatch||'—'}</span></td><td>{r.isbn||'—'}</td><td>{r.pdfName||'—'}</td><td>{r.startPage||'—'}</td><td>{r.endPage||'—'}</td><td>{pageTotals[i]??'—'}</td><td><WorkAllocationDisplay label={`Assigned employees row ${i+1}`} value={workSelection(r.employeeIds,r.employeeId).map(rowEmployee).join(' | ')||'—'}/></td><td><WorkAllocationDisplay kind="process" label={`Processes row ${i+1}`} value={workSelection(r.processIds,r.processId).map(rowProcess).join(' | ')||'—'}/></td><td><WorkAllocationDisplay label={`QC / VALID employees row ${i+1}`} value={qcEmployees||'—'}/></td><td><WorkAllocationDisplay kind="creator" label={`Task creator row ${i+1}`} value={employeeName(r.taskCreatorId,r.taskCreatorName)}/></td><td><WorkTimestamp date={r.assignedDate}/></td><td>{fmtDate(r.dueDate)||'—'}</td><td><WorkTimestamp timestamp={workDisplayStatus(r.status)==='Completed'?r.workwiseStartedAt:null} completion/></td><td><WorkTimestamp timestamp={workDisplayStatus(r.status)==='Completed'?r.workwiseEndedAt:null} completion/></td><td><span className={`inline-select prod-work-status prod-work-static-status ${workStatusClass(r.status)}`}>{statusLabel}</span></td></tr>;
+        })}</tbody><tfoot><tr><td colSpan={6} className="prod-work-total-label">TOTAL PAGE COUNT</td><td className="prod-work-total-number" aria-label="Total Page Count">{combinedPages}</td><td colSpan={9}></td></tr></tfoot></table></div>
         <div className="prod-work-toolbar"><span className="prod-final-status"><span>FILE STATUS</span><strong className={`inline-select qc-status-pill qc-sp-${savedFinalStatus.toLowerCase()} prod-work-static-status`}>{savedFinalStatus}</strong></span><span className="prod-work-meta">{rows.length} records · Read only</span></div>
       </>}
     </>:<>
@@ -1579,49 +1585,50 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
         <button type="button" className="prod-bulk-edit-btn prod-source-add-btn" disabled={saving||!ready} onClick={()=>{const empty=activeSource&&!rows.some(r=>r.sourceFileId===activeSource.id);setSourceText(empty?(activeSource.pageCount==null&&/ [0-9]+$/.test(activeSource.filename)?`"${activeSource.filename}"`:activeSource.filename):'');setSourcePages(empty?String(activeSource.pageCount??''):'');setError('');resetPdfSelection();setSourceModal('single');}}>Add File</button>
         <button type="button" className="prod-bulk-edit-btn prod-source-import-btn" disabled={saving||!ready} onClick={()=>{setSourceText('');setSourcePages('');setBulkPrefix('');setBulkSuffix('');setError('');resetPdfSelection();setSourceModal('bulk');}}>Bulk Import</button>
         {bulkTaskMode?<><span className="prod-bulk-task-count" role="status">{selectedBulkRows.length} selected</span><button type="button" className="prod-bulk-deselect-btn" disabled={saving} onClick={closeBulkTaskMode}>Cancel Bulk Task</button><button type="button" className="prod-bulk-edit-btn prod-bulk-task-btn" disabled={bulkTaskBusy||!selectedBulkRows.length} onClick={openBulkTaskForm}>Create Task ({selectedBulkRows.length})</button></>:<button type="button" className="prod-bulk-edit-btn prod-bulk-task-btn" disabled={bulkTaskBusy||!eligibleBulkRows.length} title={changes.length?'Save unsaved edits first':'Select multiple saved records without linked tasks'} onClick={()=>{setBulkTaskKeys([]);setBulkTaskMode(true);setError('');setMessage('');}}>Bulk Task</button>}
-        <button type="button" className="prod-bulk-edit-btn prod-manage-prefix-btn" disabled={saving||!ready} onClick={()=>setManagePrefix(true)}>⚙ Manage Prefix</button><button type="button" className="prod-bulk-edit-btn prod-manage-suffix-btn" disabled={saving||!ready} onClick={()=>setManageSuffix(true)}>⚙ Manage Suffix</button>
+        {refreshIcon}<button type="button" className="prod-bulk-edit-btn prod-manage-prefix-btn" disabled={saving||!ready} onClick={()=>setManagePrefix(true)}>⚙ Manage Prefix</button><button type="button" className="prod-bulk-edit-btn prod-manage-suffix-btn" disabled={saving||!ready} onClick={()=>setManageSuffix(true)}>⚙ Manage Suffix</button>
       </div>
       {coverage&&<div className="prod-work-source-coverage" role="status">{activeSource.filename}: {coverage.covered}{activeSource.pageCount?` / ${activeSource.pageCount}`:''} distinct pages covered{coverage.incomplete?` · ${coverage.incomplete} incomplete range(s)`:''}{coverage.uncovered?` · ${coverage.uncovered} uncovered pages`:''}{coverage.overlap?' · Overlapping ranges: review page entries':''}{coverage.outOfRange?' · Range exceeds source page count':''}</div>}
       {error&&<div className="prod-work-state" role="alert"><span className="error-text">{error}</span>{!ready&&<button type="button" className="btn-retry" onClick={()=>setRetry(n=>n+1)}>Try Again</button>}</div>}
-      <div ref={recordAreaRef} className="prod-work-table-wrap"><table className="prod-work-table" aria-label="Book section assignments"><thead><tr>{bulkTaskMode&&<th className="prod-bulk-task-select"><input ref={bulkSelectAllRef} type="checkbox" aria-label="Select all eligible Work Details records" checked={allBulkSelected} disabled={bulkTaskBusy||!eligibleBulkRows.length} onChange={e=>setBulkTaskKeys(e.target.checked?eligibleBulkRows.map(r=>r.key):[])}/></th>}{['S.No','File Split','ISBN','File/Article','Start Page','End Page','Total Pages','Employee Assigned','Process','QC / VALID Employee','Task Creator','Assigned Date','Due Date','COMPLETED TIME','Status','Create Task','Edit','Save','Delete'].map(h=><th key={h}>{h==='File Split'?<span className="prod-split-range-heading">{h}<button type="button" className="prod-split-range-trigger" title="Assign File Split by record range" aria-label="Assign File Split by record range" aria-haspopup="dialog" disabled={saving||!ready||!rows.length} onClick={()=>setRangeOpen(true)}><svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M3 3h2v5M3 8h4M3 12h4l-4 5h4M10 5h7M10 10h7M10 15h7"/></svg></button></span>:h}</th>)}</tr></thead>
-        <tbody>{rows.length===0&&<tr><td colSpan={bulkTaskMode?20:19}>Use Add File or Bulk Import to create a Work Details record.</td></tr>}{rows.map((r,i)=>{
+      <div ref={recordAreaRef} className="prod-work-table-wrap"><table className="prod-work-table" aria-label="Book section assignments"><thead><tr>{bulkTaskMode&&<th rowSpan={2} className="prod-bulk-task-select"><input ref={bulkSelectAllRef} type="checkbox" aria-label="Select all eligible Work Details records" checked={allBulkSelected} disabled={bulkTaskBusy||!eligibleBulkRows.length} onChange={e=>setBulkTaskKeys(e.target.checked?eligibleBulkRows.map(r=>r.key):[])}/></th>}{['S.No','File Split','ISBN','File/Article','Start Page','End Page','Total Pages','Employee Assigned','Process','QC / VALID Employee','Task Creator','Assigned Date','Due Date','Complete Time','Status','Create Task','Edit','Save','Delete'].map(h=>h==='Complete Time'?<th key={h} colSpan={2} scope="colgroup">{h}</th>:<th key={h} rowSpan={2}>{h==='File Split'?<span className="prod-split-range-heading">{h}<button type="button" className="prod-split-range-trigger" title="Assign File Split by record range" aria-label="Assign File Split by record range" aria-haspopup="dialog" disabled={saving||!ready||!rows.length} onClick={()=>setRangeOpen(true)}><svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M3 3h2v5M3 8h4M3 12h4l-4 5h4M10 5h7M10 10h7M10 15h7"/></svg></button></span>:h}</th>)}</tr><tr className="prod-work-time-subhead"><th scope="col">Start Time</th><th scope="col">End Time</th></tr></thead>
+        <tbody>{rows.length===0&&<tr><td colSpan={bulkTaskMode?21:20}>Use Add File or Bulk Import to create a Work Details record.</td></tr>}{rows.map((r,i)=>{
           const disabled=saving||!ready;
-          const splitType=splitCategory(r.chapterArticleBatch), shortcut=recordSuffix(suffixCatalog,r.chapterArticleBatch,'chap');
+          const splitType=splitCategory(r.chapterArticleBatch), shortcut=workAddSplitChoice(r,prefixes,suffixCatalog);
           const rowEmployee=id=>employeeName(id,r.employeeNames?.[id]||(id===r.employeeId?r.employeeName:''));
           const rowProcess=id=>r.processNames?.[id]||(id===r.processId?r.processName:'')||processes.find(p=>String(p.id)===id)?.name||'—';
           const qcEmployees=workQcEmployees(r,rowProcess,rowEmployee);
+          const draftOptions=(items, selected, labelOf)=>({options:[...new Set([...items.map(x=>String(x.id)),...selected])],optionLabels:Object.fromEntries([...new Set([...items.map(x=>String(x.id)),...selected])].map(id=>[id,labelOf(id)]))});
           const bulkIssue=bulkTaskMode?bulkTaskRowIssue(r,job.pageCount):'';
           return <tr key={r.key} className={bulkTaskMode&&!bulkIssue&&bulkTaskKeys.includes(r.key)?'prod-bulk-task-selected':undefined}>
             {bulkTaskMode&&<td className="prod-bulk-task-select" title={bulkIssue||'Select record for bulk task creation'}><input type="checkbox" aria-label={`Select record ${i+1} for bulk task`} checked={!bulkIssue&&bulkTaskKeys.includes(r.key)} disabled={bulkTaskBusy||!!bulkIssue} onChange={e=>toggleBulkRow(r.key,e.target.checked)}/></td>}
             <td>{i+1}</td>
-            <td><div className="prod-work-chapter-cell"><FileSplitDropdown row={r} catalog={suffixCatalog} prefixes={prefixes} disabled={disabled} onSelect={(choice,numbering)=>{clearRowSuccess(r.key);setSaveAllSuccess(false);setError('');setMessage('');setRows(old=>reconcileWorkSuffixes(old,old.map(x=>x.key===r.key?classifyWorkRow(x,choice,old,numbering):x),suffixProtected));}}/><button type="button" className="prod-bulk-edit-btn prod-work-add-split" data-split={splitType} style={prefixStyle(prefixes,splitType)} title={shortcut.active===false?'This suffix is inactive':`Add ${r.chapterArticleBatch} below`} aria-label={`Add ${shortcut.prefix} below row ${i+1}`} disabled={disabled||!activeSplitPrefixes(prefixes).some(x=>x.code===splitType)||!r.chapterArticleBatch||shortcut.active===false||(splitType==='BDM'&&!splitCheckboxState(r.chapterArticleBatch).kind)} onClick={()=>add(shortcut,r.key)}>+</button></div></td>
-            <td title={r.isbn||''}><span className="prod-work-isbn-text">{r.isbn||'—'}</span></td>
+            <td><div className="prod-work-chapter-cell"><FileSplitDropdown row={r} catalog={suffixCatalog} prefixes={prefixes} disabled={disabled} onSelect={(choice,numbering)=>{clearRowSuccess(r.key);setSaveAllSuccess(false);setError('');setMessage('');setRows(old=>reconcileWorkSuffixes(old,old.map(x=>x.key===r.key?classifyWorkRow(x,choice,old,numbering):x),suffixProtected));}}/><button type="button" className="prod-bulk-edit-btn prod-work-add-split" data-split={splitType} style={prefixStyle(prefixes,splitType)} title={shortcut===undefined?'Select an active File Split and suffix first':shortcut===null?'Add a section of this source below':`Add ${shortcut.prefix} section below`} aria-label={`Add section below row ${i+1}`} disabled={disabled||shortcut===undefined} onClick={()=>add(shortcut,r.key)}>+</button></div></td>
+            <td title={r.isbn||''}><input className="inline-select prod-work-isbn-edit" aria-label={`ISBN row ${i+1}`} placeholder="—" maxLength={100} value={r.isbn||''} disabled={disabled} onChange={e=>update(r.key,'isbn',e.target.value)}/></td>
             <td title={r.sourceFileName?`Source: ${r.sourceFileName}`:r.pdfName||''}><ArticleNameCell row={r} disabled={disabled} onChange={value=>{setError('');setMessage('');clearRowSuccess(r.key);setSaveAllSuccess(false);setRows(prev=>reconcileWorkSuffixes(prev,prev.map(x=>x.key===r.key?(x.sourceFileId?{...x,pdfName:normalizePdfName(value)}:changeArticleBase(x,value,prev,!x.assignmentId,recordSuffix(suffixCatalog,x.chapterArticleBatch).numbering)):x),suffixProtected));}}/></td>
             <td><input className="inline-select prod-work-page-input" aria-label={`Start Page row ${i+1}`} type="text" maxLength={48} value={r.startPage||''} disabled={disabled} onChange={e=>update(r.key,'startPage',e.target.value)} onBlur={()=>{if(r.startPage!==original[r.key]?.startPage)setRows(prev=>commitWorkStart(prev,r.key,job.pageCount,locked));}}/></td>
             <td><div className="prod-work-end-cell"><input className="inline-select prod-work-page-input" aria-label={`End Page row ${i+1}`} type="text" maxLength={48} value={r.endPage||''} disabled={disabled} onChange={e=>update(r.key,'endPage',e.target.value)}/>{r.sourcePageCount&&!r.endPage&&(!r.startPage||plainPage(r.startPage))&&<button type="button" className="prod-work-icon" title="Use source file last page" disabled={disabled} onClick={()=>update(r.key,'endPage',String(r.sourcePageCount))}>↧</button>}</div></td>
             <td>{pageTotals[i]??'—'}</td>
-            <td><WorkAllocationDisplay label={`Assigned employees row ${i+1}`} value={workSelection(r.employeeIds,r.employeeId).map(rowEmployee).join(' | ')||'—'}/></td>
-            <td><WorkAllocationDisplay kind="process" label={`Processes row ${i+1}`} value={workSelection(r.processIds,r.processId).map(rowProcess).join(' | ')||'—'}/></td>
+            <td>{!r.taskCreated?<MultiSelectDropdown className="prod-work-draft-selection prod-work-draft-employee" {...draftOptions(employees,workSelection(r.employeeIds,r.employeeId),rowEmployee)} value={workSelection(r.employeeIds,r.employeeId)} placeholder="—" disabled={disabled} selectAll onChange={v=>update(r.key,'employeeIds',v)}/>:<WorkAllocationDisplay label={`Assigned employees row ${i+1}`} value={workSelection(r.employeeIds,r.employeeId).map(rowEmployee).join(' | ')||'—'}/>}</td>
+            <td>{!r.taskCreated?<MultiSelectDropdown className="prod-work-draft-selection prod-work-draft-process" {...draftOptions(processes,workSelection(r.processIds,r.processId),rowProcess)} value={workSelection(r.processIds,r.processId)} placeholder="—" disabled={disabled} selectAll onChange={v=>update(r.key,'processIds',v)}/>:<WorkAllocationDisplay kind="process" label={`Processes row ${i+1}`} value={workSelection(r.processIds,r.processId).map(rowProcess).join(' | ')||'—'}/>}</td>
             <td><WorkAllocationDisplay label={`QC / VALID employees row ${i+1}`} value={qcEmployees||'—'}/></td>
-            <td><WorkAllocationDisplay kind="creator" label={`Task creator row ${i+1}`} value={employeeName(r.taskCreatorId,r.taskCreatorName)}/></td>
-            <td><WorkTimestamp date={r.assignedDate} timestamp={r.assignedAt}/></td><td>{fmtDate(r.dueDate)||'—'}</td>
-            <td><WorkTimestamp date={r.completedDate} timestamp={r.completedAt} completion/></td>
-            <td><select className={`inline-select prod-work-status ${workStatusClass(r.status)}`} aria-label={`Status for work details row ${i+1}`} value={defaultWorkStatus(r.status)} disabled={disabled} onChange={e=>update(r.key,'status',e.target.value)}>{workStatusOptions(r.status).map(([value,label,unavailable])=><option key={value} value={value} disabled={unavailable}>{label}</option>)}</select>{r.groupConflict&&!r.pendingTaskChanges&&<small title="Linked assignments changed in Tasks. Local editing is allowed; task updates require review.">Review Tasks</small>}</td>
+            <td>{!r.taskCreated?<select className="inline-select prod-work-draft-creator" aria-label={`Task creator row ${i+1}`} disabled={disabled} value={r.taskCreatorId||''} onChange={e=>update(r.key,'taskCreatorId',e.target.value)}><option value="">—</option>{[...new Set([...employees.map(e=>String(e.id)),...(r.taskCreatorId?[r.taskCreatorId]:[])])].map(id=><option key={id} value={id}>{employeeName(id,id===r.taskCreatorId?r.taskCreatorName:null)}</option>)}</select>:<WorkAllocationDisplay kind="creator" label={`Task creator row ${i+1}`} value={employeeName(r.taskCreatorId,r.taskCreatorName)}/>}</td>
+            <td>{!r.taskCreated?<input className="inline-select prod-work-draft-date" type="date" aria-label={`Assigned Date row ${i+1}`} value={r.assignedDate||''} disabled={disabled} onChange={e=>update(r.key,'assignedDate',e.target.value)}/>:<WorkTimestamp date={r.assignedDate}/>}</td><td>{!r.taskCreated?<input className="inline-select prod-work-draft-date" type="date" aria-label={`Due Date row ${i+1}`} value={r.dueDate||''} disabled={disabled} onChange={e=>update(r.key,'dueDate',e.target.value)}/>:fmtDate(r.dueDate)||'—'}</td>
+            <td><WorkTimestamp timestamp={workDisplayStatus(r.status)==='Completed'?r.workwiseStartedAt:null} completion/></td><td><WorkTimestamp timestamp={workDisplayStatus(r.status)==='Completed'?r.workwiseEndedAt:null} completion/></td>
+            <td><select className={`inline-select prod-work-status ${workStatusClass(r.status)}`} aria-label={`Status for work details row ${i+1}`} value={defaultWorkStatus(r.status)} disabled={disabled} onChange={e=>update(r.key,'status',e.target.value)}><WorkStatusChoices status={r.status}/></select>{r.groupConflict&&!r.pendingTaskChanges&&<small title="Linked assignments changed in Tasks. Local editing is allowed; task updates require review.">Review Tasks</small>}</td>
             <td><div className="prod-work-task-actions">
               <button type="button" className="prod-work-create-task" data-created={workTaskIconState(r).created?'true':'false'}
-                disabled={bulkTaskMode||saving||!ready||changes.length>0||!r.assignmentId||(!r.taskCreated&&workTaskUpdateBlocked(r))}
-                aria-label={`${workTaskIconState(r).label}, row ${i+1}`} aria-haspopup="dialog"
-                title={changes.length?'Save unsaved edits first':!r.taskCreated&&workTaskUpdateBlocked(r)?'Review protected or changed allocations in Task Management.':workTaskIconState(r).label}
-                onClick={()=>{if(!r.taskCreated&&(!r.chapterArticleBatch||!r.startPage||!r.endPage||optionalWorkIssue(r,job.pageCount))){setError('Select File Split and enter a valid Start and End Page before creating tasks.');return;}setError('');openTaskForm({...r,assignedDate:r.assignedDate||localWorkDate(),status:defaultWorkStatus(r.status)});}}><WorkTaskIcon/></button>
+                disabled={r.taskCreated||bulkTaskMode||saving||!ready||changes.length>0||!r.assignmentId||workTaskUpdateBlocked(r)}
+                aria-label={`${workTaskIconState(r).label}, row ${i+1}`} aria-haspopup={r.taskCreated?undefined:'dialog'}
+                title={r.taskCreated?'Task created':changes.length?'Save unsaved edits first':workTaskUpdateBlocked(r)?'Review protected or changed allocations in Task Management.':workTaskIconState(r).label}
+                onClick={r.taskCreated?undefined:()=>{if(!r.chapterArticleBatch||!r.startPage||!r.endPage||optionalWorkIssue(r,job.pageCount)){setError('Select File Split and enter a valid Start and End Page before creating tasks.');return;}setError('');openTaskForm({...r,assignedDate:r.assignedDate||localWorkDate(),status:defaultWorkStatus(r.status)});}}><WorkTaskIcon/></button>
               {r.pendingTaskChanges&&<button type="button" className="prod-work-icon prod-work-task-update" disabled={bulkTaskMode||saving||!ready||changes.length>0||!r.assignmentId||workTaskUpdateBlocked(r)} title="Update linked tasks with saved changes" aria-label={`Update linked tasks row ${i+1}`} onClick={()=>sendTask(r)}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button>}
               {r.pendingTaskChanges&&<button type="button" className="prod-work-icon" disabled={bulkTaskMode||saving||changes.length>0} title="Discard pending task changes" aria-label={`Discard pending task changes row ${i+1}`} onClick={()=>sendTask(r,true)}>↶</button>}
               {r.pendingTaskChanges&&workTaskUpdateBlocked(r)&&<small>Saved locally · Review Tasks</small>}
             </div></td>
-            <td><button type="button" className="prod-work-icon" title="Edit work details" aria-label={`Edit work details row ${i+1}`} disabled={saving||!ready} onClick={()=>{setError('');setModal({row:{...r},isNew:false});}}>✏️</button></td>
+            <td><button type="button" className="tm-action-btn prod-work-task-edit" title={!r.taskCreated?"Create task first":!canEditProductionLinkedTask(getCurrentUser())?"Task edit access required":changes.length?"Save unsaved edits first":"Edit Task"} aria-label={`Edit Task row ${i+1}`} disabled={!r.taskCreated||!canEditProductionLinkedTask(getCurrentUser())||bulkTaskMode||saving||!ready||changes.length>0||!r.assignmentId||!linkedTaskChoices(r).length} onClick={()=>openTaskForm(r,null,true)}>✏️</button></td>
             <td className="actions-col"><ProductionRowSave isSaving={savingKeys.includes(r.key)} isSuccess={!!successRows[r.key]} isModified={dirty(r)} busy={disabled} label={`Save work details row ${i+1}`} onSave={()=>saveRecord(r)}/></td>
             <td><button type="button" className="prod-work-icon" title={r.taskCreated?'Remove Work Details only; keep linked tasks and history':'Delete allocation'} aria-label={`Delete allocation row ${i+1}`} disabled={disabled} onClick={()=>remove(r)}>🗑️</button></td>
           </tr>;
-        })}</tbody><tfoot><tr><td colSpan={bulkTaskMode?7:6} className="prod-work-total-label">TOTAL PAGE COUNT</td><td className="prod-work-total-number" aria-label="Total Page Count">{combinedPages}</td><td colSpan={12}></td></tr></tfoot></table></div>
+        })}</tbody><tfoot><tr><td colSpan={bulkTaskMode?7:6} className="prod-work-total-label">TOTAL PAGE COUNT</td><td className="prod-work-total-number" aria-label="Total Page Count">{combinedPages}</td><td colSpan={13}></td></tr></tfoot></table></div>
       <div className="prod-work-toolbar"><label className="prod-final-status"><span>FILE STATUS</span><select aria-label="File Status" className={`inline-select qc-status-pill qc-sp-${finalStatus.toLowerCase()}`} value={finalStatus} disabled={saving||!ready} onChange={e=>{setFinalStatus(e.target.value);setSaveAllSuccess(false);}}>{QC_STATUS_OPTIONS.map(x=><option key={x} value={x}>{x}</option>)}</select></label><span className="prod-work-meta" role="status">{saving?'Saving...':message|| (changes.length?`${changes.length} unsaved change(s)`:'')}</span><span className="prod-work-meta">{rows.length} records</span>{(changes.length>0||finalDirty)&&<button type="button" className="prod-bulk-deselect-btn" disabled={saving} onClick={()=>{setRows(Object.values(original));setFinalStatus(savedFinalStatus);setError('');setMessage('');}}>Cancel Changes</button>}<ProductionRowSave isSaving={savingAll} isSuccess={saveAllSuccess&&!changes.length&&!finalDirty} isModified={changes.length>0||finalDirty} busy={saving||!ready} label="Save All Work Details" buttonText="Save All" onSave={saveAll}/><button type="button" className="prod-bulk-edit-btn prod-work-report-btn" disabled={saving||!ready} onClick={()=>setReportOpen(true)}>📥 Save Report</button><button type="button" className="prod-bulk-edit-btn prod-work-delete-all" disabled={saving||!ready||!rows.length} onClick={()=>setDeleteAllOpen(true)}>🗑️ Delete All</button></div>
     </>}
     {canManage&&<>
@@ -1667,8 +1674,8 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef }) =
     {managePrefix&&<ManagePrefixModal catalog={prefixes} onChange={async list=>{setPrefixes(list);setSuffixCatalog(await apiCall('/jobs/production/work-details/suffixes'));}} onClose={()=>setManagePrefix(false)}/>}
     {manageSuffix&&<ManageSuffixModal catalog={suffixCatalog} prefixes={prefixes.filter(x=>!x.deleted)} onChange={setSuffixCatalog} onClose={()=>setManageSuffix(false)}/>}
     {deleteRow&&<WorkDetailsDeleteModal row={deleteRow} saving={saving} error={error} onClose={()=>{if(!inFlight.current){setDeleteRow(null);setError('');}}} onDelete={confirmRemove}/>}
-    {modal?.allocate&&taskLookups&&createPortal(<TaskModal mode="add" productionJob={job} productionTaskCreated={!!modal.row.taskCreated} productionBulk={modal.bulkRows?{count:modal.bulkRows.length,totalPages:modal.bulkRows.reduce((sum,r)=>sum+(Number(workTotalPages(r))||0),0)}:null} task={{projectId:job.projectId,jobs:[{id:job.id}],processIds:workSelection(modal.row.processIds,modal.row.processId),employees:workSelection(modal.row.employeeIds,modal.row.employeeId).map(id=>({id})),title:'',description:modal.bulkRows?'':modal.row.pdfName||modal.row.chapterArticleBatch,status:({Pending:'PENDING','In Progress':'WIP',Completed:'FINISH'})[modal.row.status]||'PENDING',date:modal.row.assignedDate,dueDate:modal.row.dueDate||'',estimateHours:'0.0',pages:modal.row.startPage&&modal.row.endPage?`${modal.row.startPage} - ${modal.row.endPage}`:'',chapter:modal.row.pdfName||modal.row.chapterArticleBatch,assignedById:modal.row.taskCreatorId||null,totalPages:workTotalPages(modal.row),complexity:job.complexity||'',serverPath:''}} {...taskLookups} employees={employees} processes={processes} onClose={()=>{if(!inFlight.current){setModal(null);setError('');if(modal.bulkRows)closeBulkTaskMode();}}} onSave={modal.bulkRows?saveBulkTasks:saveOriginalTask}/>,document.body)}
-    {modal&&!modal.allocate&&<WorkDetailsModal draft={modal.row} allocate={!!modal.allocate} job={job} employees={employees} processes={processes} saving={saving} error={error} update={(field,value)=>{setError('');setModal(m=>({...m,row:field==='articleBase'?changeArticleBase(m.row,value,rows,m.isNew||!m.row.assignmentId,recordSuffix(suffixCatalog,m.row.chapterArticleBatch).numbering):{...m.row,[field]:value,...(field==='employeeIds'?{employeeId:value[0]||''}:field==='processIds'?{processId:value[0]||''}:{}),...((field==='startPage'||field==='endPage')?{rangeEdited:true}:{}) ,...(field==='endPage'?{autoEndFrom:undefined}:{})}}));}} close={()=>{if(!inFlight.current){setModal(null);setError('');}}} save={saveModal} applyToRow={applyModalToRow}/>}
+    {modal?.allocate&&modal.linkedChoices?.length>1&&!modal.linkedTask&&createPortal(<div className="modal-overlay"><div className="tm-modal" style={{maxWidth:480}} role="dialog" aria-modal="true" aria-label="Select task to edit"><div className="tm-modal-header"><h2 className="tm-modal-title">Select Task</h2><button className="tm-modal-close" disabled={saving} onClick={()=>setModal(null)} aria-label="Close">✕</button></div><div className="tm-modal-body">{modal.linkedChoices.map(t=><div key={t.id} style={{marginBottom:8}}><button type="button" className="tm-form-input" style={{width:'100%',textAlign:'left',cursor:'pointer'}} disabled={saving} onClick={()=>chooseLinkedTask(t.id)}>{t.label}</button></div>)}{error&&<p role="alert">{error}</p>}</div><div className="tm-modal-footer"><button className="btn-cancel" disabled={saving} onClick={()=>setModal(null)}>Cancel</button></div></div></div>,document.body)}
+    {modal?.allocate&&(!modal.linkedChoices||modal.linkedTask)&&taskLookups&&createPortal(<TaskModal key={modal.linkedTask?.id||"new"} mode={modal.linkedTask?"edit":"add"} productionJob={modal.linkedTask?null:job} productionTaskCreated={!!modal.row.taskCreated&&!modal.linkedTask} productionBulk={modal.bulkRows?{count:modal.bulkRows.length,totalPages:modal.bulkRows.reduce((sum,r)=>sum+(Number(workTotalPages(r))||0),0)}:null} task={modal.linkedTask||{projectId:job.projectId,jobs:[{id:job.id}],processIds:workSelection(modal.row.processIds,modal.row.processId),employees:workSelection(modal.row.employeeIds,modal.row.employeeId).map(id=>({id})),title:'',description:modal.bulkRows?'':modal.row.pdfName||modal.row.chapterArticleBatch,status:({Pending:'PENDING','In Progress':'WIP',Completed:'FINISH'})[modal.row.status]||'PENDING',date:modal.row.assignedDate,dueDate:modal.row.dueDate||'',estimateHours:'0.0',pages:modal.row.startPage&&modal.row.endPage?`${modal.row.startPage} - ${modal.row.endPage}`:'',chapter:modal.row.pdfName||modal.row.chapterArticleBatch,assignedById:modal.row.taskCreatorId||null,totalPages:workTotalPages(modal.row),complexity:job.complexity||'',serverPath:''}} {...taskLookups} onClose={()=>{if(!inFlight.current){setModal(null);setError('');if(modal.bulkRows)closeBulkTaskMode();}}} onSave={modal.linkedTask?saveLinkedTask:modal.bulkRows?saveBulkTasks:saveOriginalTask}/>,document.body)}
     </>}
   </section>;
 };
