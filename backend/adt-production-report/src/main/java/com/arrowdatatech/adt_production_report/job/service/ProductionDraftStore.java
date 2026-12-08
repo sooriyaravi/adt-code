@@ -83,21 +83,7 @@ public class ProductionDraftStore {
     // the live row's previous metadata. All writes share the existing job transaction lock.
     record WorkTimes(java.time.OffsetDateTime assignedAt, java.time.OffsetDateTime completedAt) {}
 
-    private volatile Boolean workTimestampsAvailable;
-
-    boolean hasWorkTimestamps() {
-        if (workTimestampsAvailable == null) {
-            synchronized (this) {
-                if (workTimestampsAvailable == null)
-                    workTimestampsAvailable = Boolean.TRUE.equals(jdbc.queryForObject(
-                        "SELECT to_regclass('production_work_timestamps') IS NOT NULL", Boolean.class));
-            }
-        }
-        return workTimestampsAvailable;
-    }
-
     java.util.Map<UUID,WorkTimes> workTimes(UUID jobId, boolean pending) {
-        if (!hasWorkTimestamps()) return java.util.Map.of();
         var result = new java.util.HashMap<UUID,WorkTimes>();
         jdbc.query("SELECT record_id,assigned_at,completed_at FROM production_work_timestamps WHERE job_id=? AND pending=?",
             (org.springframework.jdbc.core.RowCallbackHandler) rs -> result.put(rs.getObject(1,UUID.class),
@@ -106,14 +92,12 @@ public class ProductionDraftStore {
     }
 
     WorkTimes pendingTimes(UUID jobId, UUID id) {
-        if (!hasWorkTimestamps()) return null;
         return jdbc.query("SELECT assigned_at,completed_at FROM production_work_timestamps WHERE job_id=? AND record_id=? AND pending=TRUE",
             (rs,n)->new WorkTimes(rs.getObject(1,java.time.OffsetDateTime.class),rs.getObject(2,java.time.OffsetDateTime.class)),jobId,id)
             .stream().findFirst().orElse(null);
     }
 
     void saveWorkTimes(UUID jobId, UUID id, boolean pending, WorkTimes times) {
-        if (!hasWorkTimestamps()) return;
         jdbc.update("""
             INSERT INTO production_work_timestamps(job_id,record_id,pending,assigned_at,completed_at) VALUES (?,?,?,?,?)
             ON CONFLICT(job_id,record_id,pending) DO UPDATE SET assigned_at=EXCLUDED.assigned_at,completed_at=EXCLUDED.completed_at
@@ -121,7 +105,6 @@ public class ProductionDraftStore {
     }
 
     void deleteWorkTimes(UUID jobId, UUID id, boolean pending) {
-        if (!hasWorkTimestamps()) return;
         jdbc.update("DELETE FROM production_work_timestamps WHERE job_id=? AND record_id=? AND pending=?",jobId,id,pending);
     }
 
