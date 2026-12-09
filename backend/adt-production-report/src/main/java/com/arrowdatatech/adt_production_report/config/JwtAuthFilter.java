@@ -74,6 +74,9 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                         new WebAuthenticationDetailsSource()
                                 .buildDetails(request));
 
+                if ((request.getContextPath() + "/api/notifications/socket").equals(request.getRequestURI())) {
+                    request.setAttribute("adt.notification.tokenExpiresAt", jwtTokenProvider.getExpirationMillis(token));
+                }
                 SecurityContextHolder.getContext()
                         .setAuthentication(authentication);
             } catch (Exception e) {
@@ -89,6 +92,16 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         String bearerToken = request.getHeader("Authorization");
         if (StringUtils.hasText(bearerToken) && bearerToken.startsWith("Bearer ")) {
             return bearerToken.substring(7);
+        }
+        if ((request.getContextPath() + "/api/notifications/socket").equals(request.getRequestURI())
+                && "websocket".equalsIgnoreCase(request.getHeader("Upgrade"))) {
+            String protocols = request.getHeader("Sec-WebSocket-Protocol");
+            if (protocols != null) {
+                for (String protocol : protocols.split(",")) {
+                    String value = protocol.trim();
+                    if (value.startsWith("adt-auth.")) return value.substring("adt-auth.".length());
+                }
+            }
         }
         return null;
     }

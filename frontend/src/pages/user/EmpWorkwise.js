@@ -331,6 +331,12 @@ export default function EmpWorkwise() {
     // eslint-disable-next-line
   }, []);
 
+  // Real-time assignments update the dropdown without disturbing the active timer.
+  useEffect(() => {
+    window.addEventListener('adt-task-assigned', loadTasks);
+    return () => window.removeEventListener('adt-task-assigned', loadTasks);
+  }, [loadTasks]);
+
   // Auto-search logs when filter changes
   useEffect(() => {
     const handler = setTimeout(() => {

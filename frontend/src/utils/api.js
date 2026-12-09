@@ -97,6 +97,7 @@ export function clearSession() {
   sessionStorage.removeItem('refreshToken');
   sessionStorage.removeItem('user');
   sessionStorage.removeItem('isImpersonating');
+  sessionStorage.removeItem('adt.pending-task-login');
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

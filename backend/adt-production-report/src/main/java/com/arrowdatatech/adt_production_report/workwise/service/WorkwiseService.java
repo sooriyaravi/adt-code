@@ -150,6 +150,7 @@ public class WorkwiseService {
                                                         : null)
                                         .assignedPages(assignedPages)
                                         .assignedPagesStr(t.getAssignedPagesStr())
+                                        .assignmentStatus(tea != null ? tea.getStatus() : null)
                                         .pagesCompleted(pagesCompleted)
                                         .dueDate(t.getDueDate() != null
                                                         ? t.getDueDate().toString()
@@ -228,6 +229,7 @@ public class WorkwiseService {
                                                 : null)
                                 .assignedPages(tea != null ? tea.getAssignedPages() : null)
                                 .assignedPagesStr(t.getAssignedPagesStr())
+                                        .assignmentStatus(tea != null ? tea.getStatus() : null)
                                 .pagesCompleted(tea != null && tea.getPagesCompleted() != null
                                                 ? tea.getPagesCompleted()
                                                 : 0)

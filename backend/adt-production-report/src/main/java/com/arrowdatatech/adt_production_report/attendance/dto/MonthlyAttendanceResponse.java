@@ -21,6 +21,9 @@ public class MonthlyAttendanceResponse {
     // day is 1-31 as string key
     private Map<UUID, Map<Integer, String>> attendance;
 
+    // Employee/day check-in and check-out timestamps for attendance tooltips.
+    private Map<UUID, Map<Integer, AttendanceRecordResponse>> attendanceTimes;
+
     // Salary details per employee
     private Map<UUID, SalaryDetailDto> salaryDetails;
 }

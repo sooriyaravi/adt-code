@@ -589,6 +589,9 @@ public class LeaveService {
                     record.setStatus(status);
                     record.setUpdatedAt(OffsetDateTime.now());
                 }
+                // Approved leave is an explicit attendance override, not an elapsed shift.
+                record.setDurationBased(false);
+                if (lr.getApprover() != null) record.setMarkedBy(lr.getApprover());
                 attendanceRecordRepo.save(record);
                 current = current.plusDays(1);
             }

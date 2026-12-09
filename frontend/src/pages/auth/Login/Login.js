@@ -289,6 +289,7 @@ function Login() {
       // can be logged in simultaneously in different browser tabs)
       sessionStorage.removeItem('isImpersonating');
       saveSession(data);
+      sessionStorage.setItem("adt.pending-task-login", String(data.userId));
 
       // Navigate based on user roles
       const roles = data.roles || [];

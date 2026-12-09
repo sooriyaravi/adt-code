@@ -39,6 +39,10 @@ public class AttendanceRecord {
     @Builder.Default
     private String status = "";
 
+    @Column(name = "duration_based", nullable = false)
+    @Builder.Default
+    private boolean durationBased = false;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "marked_by",
             foreignKey = @ForeignKey(name = "fk_att_rec_marked_by"))

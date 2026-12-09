@@ -39,6 +39,7 @@ public class ProductionWorkDetailResponse {
     private String draftEndPageLabel;
     @lombok.Setter
     private String clientKey;
+    @lombok.Setter private ProductionWorkNote note;
     private UUID assignmentId;
     private UUID employeeId;
     private UUID taskCreatorId;

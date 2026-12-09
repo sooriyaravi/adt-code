@@ -50,6 +50,8 @@ import ChatMonitor from './pages/admin/ChatMonitor';
 import ChatWidget from './components/layouts/ChatWidget';
 import DigiConvertor from './pages/admin/DigiConvertor';
 import HourlyReminder from './components/layouts/HourlyReminder';
+import TaskAssignmentReminder from './components/layouts/TaskAssignmentReminder';
+import PendingTaskReminder from './components/layouts/PendingTaskReminder';
 import ContactInquiries from './pages/admin/ContactInquiries';
 import CareerApplications from './pages/admin/CareerApplications';
 
@@ -506,7 +508,11 @@ function App() {
 
       </Routes>
       <ChatWidget />
-      <HourlyReminder />
+      <div className="adt-notification-stack">
+        <HourlyReminder />
+        <TaskAssignmentReminder />
+        <PendingTaskReminder />
+      </div>
     </Router>
   );
 }

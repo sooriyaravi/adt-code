@@ -46,6 +46,8 @@ class ProductionSharedProcessTaskTest {
     final LocalDate date=LocalDate.of(2026,12,3);
     ProductionAllocationService service;
     TaskService taskService;
+    final com.arrowdatatech.adt_production_report.notification.service.TaskAssignmentNotificationService notifications =
+        mock(com.arrowdatatech.adt_production_report.notification.service.TaskAssignmentNotificationService.class);
     final ProjectRepository projectRepository=mock(ProjectRepository.class);
 
     @BeforeEach void setup() {
@@ -55,7 +57,8 @@ class ProductionSharedProcessTaskTest {
         ActivityLogService audit=mock(ActivityLogService.class);
         job.getProject().setId(UUID.randomUUID());
         when(projectRepository.findById(job.getProject().getId())).thenReturn(Optional.of(job.getProject()));
-        taskService=new TaskService(tasks,links,employees,projectRepository,processes,jobs,users,audit);
+        taskService=new TaskService(tasks,links,employees,projectRepository,processes,jobs,users,audit,
+                notifications);
         service=new ProductionAllocationService(jobs,tasks,links,employees,processes,users,logs,jobService,drafts,groups,audit,mock(jakarta.persistence.EntityManager.class),taskService);
         for(UUID e:people) {
             User user=User.builder().id(e).isActive(true).build();
@@ -141,9 +144,20 @@ class ProductionSharedProcessTaskTest {
         request.setEmployeeAssignments(es.stream().map(id->{var a=new CreateTaskRequest.EmployeeAssignment();a.setUserId(id);a.setAssignedPages(30);return a;}).toList());
         return request;
     }
+    @Test void newAllocationNotifiesOnlyNewRecipients() {
+        UUID stage=stages.get(0);
+        List<UUID> first=reconcile(stage,people.subList(0,2),Map.of(),Set.of());
+        verify(notifications,times(2)).assigned(any(TaskEmployeeAssignment.class),eq("BM0752"));
+        clearInvocations(notifications);
+        reconcile(stage,people.subList(0,2),pairs(),Set.copyOf(first));
+        verifyNoInteractions(notifications);
+        reconcile(stage,people,pairs(),Set.copyOf(first));
+        verify(notifications).assigned(argThat(a -> people.get(2).equals(a.getUser().getId())),eq("BM0752"));
+    }
     @Test void originalAddTaskStillCreatesOneTaskPerProcess() {
         var responses=taskService.createTask(originalRequest(people,stages));
         assertEquals(2,responses.size());assertEquals(2,activeTasks());assertEquals(6,assignmentRows.size());
+        verify(notifications,times(6)).assigned(any(TaskEmployeeAssignment.class),eq("BM0752"));
         responses.forEach(r->{assertEquals(3,r.getEmployees().size());assertEquals(1,r.getJobs().size());
             assertEquals(r.getProcessName()+" - BM0752 - EPUB",r.getTaskTitle());assertEquals(30,r.getAssignedPages());});
     }

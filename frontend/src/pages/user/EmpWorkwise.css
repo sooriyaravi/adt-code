@@ -2007,3 +2007,9 @@
 .ww-pagination select { padding: 0 !important; margin: 0 !important; }
 .ww-page-items select { padding: 0 !important; margin: 0 !important; }
 .ww-page-items label { padding: 0 !important; margin: 0 !important; }
+.ww-toast, .ww-toast-message, .ww-toast-close, .ww-toast-close:hover { color:#000; }
+
+.ww-toast, .ww-toast.info, .ww-toast.error, .ww-toast.warning { background:#ffd6e0; color:#000; border-color:#f5a0b5; }
+.ww-toast.info { border-left-color:#d81b60; }
+.ww-toast.error { border-left-color:var(--ww-red); }
+.ww-toast.warning { border-left-color:var(--ww-orange); }

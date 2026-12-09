@@ -22,6 +22,7 @@ public class MyTaskOption {
     private Integer assignedPages;
     private String  assignedPagesStr;
     private Integer pagesCompleted;
+    private String assignmentStatus;
     private String  dueDate;
     private String  complexity;
     private String  chapterArticleBatch;

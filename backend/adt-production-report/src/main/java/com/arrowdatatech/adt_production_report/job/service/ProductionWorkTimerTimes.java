@@ -3,18 +3,21 @@ package com.arrowdatatech.adt_production_report.job.service;
 import java.time.OffsetDateTime;
 import java.util.*;
 
-/** Derives display-only timestamps from actual completed Workwise sessions. */
+/** Derives display-only timestamps from actual Workwise sessions, including active sessions. */
 final class ProductionWorkTimerTimes {
     record Key(UUID taskId, UUID userId) {}
     record Session(OffsetDateTime start, OffsetDateTime end, boolean completed) {}
     record Times(OffsetDateTime start, OffsetDateTime end) {}
 
     static Times fromSessions(List<Session> sessions) {
-        if (sessions == null || sessions.isEmpty() || sessions.stream().anyMatch(s -> s.start() == null || s.end() == null || s.end().isBefore(s.start()))) return null;
+        if (sessions == null || sessions.isEmpty()) return null;
+        var first = sessions.stream().map(Session::start).filter(Objects::nonNull)
+            .min(Comparator.comparing(OffsetDateTime::toInstant)).orElse(null);
+        if (first == null) return null;
+        // Open, malformed or reopened sessions cannot prove final completion.
+        if (sessions.stream().anyMatch(s -> s.start() == null || s.end() == null || s.end().isBefore(s.start()))) return new Times(first, null);
         var latest = sessions.stream().max(Comparator.comparing(s -> s.end().toInstant())).orElseThrow();
-        // A later stopped/reopened session must not reuse an earlier completion marker.
-        if (!latest.completed() || sessions.stream().anyMatch(s -> !s.completed() && !s.end().isBefore(latest.end()))) return null;
-        var first = sessions.stream().map(Session::start).min(Comparator.comparing(OffsetDateTime::toInstant)).orElseThrow();
+        if (!latest.completed() || sessions.stream().anyMatch(s -> !s.completed() && !s.end().isBefore(latest.end()))) return new Times(first, null);
         return new Times(first, latest.end());
     }
 
@@ -30,8 +33,11 @@ final class ProductionWorkTimerTimes {
     }
 
     static Times combine(List<Times> members) {
-        if (members.isEmpty() || members.stream().anyMatch(Objects::isNull)) return null;
-        return new Times(members.stream().map(Times::start).min(Comparator.comparing(OffsetDateTime::toInstant)).orElseThrow(),
-                         members.stream().map(Times::end).max(Comparator.comparing(OffsetDateTime::toInstant)).orElseThrow());
+        var first = members.stream().filter(Objects::nonNull).map(Times::start).filter(Objects::nonNull)
+            .min(Comparator.comparing(OffsetDateTime::toInstant)).orElse(null);
+        if (first == null) return null;
+        var end = members.stream().anyMatch(m -> m == null || m.start() == null || m.end() == null) ? null :
+            members.stream().map(Times::end).max(Comparator.comparing(OffsetDateTime::toInstant)).orElse(null);
+        return new Times(first, end);
     }
 }

@@ -10,6 +10,7 @@ import com.arrowdatatech.adt_production_report.common.exception.BadRequestExcept
 import com.arrowdatatech.adt_production_report.common.exception.ResourceNotFoundException;
 import com.arrowdatatech.adt_production_report.user.repository.UserRepository;
 import com.arrowdatatech.adt_production_report.user.entity.User;
+import com.arrowdatatech.adt_production_report.common.util.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -158,16 +159,22 @@ public class AttendanceService {
         Map<UUID, Map<Integer, String>> attendanceMap = new HashMap<>();
         employees.forEach(e -> attendanceMap.put(e.getId(), new HashMap<>()));
 
+        Map<UUID, Map<Integer, AttendanceRecordResponse>> attendanceTimes = new HashMap<>();
+        Map<UUID, Set<Integer>> explicitDays = new HashMap<>();
+        OffsetDateTime now = OffsetDateTime.now();
         records.forEach(r -> {
             UUID empId = r.getEmployee().getId();
             int  day   = r.getAttendanceDate().getDayOfMonth();
             if (attendanceMap.containsKey(empId)) {
-                attendanceMap.get(empId).put(day, r.getStatus());
+                attendanceMap.get(empId).put(day, effectiveStatus(r, now));
+                if (r.isDurationBased() || r.getMarkedBy() != null) explicitDays.computeIfAbsent(empId, ignored -> new HashSet<>()).add(day);
+                attendanceTimes.computeIfAbsent(empId, ignored -> new HashMap<>())
+                        .put(day, toRecordResponse(r.getEmployee(), r));
             }
         });
 
         // Auto-fill Sundays as PH, and past days as 'A' if not explicitly marked
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(AttendanceDuration.IST);
         int daysInMonth = start.lengthOfMonth();
         for (int d = 1; d <= daysInMonth; d++) {
             LocalDate date = LocalDate.of(year, month + 1, d);
@@ -177,14 +184,15 @@ public class AttendanceService {
             if (isSunday) {
                 attendanceMap.forEach((empId, dayMap) -> {
                     String status = dayMap.get(finalD);
-                    if (status == null || status.isBlank() || "A".equals(status)) {
+                    if (status == null || ((status.isBlank() || "A".equals(status))
+                            && !explicitDays.getOrDefault(empId, Set.of()).contains(finalD))) {
                         dayMap.put(finalD, "PH");
                     }
                 });
-            } else if (date.isBefore(today)) {
+            } else if (!date.isAfter(today)) {
                 attendanceMap.forEach((empId, dayMap) -> {
                     String status = dayMap.get(finalD);
-                    if (status == null || status.isBlank()) {
+                    if (status == null || (status.isBlank() && !explicitDays.getOrDefault(empId, Set.of()).contains(finalD))) {
                         dayMap.put(finalD, "A");
                     }
                 });
@@ -226,6 +234,7 @@ public class AttendanceService {
                 .month(month)
                 .employees(empResponses)
                 .attendance(attendanceMap)
+                .attendanceTimes(attendanceTimes)
                 .salaryDetails(salaryMap)
                 .build();
     }
@@ -283,17 +292,18 @@ public class AttendanceService {
 
                 AttendanceRecord record = existingMap.get(key);
                 if (record == null) {
-                    if (status == null || status.isEmpty()) return;
                     record = AttendanceRecord.builder()
                             .employee(emp)
                             .attendanceDate(date)
-                            .status(status)
+                            .status(status != null ? status : "")
                             .updatedAt(OffsetDateTime.now())
                             .build();
                 } else {
                     record.setStatus(status != null ? status : "");
                     record.setUpdatedAt(OffsetDateTime.now());
                 }
+                record.setDurationBased(false);
+                record.setMarkedBy(userRepository.getReferenceById(SecurityUtils.getCurrentUserId()));
                 recordRepository.save(record);
             });
         });
@@ -331,6 +341,8 @@ public class AttendanceService {
             record.setStatus(status != null ? status : "");
             record.setUpdatedAt(OffsetDateTime.now());
         }
+        record.setDurationBased(false);
+        record.setMarkedBy(userRepository.getReferenceById(SecurityUtils.getCurrentUserId()));
         recordRepository.save(record);
     }
 
@@ -362,6 +374,8 @@ public class AttendanceService {
                 record.setStatus(status);
                 record.setUpdatedAt(OffsetDateTime.now());
             }
+            record.setDurationBased(false);
+            record.setMarkedBy(userRepository.getReferenceById(SecurityUtils.getCurrentUserId()));
             recordRepository.save(record);
         });
 
@@ -439,7 +453,7 @@ public class AttendanceService {
                 .orElseThrow(() -> new ResourceNotFoundException("AttendanceEmployee", "userId", userId));
 
         AttendanceRecord record = recordRepository
-                .findByEmployeeIdAndAttendanceDate(emp.getId(), LocalDate.now())
+                .findByEmployeeIdAndAttendanceDate(emp.getId(), LocalDate.now(AttendanceDuration.IST))
                 .orElse(null);
 
         return toRecordResponse(emp, record);
@@ -450,7 +464,7 @@ public class AttendanceService {
         AttendanceEmployee emp = employeeRepository.findByUserId(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("AttendanceEmployee", "userId", userId));
 
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(AttendanceDuration.IST);
         AttendanceRecord record = recordRepository
                 .findByEmployeeIdAndAttendanceDate(emp.getId(), today)
                 .orElse(null);
@@ -459,7 +473,8 @@ public class AttendanceService {
             record = AttendanceRecord.builder()
                     .employee(emp)
                     .attendanceDate(today)
-                    .status("P")
+                    .status("A")
+                    .durationBased(true)
                     .checkInTime(OffsetDateTime.now())
                     .updatedAt(OffsetDateTime.now())
                     .build();
@@ -468,7 +483,10 @@ public class AttendanceService {
                 throw new BadRequestException("You have already checked in today at " + record.getCheckInTime());
             }
             record.setCheckInTime(OffsetDateTime.now());
-            record.setStatus("P");
+            if (record.getMarkedBy() == null && ("A".equals(record.getStatus()) || record.getStatus().isBlank())) {
+                record.setDurationBased(true);
+                record.setStatus("A");
+            }
             record.setUpdatedAt(OffsetDateTime.now());
         }
 
@@ -481,7 +499,7 @@ public class AttendanceService {
         AttendanceEmployee emp = employeeRepository.findByUserId(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("AttendanceEmployee", "userId", userId));
 
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(AttendanceDuration.IST);
         AttendanceRecord record = recordRepository
                 .findByEmployeeIdAndAttendanceDate(emp.getId(), today)
                 .orElseThrow(() -> new BadRequestException("You must check in first before checking out."));
@@ -494,6 +512,7 @@ public class AttendanceService {
         }
 
         record.setCheckOutTime(OffsetDateTime.now());
+        if (record.isDurationBased()) record.setStatus(effectiveStatus(record, OffsetDateTime.now()));
         record.setUpdatedAt(OffsetDateTime.now());
         record = recordRepository.save(record);
         return toRecordResponse(emp, record);
@@ -518,17 +537,23 @@ public class AttendanceService {
         AttendanceEmployee emp = employeeRepository.findByUserId(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("AttendanceEmployee", "userId", userId));
 
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(AttendanceDuration.IST);
         AttendanceRecord record = recordRepository
                 .findByEmployeeIdAndAttendanceDate(emp.getId(), today)
                 .orElseThrow(() -> new BadRequestException("No attendance record found for today."));
 
         record.setCheckOutTime(null);
-        record.setStatus("P");
+        if (record.isDurationBased()) record.setStatus(effectiveStatus(record, OffsetDateTime.now()));
         record.setUpdatedAt(OffsetDateTime.now());
         record = recordRepository.save(record);
 
         return toRecordResponse(emp, record);
+    }
+
+    private String effectiveStatus(AttendanceRecord record, OffsetDateTime now) {
+        return record.isDurationBased()
+                ? AttendanceDuration.status(record.getAttendanceDate(), record.getCheckInTime(), record.getCheckOutTime(), now)
+                : record.getStatus();
     }
 
     private AttendanceRecordResponse toRecordResponse(AttendanceEmployee emp, AttendanceRecord record) {
@@ -537,7 +562,7 @@ public class AttendanceService {
                     .employeeId(emp.getId())
                     .userId(emp.getUserId())
                     .employeeName(emp.getName())
-                    .attendanceDate(LocalDate.now())
+                    .attendanceDate(LocalDate.now(AttendanceDuration.IST))
                     .status("")
                     .build();
         }
@@ -547,7 +572,7 @@ public class AttendanceService {
                 .userId(emp.getUserId())
                 .employeeName(emp.getName())
                 .attendanceDate(record.getAttendanceDate())
-                .status(record.getStatus())
+                .status(effectiveStatus(record, OffsetDateTime.now()))
                 .checkInTime(record.getCheckInTime())
                 .checkOutTime(record.getCheckOutTime())
                 .build();

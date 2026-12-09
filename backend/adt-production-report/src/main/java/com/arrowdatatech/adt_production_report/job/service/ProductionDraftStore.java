@@ -114,6 +114,7 @@ public class ProductionDraftStore {
         com.fasterxml.jackson.databind.node.ObjectNode snapshot = objectMapper.valueToTree(row);
         // PDF Name is Production-only metadata, not part of the task conflict baseline.
         snapshot.remove("pdfName");
+        snapshot.remove("note"); // independent of task allocation and historical pending snapshots
         snapshot.remove("sourceFileId"); snapshot.remove("sourceFileName");
         snapshot.remove("sourcePageCount"); snapshot.remove("importedFile");
         snapshot.remove("taskUpdateProtected");
@@ -247,6 +248,37 @@ public class ProductionDraftStore {
             JOIN task_job_assignments j ON j.task_id=a.task_id WHERE j.job_id=? AND a.id=?
             ON CONFLICT(job_id,task_id,user_id) DO UPDATE SET hidden=TRUE
             """,jobId,assignmentId);
+    }
+
+    // Draft/group IDs are stable; legacy task edits can recreate employee assignment IDs.
+    static String noteKey(ProductionWorkDetailResponse row) {
+        if (!row.isDraft() && row.getTaskId()!=null && row.getEmployeeId()!=null)
+            return "task:"+row.getTaskId()+":"+row.getEmployeeId();
+        return "record:"+row.getAssignmentId();
+    }
+
+    java.util.Map<String,com.arrowdatatech.adt_production_report.job.dto.ProductionWorkNote> workNotes(UUID jobId) {
+        var notes = new java.util.HashMap<String,com.arrowdatatech.adt_production_report.job.dto.ProductionWorkNote>();
+        jdbc.query("SELECT record_key,content,revision,updated_by,updated_at FROM production_work_notes WHERE job_id=?",
+            rs -> { notes.put(rs.getString(1),new com.arrowdatatech.adt_production_report.job.dto.ProductionWorkNote(rs.getString(2),rs.getLong(3),rs.getString(4),rs.getObject(5,java.time.OffsetDateTime.class))); },jobId);
+        return notes;
+    }
+
+    void saveWorkNote(UUID jobId,String key,com.arrowdatatech.adt_production_report.job.dto.ProductionWorkNote note) {
+        jdbc.update("""
+            INSERT INTO production_work_notes(job_id,record_key,content,revision,updated_by,updated_at) VALUES (?,?,?,?,?,?)
+            ON CONFLICT (job_id,record_key) DO UPDATE SET content=EXCLUDED.content,revision=EXCLUDED.revision,
+                updated_by=EXCLUDED.updated_by,updated_at=EXCLUDED.updated_at
+            """,jobId,key,note.content(),note.revision(),note.updatedBy(),note.updatedAt());
+    }
+    void deleteWorkNote(UUID jobId,String key) {
+        jdbc.update("DELETE FROM production_work_notes WHERE job_id=? AND record_key=?",jobId,key);
+    }
+    void moveWorkNote(UUID jobId,String oldKey,String newKey) {
+        if(!oldKey.equals(newKey)) jdbc.update("""
+            UPDATE production_work_notes SET record_key=? WHERE job_id=? AND record_key=?
+              AND NOT EXISTS (SELECT 1 FROM production_work_notes WHERE job_id=? AND record_key=?)
+            """,newKey,jobId,oldKey,jobId,newKey);
     }
 
     public void lockJob(UUID jobId) {

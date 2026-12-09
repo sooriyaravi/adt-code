@@ -3,6 +3,7 @@ package com.arrowdatatech.adt_production_report.job.service;
 import com.arrowdatatech.adt_production_report.common.exception.BadRequestException;
 import com.arrowdatatech.adt_production_report.common.util.SecurityUtils;
 import com.arrowdatatech.adt_production_report.job.dto.ProductionWorkChange;
+import com.arrowdatatech.adt_production_report.job.dto.ProductionWorkNote;
 import com.arrowdatatech.adt_production_report.job.dto.ProductionSourceFile;
 import com.arrowdatatech.adt_production_report.job.dto.ProductionWorkDetailResponse;
 import com.arrowdatatech.adt_production_report.job.dto.ProductionLinkedTaskEdit;
@@ -96,6 +97,7 @@ public class ProductionAllocationService {
 
     @Transactional(readOnly = true)
     public List<ProductionWorkDetailResponse> getWorkDetails(UUID jobId) {
+        var notes = drafts.workNotes(jobId);
         var names = drafts.pdfNames(jobId);
         var sourceLinks=drafts.sourceLinks(jobId);
         Map<UUID,ProductionSourceFile> sourceFiles=new HashMap<>();
@@ -105,6 +107,7 @@ public class ProductionAllocationService {
         return liveWorkDetails(jobId,true).stream().sorted(Comparator.comparingInt(r->rowOrder.getOrDefault(r.getAssignmentId(),-1))).map(row -> {
             var visible = overlayPending(jobId,row);
             visible.setPdfName(names.get(visible.getAssignmentId()));
+            visible.setNote(notes.getOrDefault(ProductionDraftStore.noteKey(row),ProductionWorkNote.empty()));
             var link=sourceLinks.get(visible.getAssignmentId());
             if(link!=null) {
                 var source=sourceFiles.get(link.sourceFileId());
@@ -115,6 +118,41 @@ public class ProductionAllocationService {
         }).toList();
     }
 
+    private ProductionWorkDetailResponse noteRecord(UUID jobId,UUID recordId) {
+        return liveWorkDetails(jobId).stream().filter(r->recordId.equals(r.getAssignmentId())).findFirst()
+            .orElseThrow(()->new BadRequestException("Work Details record no longer exists. Reload the details."));
+    }
+
+    @Transactional(readOnly=true)
+    public ProductionWorkNote getNote(UUID jobId,UUID recordId) {
+        var row=noteRecord(jobId,recordId);
+        return drafts.workNotes(jobId).getOrDefault(ProductionDraftStore.noteKey(row),ProductionWorkNote.empty());
+    }
+
+    static void validateNote(ProductionWorkNote.Change change,long revision) {
+        if(change==null||change.content()==null||change.revision()==null||change.content().length()>ProductionWorkNote.MAX_LENGTH||change.content().indexOf('\0')>=0)
+            throw new BadRequestException("Enter a valid note of at most 10000 characters.");
+        if(change.revision()!=revision)
+            throw new BadRequestException("Another user has changed this note. Copy your text, then reload the saved note before editing again.");
+    }
+
+    @Transactional
+    public ProductionWorkNote saveNote(UUID jobId,UUID recordId,ProductionWorkNote.Change change) {
+        drafts.lockJob(jobId);
+        var row=noteRecord(jobId,recordId);
+        String key=ProductionDraftStore.noteKey(row);
+        var old=drafts.workNotes(jobId).getOrDefault(key,ProductionWorkNote.empty());
+        validateNote(change,old.revision());
+        if(old.content().equals(change.content())) return old;
+        var actor=users.findById(SecurityUtils.getCurrentUserId()).orElseThrow(()->new BadRequestException("Current user not found."));
+        String name=actor.getEmployeeProfile()!=null?actor.getEmployeeProfile().getFullName():null;
+        if(name==null||name.isBlank())name=Objects.toString(actor.getUserCode(),"Unknown user");
+        if(name.length()>255)name=name.substring(0,255);
+        var note=new ProductionWorkNote(change.content(),old.revision()+1,name,OffsetDateTime.now(java.time.ZoneOffset.UTC));
+        drafts.saveWorkNote(jobId,key,note);
+        return note;
+    }
+
     private List<ProductionWorkDetailResponse> liveWorkDetails(UUID jobId) {
         return liveWorkDetails(jobId,false);
     }
@@ -123,13 +161,13 @@ public class ProductionAllocationService {
         List<ProductionWorkDetailResponse> actual = jobService.getProductionWorkDetails(jobId);
         if (includeTimerTimes) {
             // Multi-job allocations cannot be reliably attributed to one Work Details record.
-            var eligible = actual.stream().filter(r -> !r.isMultiJob() && "Completed".equals(r.getStatus()) && r.getTaskId()!=null && r.getEmployeeId()!=null).toList();
+            var eligible = actual.stream().filter(r -> !r.isMultiJob() && r.getTaskId()!=null && r.getEmployeeId()!=null).toList();
             var ids = eligible.stream().map(ProductionWorkDetailResponse::getTaskId).distinct().toList();
             if (!ids.isEmpty()) {
                 var timerTimes = ProductionWorkTimerTimes.index(logs.findProductionSessionTimes(ids,jobId));
                 for (var r : eligible) {
                     var times = timerTimes.get(new ProductionWorkTimerTimes.Key(r.getTaskId(),r.getEmployeeId()));
-                    if (times != null) { r.setWorkwiseStartedAt(times.start()); r.setWorkwiseEndedAt(times.end()); }
+                    if (times != null) { r.setWorkwiseStartedAt(times.start()); r.setWorkwiseEndedAt("Completed".equals(r.getStatus()) ? times.end() : null); }
                 }
             }
         }
@@ -170,9 +208,12 @@ public class ProductionAllocationService {
                     .filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(null));
                 Set<String> statuses = new HashSet<>(); members.forEach(m->statuses.add(m.getStatus()));
                 d.setStatus(statuses.size()==1?statuses.iterator().next():"Mixed");
-                if (includeTimerTimes && g.materialized() && members.size()==g.members().size() && "Completed".equals(d.getStatus())) {
-                    var combined = ProductionWorkTimerTimes.combine(members.stream().map(m -> m.getWorkwiseStartedAt()==null || m.getWorkwiseEndedAt()==null ? null : new ProductionWorkTimerTimes.Times(m.getWorkwiseStartedAt(),m.getWorkwiseEndedAt())).toList());
-                    if (combined!=null) { d.setWorkwiseStartedAt(combined.start()); d.setWorkwiseEndedAt(combined.end()); }
+                if (includeTimerTimes && g.materialized()) {
+                    var combined = ProductionWorkTimerTimes.combine(members.stream().map(m -> m.getWorkwiseStartedAt()==null ? null : new ProductionWorkTimerTimes.Times(m.getWorkwiseStartedAt(),m.getWorkwiseEndedAt())).toList());
+                    if (combined!=null) {
+                        d.setWorkwiseStartedAt(combined.start());
+                        d.setWorkwiseEndedAt(members.size()==g.members().size() && "Completed".equals(d.getStatus()) ? combined.end() : null);
+                    }
                 }
             }
         }
@@ -359,6 +400,10 @@ public class ProductionAllocationService {
             drafts.updateLinkedTaskSchedule(jobId,recordId,request.getAssignedDate(),request.getDueDate(),request.getAssignedBy());
             // Synchronize the editable article label when explicitly changed, not the registered physical source.
             if(chapterChanged) drafts.savePdfName(jobId,recordId,true,normalizePdfName(request.getChapterArticleBatch()));
+        }
+        // A one-to-one legacy employee replacement is unambiguous; retain the file note.
+        if(group==null&&!jobChanged&&previous.size()==1&&employeeIds.size()==1&&row.getEmployeeId()!=null&&!employeeIds.contains(row.getEmployeeId())) {
+            drafts.moveWorkNote(jobId,ProductionDraftStore.noteKey(row),"task:"+taskId+":"+employeeIds.get(0));
         }
         entityManager.flush(); entityManager.clear();
         return getWorkDetails(jobId);
@@ -617,6 +662,10 @@ public class ProductionAllocationService {
                 savedId = storeOnly(job,c,base);
             }
             if (savedId != null) {
+                if(base!=null&&!savedId.equals(base.getAssignmentId())) {
+                    boolean targetDraft=publish ? c.grouped() || wantsGroup(c) || !base.isTaskCreated() : base.isDraft();
+                    if(targetDraft) drafts.moveWorkNote(jobId,ProductionDraftStore.noteKey(base),"record:"+savedId);
+                }
                 // On ordinary Save/Save All the effective local status is authoritative.
                 // Publishing already-saved changes transfers their timestamps rather than resetting them.
                 if(!c.pdfNameOnly()) {
@@ -668,6 +717,7 @@ public class ProductionAllocationService {
     void removeLocal(UUID jobId, ProductionWorkDetailResponse base) {
         if(base==null) throw new BadRequestException("Select a saved Work Details record.");
         UUID id=base.getAssignmentId();
+        drafts.deleteWorkNote(jobId,ProductionDraftStore.noteKey(base));
         drafts.clearPending(jobId,id);
         drafts.deleteWorkTimes(jobId,id,false);
         if(base.isGrouped()) {
@@ -895,6 +945,7 @@ public class ProductionAllocationService {
         List<UUID> members=new ArrayList<>();
         for(UUID employeeId:selectedEmployees) {
             TaskEmployeeAssignment a=retained.get(employeeId);
+            boolean newRecipient = a == null;
             if(a==null) {
                 a=taskService.newPendingAssignment(target,users.findById(employeeId).orElseThrow(),count);
             } else if(!a.getTask().getId().equals(target.getId())) {
@@ -908,6 +959,7 @@ public class ProductionAllocationService {
             a=employees.saveAndFlush(a);
             target.getEmployeeAssignments().add(a);
             applyStatus(target,a,status);
+            if (newRecipient) taskService.notifyNewAssignment(a, job.getJobIdCode());
             members.add(a.getId());
         }
         for(Task source:sources.values()) {
@@ -1063,11 +1115,13 @@ public class ProductionAllocationService {
             TaskJobAssignment link = jobLinks.get(0);
             link.setAssignedPages(count); links.save(link);
         }
+        boolean newRecipient = old == null || a.getUser() == null || !Objects.equals(a.getUser().getId(), user.getId());
         a.setUser(user); a.setAssignedPages(count); a.setProductionRemarks(remarks); a.setProductionIsbn(isbn); a.setUpdatedAt(OffsetDateTime.now());
         employees.saveAndFlush(a);
         if (old == null || shared) target.getEmployeeAssignments().add(a);
         if (shared) sync(old);
         applyStatus(target,a,status);
+        if (newRecipient) taskService.notifyNewAssignment(a, job.getJobIdCode());
         if (c.draft()) drafts.delete(job.getId(),c.assignmentId());
         return a.getId();
     }

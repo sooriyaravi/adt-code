@@ -36,8 +36,8 @@ class ProductionReportServiceTest {
         return ProductionReportService.reportData(book(),List.of(row(SOURCE_B,"BKM-ref","References",1,10),row(SOURCE_A,"BDM-chap1","BDM_Book-chap1",21,null),row(SOURCE_A,"FM","FM_Book",1,20)),
             List.of(new ProductionSourceFile(SOURCE_A,"Book",600),new ProductionSourceFile(SOURCE_B,"References",10)),Map.of(EMP_B,"Employee B",EMP_A,"Employee A"),Map.of(PROCESS,"Tagging"),"Report User",ZonedDateTime.parse("2026-12-04T14:30:00+05:30[Asia/Kolkata]"));
     }
-    @Test void includesAllSourcesAndKeepsPhysicalCountForIncompleteRanges() {
-        var data=sample();assertEquals(3,data.rows().size());assertEquals(610L,data.pages());
+    @Test void parentCountIsIndependentOfIncompleteRanges() {
+        var data=sample();assertEquals(3,data.rows().size());assertEquals(600L,data.pages());
         assertEquals("FM",data.rows().get(0)[1]);assertEquals("BDM",data.rows().get(1)[1]);assertEquals("BKM",data.rows().get(2)[1]);
         assertNull(data.rows().get(1)[5]);assertNull(data.rows().get(1)[6]);
         assertEquals("Employee A | Employee B",data.rows().get(0)[7]);assertEquals("Tagging",data.rows().get(0)[8]);assertEquals("",data.rows().get(0)[9]);
@@ -83,6 +83,26 @@ class ProductionReportServiceTest {
         assertEquals(DATE,ProductionReportService.reportData(book(),List.of(historical),List.of(),Map.of(),Map.of()).rows().get(0)[11]);
         assertEquals("",ProductionReportService.workwiseTime(historical,historical.getWorkwiseEndedAt()));
     }
+    @Test void runningRecordExportsRealStartAndNoCompletion() {
+        var r=row(SOURCE_A,"FM","FM_Book",1,20).toBuilder().status("In Progress")
+            .workwiseStartedAt(java.time.OffsetDateTime.parse("2026-12-03T03:45:20Z")).build();
+        var data=ProductionReportService.reportData(book(),List.of(r),List.of(),Map.of(),Map.of());
+        assertEquals("03-Dec-2026 09:15:20",data.rows().get(0)[13]);
+        assertEquals("",data.rows().get(0)[14]);
+    }
+    @Test void noteIsExportedAsPlainMultilineText() throws Exception {
+        String content="Page 15: figure missing.\nPage 18: verify equation.";
+        var r=row(SOURCE_A,"FM","FM_Book",1,20).toBuilder()
+            .note(new com.arrowdatatech.adt_production_report.job.dto.ProductionWorkNote(content,1,"Editor",java.time.OffsetDateTime.now())).build();
+        var data=ProductionReportService.reportData(book(),List.of(r),List.of(),Map.of(),Map.of());
+        assertEquals(content,data.rows().get(0)[17]);
+        try(var wb=new XSSFWorkbook(new ByteArrayInputStream(ProductionReportService.excel(data)))) {
+            var sheet=wb.getSheetAt(0);assertEquals("Note",sheet.getRow(11).getCell(17).getStringCellValue());
+            assertEquals(content,sheet.getRow(12).getCell(17).getStringCellValue());
+        }
+        var pdf=new PdfReader(ProductionReportService.pdf(data));
+        try {String text=PdfTextExtractor.getTextFromPage(pdf,1);assertTrue(text.contains("Note"));assertTrue(text.contains("figure"));assertTrue(text.contains("missing."));assertTrue(text.contains("verify"));assertTrue(text.contains("equation."));}finally{pdf.close();}
+    }
     @Test void legacyWholeBookAndMultiBookRemainAccurate() {
         var whole=ProductionWorkDetailResponse.builder().assignedPagesStr("All Pages").taskCreated(true).status("Completed").build();
         assertNull(ProductionReportService.total(whole,600));
@@ -104,7 +124,7 @@ class ProductionReportServiceTest {
             assertEquals(CellType.NUMERIC,s.getRow(12).getCell(4).getCellType());assertEquals(20d,s.getRow(12).getCell(6).getNumericCellValue());
             assertTrue(DateUtil.isCellDateFormatted(s.getRow(12).getCell(11)));assertEquals(DATE,s.getRow(12).getCell(11).getLocalDateTimeCellValue().toLocalDate());
             assertEquals("Employee A | Employee B",s.getRow(12).getCell(7).getStringCellValue());
-            assertEquals(CellType.NUMERIC,s.getRow(15).getCell(6).getCellType());assertEquals(610d,s.getRow(15).getCell(6).getNumericCellValue());assertNotNull(s.getPaneInformation());assertTrue(s.getPaneInformation().isFreezePane());
+            assertEquals(CellType.NUMERIC,s.getRow(15).getCell(6).getCellType());assertEquals(600d,s.getRow(15).getCell(6).getNumericCellValue());assertNotNull(s.getPaneInformation());assertTrue(s.getPaneInformation().isFreezePane());
         }
     }
     @Test void pdfRepeatsColumnHeadersAndContainsEveryRecord() throws Exception {
@@ -175,20 +195,20 @@ class ProductionReportServiceTest {
         var published=ProductionWorkDetailResponse.builder().assignedPagesStr("A-1 - A-10").taskCreated(true).build();
         assertEquals(10,ProductionReportService.total(published,600));
     }
-    @Test void importedCountWithoutBoundariesIsBlankAndFooterCountsSourcesOnce() throws Exception {
+    @Test void importedCountWithoutBoundariesIsBlankAndFooterUsesParent() throws Exception {
         var imported=row(SOURCE_A,"BDM","Imported",null,null).toBuilder().importedFile(true).sourcePageCount(25).build();
         var other=row(SOURCE_B,"BKM","Other",null,null).toBuilder().importedFile(true).sourcePageCount(40).build();
         var sources=List.of(new ProductionSourceFile(SOURCE_A,"Imported",25),new ProductionSourceFile(SOURCE_B,"Other",40));
         var data=ProductionReportService.reportData(book(),List.of(imported,other),sources,Map.of(),Map.of());
-        assertEquals(65L,data.pages());assertNull(data.rows().get(0)[4]);assertNull(data.rows().get(0)[5]);assertNull(data.rows().get(0)[6]);
+        assertEquals(600L,data.pages());assertNull(data.rows().get(0)[4]);assertNull(data.rows().get(0)[5]);assertNull(data.rows().get(0)[6]);
         try(var wb=new XSSFWorkbook(new ByteArrayInputStream(ProductionReportService.excel(data)))) {
-            var sheet=wb.getSheetAt(0);assertEquals("",sheet.getRow(12).getCell(6).getStringCellValue());assertEquals(65d,sheet.getRow(14).getCell(6).getNumericCellValue());
+            var sheet=wb.getSheetAt(0);assertEquals("",sheet.getRow(12).getCell(6).getStringCellValue());assertEquals(600d,sheet.getRow(14).getCell(6).getNumericCellValue());
         }
         var split=row(SOURCE_A,"BDM-chap1","Split",1,10);
         var subdivided=ProductionReportService.reportData(book(),List.of(imported,split,other),sources,Map.of(),Map.of());
-        assertEquals(65L,subdivided.pages());
+        assertEquals(600L,subdivided.pages());
         try(var wb=new XSSFWorkbook(new ByteArrayInputStream(ProductionReportService.excel(subdivided)))) {
-            assertEquals(65d,wb.getSheetAt(0).getRow(15).getCell(6).getNumericCellValue());
+            assertEquals(600d,wb.getSheetAt(0).getRow(15).getCell(6).getNumericCellValue());
         }
         assertNull(ProductionReportService.total(imported.toBuilder().draftStartPage(1).build(),600));
         assertEquals(10,ProductionReportService.total(imported.toBuilder().draftStartPage(1).draftEndPage(10).build(),600));
@@ -199,22 +219,49 @@ class ProductionReportServiceTest {
         assertNull(ProductionReportService.total(single,600,35,2));
         assertNull(ProductionReportService.total(single.toBuilder().draftStartPage(1).build(),600));
     }
-    @Test void reportFooterUsesRegisteredSourceCountInsteadOfEditedRanges() throws Exception {
+    @Test void reportFooterUsesParentInsteadOfEditedRanges() throws Exception {
         var a=row(SOURCE_A,"BDM","A",1,30).toBuilder().sourcePageCount(50).build();
         var b=row(SOURCE_B,"BKM","B",1,60).toBuilder().sourcePageCount(80).build();
         var sources=List.of(new ProductionSourceFile(SOURCE_A,"A",50),new ProductionSourceFile(SOURCE_B,"B",80));
         var data=ProductionReportService.reportData(book(),List.of(a,b),sources,Map.of(),Map.of());
-        assertEquals(30,data.rows().get(0)[6]);assertEquals(60,data.rows().get(1)[6]);assertEquals(130L,data.pages());
+        assertEquals(30,data.rows().get(0)[6]);assertEquals(60,data.rows().get(1)[6]);assertEquals(600L,data.pages());
         try(var wb=new XSSFWorkbook(new ByteArrayInputStream(ProductionReportService.excel(data)))) {
-            var cell=wb.getSheetAt(0).getRow(14).getCell(6);assertEquals(CellType.NUMERIC,cell.getCellType());assertEquals(130d,cell.getNumericCellValue());
+            var cell=wb.getSheetAt(0).getRow(14).getCell(6);assertEquals(CellType.NUMERIC,cell.getCellType());assertEquals(600d,cell.getNumericCellValue());
         }
-        assertEquals(130L,ProductionReportService.reportData(book(),List.of(b),sources,Map.of(),Map.of()).pages());
+        assertEquals(600L,ProductionReportService.reportData(book(),List.of(b),sources,Map.of(),Map.of()).pages());
     }
-    @Test void footerUsesRegisteredCountsIncludingLegacyAndNeverAllocationTotals() {
+    @Test void footerUsesParentEvenWithoutRegisteredSources() {
         var sources=List.of(new ProductionSourceFile(SOURCE_A,"A",50),new ProductionSourceFile(SOURCE_B,"B",80),new ProductionSourceFile(UUID.randomUUID(),"Legacy",100));
         var data=ProductionReportService.reportData(book(),List.of(row(SOURCE_A,"BDM","A",101,150)),sources,Map.of(),Map.of());
-        assertEquals(230L,data.pages());assertEquals(50,data.rows().get(0)[6]);
-        assertEquals(0L,ProductionReportService.reportData(book(),List.of(row(SOURCE_A,"BDM","A",1,50)),List.of(),Map.of(),Map.of()).pages());
+        assertEquals(600L,data.pages());assertEquals(50,data.rows().get(0)[6]);
+        assertEquals(600L,ProductionReportService.reportData(book(),List.of(row(SOURCE_A,"BDM","A",1,50)),List.of(),Map.of(),Map.of()).pages());
+    }
+    @Test void remainingPagesUsesSavedFinishRowsAndExportsNumericValues() throws Exception {
+        var a=row(SOURCE_A,"FM","A",1,100).toBuilder().status("Completed").build();
+        var b=row(SOURCE_A,"BDM","B",101,250).toBuilder().status("FINISH").build();
+        var c=row(SOURCE_B,"BDM","C",1,200).toBuilder().status("Mixed").build();
+        var data=ProductionReportService.reportData(book(),List.of(a,b,c),List.of(),Map.of(),Map.of());
+        assertEquals(600L,data.pages());assertEquals(250L,data.finishedPages());assertEquals(350L,data.remainingPages());assertEquals(0L,data.excessPages());
+        try(var wb=new XSSFWorkbook(new ByteArrayInputStream(ProductionReportService.excel(data)))) {
+            var footer=wb.getSheetAt(0).getRow(15);
+            assertEquals(600d,footer.getCell(6).getNumericCellValue());
+            assertEquals("Remaining Pages",footer.getCell(7).getStringCellValue());
+            assertEquals(350d,footer.getCell(9).getNumericCellValue());
+        }
+        var pdf=new PdfReader(ProductionReportService.pdf(data));
+        try {String text=PdfTextExtractor.getTextFromPage(pdf,1);assertTrue(text.contains("Remaining Pages"));assertTrue(text.contains("350"));}finally{pdf.close();}
+        var reopened=ProductionReportService.reportData(book(),List.of(a.toBuilder().status("Pending").build(),b,c),List.of(),Map.of(),Map.of());
+        assertEquals(450L,reopened.remainingPages());
+        var shortBook=JobResponse.builder().id(JOB).pageCount(200).build();
+        var mismatch=ProductionReportService.reportData(shortBook,List.of(a,b,c),List.of(),Map.of(),Map.of());
+        assertEquals(0L,mismatch.remainingPages());assertEquals(50L,mismatch.excessPages());assertTrue(mismatch.totalsRemark().contains("exceed total by 50"));
+        var unknownBook=JobResponse.builder().id(JOB).build();
+        var unknown=ProductionReportService.reportData(unknownBook,List.of(a),List.of(new ProductionSourceFile(SOURCE_A,"Book",600)),Map.of(),Map.of());
+        assertNull(unknown.pages());assertNull(unknown.remainingPages());
+        try(var wb=new XSSFWorkbook(new ByteArrayInputStream(ProductionReportService.excel(unknown)))) {
+            var footer=wb.getSheetAt(0).getRow(13);
+            assertEquals("—",footer.getCell(6).getStringCellValue());assertEquals("—",footer.getCell(9).getStringCellValue());
+        }
     }
     @Test void pdfColumnWidthsFitStatusesTimestampsAndHeaderWords() throws Exception {
         var bf=com.itextpdf.text.pdf.BaseFont.createFont(com.itextpdf.text.pdf.BaseFont.HELVETICA,com.itextpdf.text.pdf.BaseFont.WINANSI,false);
@@ -224,7 +271,7 @@ class ProductionReportServiceTest {
         var data=new ProductionReportService.ReportData(base.summary(),Collections.singletonList(row),base.pages(),base.generatedBy(),base.generatedAt());
         float available=com.itextpdf.text.PageSize.A3.rotate().getWidth()-48;
         float[] widths=ProductionReportService.pdfColumnWidths(data,bf,available);
-        assertEquals(17,widths.length);
+        assertEquals(18,widths.length);
         float total=0;for(float w:widths){assertTrue(w>0);total+=w;}
         assertEquals(available,total,.01f);
         assertTrue(widths[0]>=bf.getWidthPoint("S.No.",9)+6);

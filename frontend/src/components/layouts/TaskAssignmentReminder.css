@@ -1,0 +1,40 @@
+/* A single stack prevents overlap with the existing Hourly Graph reminder. */
+.adt-notification-stack {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 48px);
+  pointer-events: none;
+}
+.adt-notification-stack > .global-popup-notification {
+  position: relative;
+  bottom: auto;
+  right: auto;
+  max-width: 100%;
+  box-sizing: border-box;
+  pointer-events: auto;
+  flex-shrink: 0;
+}
+.adt-notification-stack > .task-assignment-popup { cursor: default; }
+.task-assignment-title { margin: 0 16px 0 0; font-weight: 700; font-size: 14px; color: #fff; }
+.task-assignment-list { max-height: min(220px, 35vh); overflow-y: auto; overflow-x: hidden; }
+.task-assignment-details { border-top: 1px solid rgba(255,255,255,.15); padding: 8px 0; display: grid; gap: 5px; }
+.task-assignment-details p { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
+.task-assignment-field { display: grid; grid-template-columns: 86px minmax(0,1fr); gap: 8px; align-items: start; font-size: 12px; }
+.task-assignment-field span { color: #cbd5e1; }
+.task-assignment-field strong { font-weight: 600; text-align: right; color: #fff; overflow-wrap: anywhere; }
+.task-assignment-close, .task-assignment-action { background: none; border: 0; font-family: inherit; cursor: pointer; }
+.task-assignment-action { padding: 5px 0 0; }
+@media (max-height: 600px) { .task-assignment-list { max-height: 22vh; } }
+
+.task-assignment-title, .task-assignment-field span, .task-assignment-field strong, .task-assignment-details p { color:#000; }
+.task-assignment-details { border-top-color:#f5a0b5; }
+.adt-notification-stack { overflow-y:auto; overscroll-behavior:contain; }
+.adt-notification-stack:has(> :nth-child(3)) .task-assignment-list { max-height:min(120px, 18vh); }
+.pending-task-popup .task-assignment-details { background:#fff; border:1px solid #f5a0b5; border-radius:4px; padding:7px; margin-bottom:5px; }

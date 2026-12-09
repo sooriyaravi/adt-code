@@ -30,6 +30,11 @@ export default function RoleWorkwiseDashboard() {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('workwise');
   const [now, setNow] = useState(new Date());
+  useEffect(() => {
+    const openTask = () => setActiveTab('workwise');
+    window.addEventListener('adt-open-assigned-task', openTask);
+    return () => window.removeEventListener('adt-open-assigned-task', openTask);
+  }, []);
   const [attendanceToday, setAttendanceToday] = useState(null);
   const [loadingAttendance, setLoadingAttendance] = useState(true);
 

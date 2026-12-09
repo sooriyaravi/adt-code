@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import "./HourlyGraph.css";
+import { createPortal } from "react-dom";
 import { apiCall, getCurrentUser } from "../../utils/api";
 
 const HOUR_ACCENT_CLASSES = ["h1", "h2", "h3", "h4", "h5", "h6", "h7", "h8", "h9", "h10", "h11", "h12"];
@@ -1347,11 +1348,11 @@ export default function HourlyGraph() {
             </div>
 
             {/* ── Floating Pop-Up Notification Reminder ── */}
-            {notification && (
-                <div className="hg-popup-notification">
+            {notification && createPortal(
+                <div className="hg-popup-notification global-popup-notification">
                     <span className="hg-popup-close" onClick={() => setNotification(null)}>✕</span>
                     <p>{notification.message}</p>
-                </div>
+                </div>, document.querySelector(".adt-notification-stack") || document.body
             )}
 
             {/* ── Dropdown Overlay ── */}

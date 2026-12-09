@@ -81,3 +81,14 @@
     opacity: 1;
   }
 }
+
+/* Shared light notification palette. Native desktop notifications use OS settings. */
+.global-popup-notification { background:#ffd6e0; color:#000; border-color:#f5a0b5; border-left-color:#d81b60; box-shadow:0 8px 25px rgba(0,0,0,.12); }
+.global-popup-notification:hover { border-color:#f5a0b5; box-shadow:0 10px 30px rgba(0,0,0,.16); }
+.global-popup-text, .global-popup-action, .global-popup-close, .global-popup-notification:hover .global-popup-action { color:#000; }
+
+/* ArrowDataTech notification actions, not general form buttons. */
+.global-popup-notification { backdrop-filter:none; -webkit-backdrop-filter:none; }
+.global-popup-notification .global-popup-action { display:inline-flex; justify-content:center; align-items:center; align-self:stretch; box-sizing:border-box; background:linear-gradient(90deg,#FF3B5C,#0DB4CC); color:#000; border:0; border-radius:5px; padding:8px 12px; cursor:pointer; }
+.global-popup-notification .global-popup-action:hover { filter:brightness(.96); color:#000; }
+.global-popup-notification .global-popup-action:focus-visible { outline:2px solid #1e3a5f; outline-offset:2px; }

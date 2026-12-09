@@ -75,7 +75,7 @@ function computeSummary(empRecord, year, month) {
   const days = buildDays(year, month);
   let present = 0, absent = 0, half = 0, ph = 0, wo = 0;
   days.forEach(({ day, isSunday }) => {
-    const s = empRecord[day] || (isSunday ? 'PH' : '');
+    const s = empRecord[day] ?? (isSunday ? 'PH' : '');
     if (s === 'P') present++;
     else if (s === 'A') absent++;
     else if (s === 'H') { present += 0.5; half++; }
@@ -107,18 +107,25 @@ const CYCLE_SUNDAY = {
   '': 'PH', PH: 'WO', WO: 'P', P: 'A', A: 'H', H: 'PH',
 };
 
-const StatusCell = ({ value, onChange, isSunday, disabled }) => {
+const formatAttendanceTime = value => new Date(value).toLocaleString('en-IN', { timeZone:'Asia/Kolkata', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:true });
+const StatusCell = ({ value, onChange, isSunday, disabled, times }) => {
   const cycle = isSunday ? CYCLE_SUNDAY : CYCLE_WEEKDAY;
   const s = STATUS[value] || STATUS['-'];
+  const tooltip = value==='H' ? [s.label] : [];
+  if (value==='H' && times?.checkInTime) {
+    tooltip.push(`Check-in: ${formatAttendanceTime(times.checkInTime)} IST`);
+    if (times.checkOutTime) tooltip.push(`Check-out: ${formatAttendanceTime(times.checkOutTime)} IST`);
+  }
   return (
     <button
       className={`att-cell att-cell-${(value || 'empty').toLowerCase()}`}
       style={{ color: s.color, borderColor: s.color + '40', cursor: disabled ? 'default' : 'pointer' }}
       onClick={() => !disabled && onChange(cycle[value] ?? (isSunday ? 'PH' : ''))}
-      title={s.label}
+      aria-label={value ? s.label : "Not yet marked"}
+      title={value==='H' ? tooltip.join("\n") : undefined}
       disabled={disabled}
     >
-      {value || '·'}
+      {value || ''}
     </button>
   );
 };
@@ -129,6 +136,11 @@ const StatusCell = ({ value, onChange, isSunday, disabled }) => {
 const Attendance = () => {
   const [employees, setEmployees] = useState([]);
   const [attendance, setAttendance] = useState({});
+  const [attendanceTimes, setAttendanceTimes] = useState({});
+  const edits = useRef({});
+  const requestVersion = useRef(0);
+  const savingRef = useRef(false);
+  const loadingRef = useRef(false);
   const [salaryDetails, setSalaryDetails] = useState({});
   const [hiddenEmpIds, setHiddenEmpIds] = useState(new Set());
 
@@ -161,13 +173,16 @@ const Attendance = () => {
   };
 
   // ── Load monthly data from backend ───────────────────────────
-  const loadMonth = useCallback(async (year, month) => {
+  const loadMonth = useCallback(async (year, month, refresh = false) => {
+    if (refresh && (savingRef.current || loadingRef.current)) return;
+    const version = ++requestVersion.current;
     try {
-      setLoading(true);
+      if (!refresh) { loadingRef.current = true; setLoading(true); }
       const data = await apiCall(
         `/attendance/monthly?year=${year}&month=${month}`);
 
-      setEmployees(data.employees || []);
+      if (version !== requestVersion.current || (refresh && savingRef.current)) return;
+      if (!refresh) setEmployees(data.employees || []);
 
       // Merge backend records with Sunday defaults
       const days = buildDays(year, month);
@@ -181,7 +196,12 @@ const Attendance = () => {
             : (isSunday ? 'PH' : '');
         });
       });
+      Object.entries(edits.current).forEach(([id, values]) => {
+        if (att[id]) Object.assign(att[id], values);
+      });
       setAttendance(att);
+      setAttendanceTimes(data.attendanceTimes || {});
+      if (refresh) return;
 
       // Salary details: keyed by employeeId
       const sal = {};
@@ -194,16 +214,20 @@ const Attendance = () => {
 
     } catch (err) {
       console.error('Failed to load attendance:', err.message);
-      // Fallback to empty local state
-      setAttendance({});
-      setSalaryDetails({});
+      if (!refresh && version === requestVersion.current) { setAttendance({}); setAttendanceTimes({}); setSalaryDetails({}); }
     } finally {
-      setLoading(false);
+      if (!refresh && version === requestVersion.current) { loadingRef.current = false; setLoading(false); }
     }
   }, []);
 
   useEffect(() => {
+    edits.current = {};
     loadMonth(selYear, selMonth);
+    const timer = window.setInterval(() => {
+      const today = new Date();
+      if (selYear === today.getFullYear() && selMonth === today.getMonth()) loadMonth(selYear, selMonth, true);
+    }, 30000);
+    return () => { window.clearInterval(timer); ++requestVersion.current; };
   }, [selYear, selMonth, loadMonth]);
 
   // ── Scroll width observers ────────────────────────────────────
@@ -249,6 +273,8 @@ const Attendance = () => {
 
   // ── Update single cell (local state only) ──────────────────────
   const updateCell = useCallback((empId, day, val) => {
+    if (savingRef.current) return;
+    edits.current = {...edits.current, [empId]: {...edits.current[empId], [day]: val}};
     setAttendance(prev => ({
       ...prev,
       [empId]: { ...prev[empId], [day]: val },
@@ -257,9 +283,11 @@ const Attendance = () => {
 
   // ── Quick mark all employees for a day (local state only) ──────
   const quickMarkDay = useCallback((day, status) => {
+    if (savingRef.current) return;
     const isSunday = days.find(d => d.day === day)?.isSunday;
     const finalStatus = status === 'CLEAR' ? (isSunday ? 'PH' : '') : status;
 
+    employees.forEach(emp => { edits.current = {...edits.current, [emp.id]: {...edits.current[emp.id], [day]: finalStatus}}; });
     setAttendance(prev => {
       const next = { ...prev };
       employees.forEach(emp => {
@@ -270,21 +298,27 @@ const Attendance = () => {
   }, [employees, days]);
 
   const handleSaveAttendance = useCallback(async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    ++requestVersion.current;
+    const changes = edits.current;
     setSavingAttendance(true);
     try {
       await apiCall('/attendance/monthly/save', 'POST', {
         year: selYear,
         month: selMonth,
-        attendance: attendance,
+        attendance: changes,
       });
+      if (edits.current === changes) edits.current = {};
       alert('Attendance updated successfully!');
     } catch (err) {
       console.error('Save failed:', err.message);
       alert('Failed to save attendance: ' + err.message);
     } finally {
+      savingRef.current = false;
       setSavingAttendance(false);
     }
-  }, [selYear, selMonth, attendance]);
+  }, [selYear, selMonth]);
 
   const handleClearMonthData = useCallback(async () => {
     if (!window.confirm(`Are you sure you want to permanently clear all attendance records and salary details for ${MONTHS[selMonth]} ${selYear}? This will delete everything for this month in the database and cannot be undone.`)) {
@@ -294,6 +328,7 @@ const Attendance = () => {
     try {
       await apiCall(`/attendance/monthly?year=${selYear}&month=${selMonth}`, 'DELETE');
       alert('Attendance month data cleared successfully!');
+      edits.current = {};
       loadMonth(selYear, selMonth);
     } catch (err) {
       alert('Failed to clear month data: ' + err.message);
@@ -812,11 +847,12 @@ const Attendance = () => {
                           className={isSunday ? 'att-sunday-col' : ''}>
                           <StatusCell
                             value={attendance[emp.id]?.[day]
-                              || (isSunday ? 'PH' : '')}
+                              ?? (isSunday ? 'PH' : '')}
+                            times={attendanceTimes[emp.id]?.[day]}
                             onChange={val =>
                               updateCell(emp.id, day, val)}
                             isSunday={isSunday}
-                            disabled={!hasPermission('attendance.update')}
+                            disabled={savingAttendance||!hasPermission('attendance.update')}
                           />
                         </td>
                       ))}

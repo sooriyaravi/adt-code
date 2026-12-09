@@ -443,3 +443,7 @@
   .pa-select, .pa-filter-input { max-width: 100%; }
   .pa-tab { padding: 8px 14px; font-size: 0.82rem; }
 }
+
+.pa-toast { background:#ffd6e0; color:#000; }
+.pa-toast.success { background:#ffd6e0; border-left:4px solid #059669; }
+.pa-toast.error { background:#ffd6e0; border-left:4px solid #dc2626; }

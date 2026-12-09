@@ -25,6 +25,18 @@ public class JobController {
         private final com.arrowdatatech.adt_production_report.job.service.WorkDetailsAccess workDetailsAccess;
         private final com.arrowdatatech.adt_production_report.job.service.ProductionAllocationService productionAllocationService;
 
+        @GetMapping("/{id}/production/work-details/{recordId}/note")
+        @PreAuthorize("@workDetailsAccess.canView()")
+        public ResponseEntity<ApiResponse<ProductionWorkNote>> getWorkNote(@PathVariable UUID id,@PathVariable UUID recordId) {
+                return ResponseEntity.ok(ApiResponse.success("Note retrieved",productionAllocationService.getNote(id,recordId)));
+        }
+
+        @PutMapping("/{id}/production/work-details/{recordId}/note")
+        @PreAuthorize("@workDetailsAccess.canManage()")
+        public ResponseEntity<ApiResponse<ProductionWorkNote>> saveWorkNote(@PathVariable UUID id,@PathVariable UUID recordId,@RequestBody ProductionWorkNote.Change change) {
+                return ResponseEntity.ok(ApiResponse.success("Note saved",productionAllocationService.saveNote(id,recordId,change)));
+        }
+
         @GetMapping("/{id}/production/work-details/source-files")
         @PreAuthorize("@workDetailsAccess.canView()")
         public ResponseEntity<ApiResponse<List<com.arrowdatatech.adt_production_report.job.dto.ProductionSourceFile>>> getProductionSourceFiles(@PathVariable UUID id) {

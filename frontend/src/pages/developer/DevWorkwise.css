@@ -665,3 +665,8 @@
 
 .dww-page-items select { padding: 0 !important; margin: 0 !important; }
 .dww-page-items label { padding: 0 !important; margin: 0 !important; }
+
+.dww-toast, .dww-toast.info { background:#ffd6e0; color:#000; }
+.dww-toast.error { background:#ffd6e0; }
+.dww-toast.warning { background:#ffd6e0; }
+.dww-toast-message, .dww-toast-close, .dww-toast-close:hover { color:#000; }

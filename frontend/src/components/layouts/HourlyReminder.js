@@ -11,7 +11,7 @@ const ordinal = (n) => {
   return `${n}th`;
 };
 
-const playBeep = () => {
+export const playBeep = () => {
   try {
     const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     const playTone = (time, duration) => {
@@ -28,6 +28,7 @@ const playBeep = () => {
     };
     playTone(audioCtx.currentTime, 0.25);
     playTone(audioCtx.currentTime + 0.3, 0.25);
+    window.setTimeout(() => audioCtx.close().catch(() => {}), 800);
   } catch (err) {
     console.warn('Could not play reminder beep:', err);
   }

@@ -49,7 +49,7 @@ public class ProductionReportService {
         this.jobs=jobs; this.allocations=allocations; this.groups=groups;
     }
 
-    static final String[] HEADERS={"S.No.","File Split","ISBN","File/Article","Start Page","End Page","Total Pages","Employee Assigned","Process","QC / VALID Employee","Task Creator","Assigned Date","Due Date","Start Time","End Time","Status","Task Creation Status"};
+    static final String[] HEADERS={"S.No.","File Split","ISBN","File/Article","Start Page","End Page","Total Pages","Employee Assigned","Process","QC / VALID Employee","Task Creator","Assigned Date","Due Date","Start Time","End Time","Status","Task Creation Status","Note"};
     static final String[] SUMMARY_LABELS={"Client","Project","Task Name","Receive Date","Job ID","ISBN","Batch","Title Name","Page","PDF Type","Complexity","File Status"};
     private static final String[] SUMMARY_COLORS={"15803d","6d28d9","0369a1","92400e","1d4ed8","4338ca","9a3412","be185d","0f766e","86198f","3f6212","475569"};
     private static final String[] SUMMARY_BG={"f0fdf4","ede9fe","e0f2fe","fef3c7","dbeafe","e0e7ff","ffedd5","fce7f3","ccfbf1","fae8ff","ecfccb","f1f5f9"};
@@ -73,8 +73,12 @@ public class ProductionReportService {
     private static final Pattern RANGE=Pattern.compile("^(\\d+)\\s*[-–]\\s*(\\d+)$");
     private static final Pattern SPLIT=Pattern.compile("^([A-Z]{1,12})(?:-([a-z]{1,30}(?:[1-9]\\d*)?|[2-9]|[1-9]\\d+))?$");
     public record Download(String filename,String contentType,String base64) {}
-    record ReportData(Object[] summary,List<Object[]> rows,long pages,String generatedBy,ZonedDateTime generatedAt,Map<String,String> prefixColors) {
-        ReportData(Object[] summary,List<Object[]> rows,long pages,String generatedBy,ZonedDateTime generatedAt){this(summary,rows,pages,generatedBy,generatedAt,Map.of());}
+    record ReportData(Object[] summary,List<Object[]> rows,Long pages,String generatedBy,ZonedDateTime generatedAt,Map<String,String> prefixColors) {
+        ReportData(Object[] summary,List<Object[]> rows,Long pages,String generatedBy,ZonedDateTime generatedAt){this(summary,rows,pages,generatedBy,generatedAt,Map.of());}
+        long finishedPages(){return rows.stream().filter(r->"FINISH".equals(r[15])&&r[6] instanceof Number).mapToLong(r->((Number)r[6]).longValue()).sum();}
+        Long remainingPages(){return pages==null?null:Math.max(0L,pages-finishedPages());}
+        long excessPages(){return pages==null?0L:Math.max(0L,finishedPages()-pages);}
+        String totalsRemark(){return "Total Records: "+rows.size()+(excessPages()>0?" | Page count mismatch: finished pages exceed total by "+excessPages()+".":"");}
         String generatedLabel(){return GENERATED_DATE.format(generatedAt.withZoneSameInstant(REPORT_ZONE));}
         String jobLabel(){return "Job ID: "+text(summary[4]);}
     }
@@ -183,9 +187,9 @@ public class ProductionReportService {
             Map<UUID,Integer> order=new HashMap<>();for(int i=0;i<sources.size();i++)order.put(sources.get(i).id(),i);
             sorted.sort((a,b)->{if(a.getSourceFileId()==null)return b.getSourceFileId()==null?0:-1;if(b.getSourceFileId()==null)return 1;int c=Integer.compare(order.getOrDefault(a.getSourceFileId(),Integer.MAX_VALUE),order.getOrDefault(b.getSourceFileId(),Integer.MAX_VALUE));return c==0?(saved.stream().anyMatch(r->Objects.equals(r.getSourceFileId(),a.getSourceFileId())&&printedLabels(r))?0:Integer.compare(startSort(a),startSort(b))):c;});
         }
-        Map<UUID,Integer> knownPages=new HashMap<>();
-        for(var source:sources)if(source.id()!=null&&source.pageCount()!=null&&source.pageCount()>0)knownPages.put(source.id(),source.pageCount());
-        List<Object[]> rows=new ArrayList<>();long pages=knownPages.values().stream().mapToLong(Integer::longValue).sum();
+        // The footer uses the parent Production Pages value; source metadata is only for file handling/order.
+        Long pages=j.getPageCount()==null||j.getPageCount()<0?null:j.getPageCount().longValue();
+        List<Object[]> rows=new ArrayList<>();
         for(var r:sorted) {
             Integer[] p=range(r);Integer n=total(r,j.getPageCount());
             String[] label=labels(r);Object start=displayPage(label[0],p[0]),end=displayPage(label[1],p[1]);
@@ -194,14 +198,14 @@ public class ProductionReportService {
             if(r.isGroupConflict()&&!r.isPendingTaskChanges())task+=" / Review Tasks";
             rows.add(new Object[]{rows.size()+1,category(r.getChapterArticleBatch()),j.getXmlIsbn(),pdfName(r.getPdfName()),start,end,n,
                 names(selection(r.getEmployeeIds(),r.getEmployeeId()),r.getEmployeeId(),r.getEmployeeName(),r.getEmployeeNames(),employeeNames),
-                names(selection(r.getProcessIds(),r.getProcessId()),r.getProcessId(),r.getProcessName(),r.getProcessNames(),processNames),qcNames(r,employeeNames,processNames),creator,r.getAssignedDate(),r.getDueDate(),workwiseTime(r,r.getWorkwiseStartedAt()),workwiseTime(r,r.getWorkwiseEndedAt()),status(r.getStatus()),task});
+                names(selection(r.getProcessIds(),r.getProcessId()),r.getProcessId(),r.getProcessName(),r.getProcessNames(),processNames),qcNames(r,employeeNames,processNames),creator,r.getAssignedDate(),r.getDueDate(),workwiseTime(r,r.getWorkwiseStartedAt()),workwiseTime(r,r.getWorkwiseEndedAt()),status(r.getStatus()),task,r.getNote()==null?"":r.getNote().content()});
         }
         return new ReportData(summary,rows,pages,generatedBy,generatedAt);
     }
 
     private static final java.time.format.DateTimeFormatter WORK_TIME=java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss",Locale.ENGLISH);
     static String workwiseTime(ProductionWorkDetailResponse row, java.time.OffsetDateTime timestamp) {
-        if(timestamp==null || !"FINISH".equals(status(row.getStatus()))) return "";
+        if(timestamp==null) return "";
         var time=timestamp.atZoneSameInstant(REPORT_ZONE);
         return DATE.format(time)+" "+WORK_TIME.format(time);
     }
@@ -242,7 +246,7 @@ public class ProductionReportService {
             XSSFSheet sheet=wb.createSheet("Work Details");
             XSSFCellStyle title=style(wb,BEIGE,INK,true,false),header=style(wb,HEADER,INK,true,false),normal=style(wb,"ffffff",INK,false,false);
             XSSFCellStyle date=style(wb,"ffffff",INK,false,true);
-            int[] widths={7,12,20,34,13,13,13,36,34,36,23,28,17,28,28,17,23};
+            int[] widths={7,12,20,34,13,13,13,36,34,36,23,28,17,28,28,17,23,55};
             for(int i=0;i<widths.length;i++)sheet.setColumnWidth(i,widths[i]*256);
             XSSFCellStyle brand=style(wb,"1e293b","ffffff",true,false,16),brandTitle=style(wb,"1e293b","ffffff",true,false,13);
             Row company=sheet.createRow(0),reportTitle=sheet.createRow(1),metadata=sheet.createRow(2);
@@ -270,23 +274,27 @@ public class ProductionReportService {
             timeGroup.getCell(13).setCellValue("Complete Time");sheet.addMergedRegion(new CellRangeAddress(10,10,13,14));
             int headerIndex=11;Row hr=sheet.createRow(headerIndex);hr.setHeightInPoints(29);
             for(int i=0;i<HEADERS.length;i++){Cell c=hr.createCell(i);c.setCellValue(HEADERS[i]);c.setCellStyle(header);}
+            XSSFCellStyle noteStyle=style(wb,"ffffff",INK,false,false);noteStyle.setAlignment(HorizontalAlignment.LEFT);
             Map<String,XSSFCellStyle> styles=new HashMap<>();int rowIndex=headerIndex+1;
             for(Object[] rowData:data.rows()) {
                 Row row=sheet.createRow(rowIndex++);int lines=1;
                 for(int i=0;i<rowData.length;i++){
                     Cell c=row.createCell(i);Object v=rowData[i];write(c,v);
                     String[] p=palette(i,v,data.prefixColors());boolean special=i==1||i==7||i==9||i==15||i==16;
-                    c.setCellStyle(v instanceof LocalDate?date:special?styles.computeIfAbsent(p[0]+p[1]+((i==7||i==9)?"normal":"bold"),k->style(wb,p[0],p[1],!k.endsWith("normal"),false)):normal);
-                    if(v!=null)lines=Math.max(lines,Math.max(1,(v.toString().length()+Math.max(1,widths[i]-2)-1)/Math.max(1,widths[i]-2)));
+                    c.setCellStyle(i==17?noteStyle:v instanceof LocalDate?date:special?styles.computeIfAbsent(p[0]+p[1]+((i==7||i==9)?"normal":"bold"),k->style(wb,p[0],p[1],!k.endsWith("normal"),false)):normal);
+                    if(v!=null) {int lineCount=0;int chars=Math.max(1,widths[i]-2);for(String line:v.toString().split("\\R",-1))lineCount+=Math.max(1,(line.length()+chars-1)/chars);lines=Math.max(lines,lineCount);}
                 }
                 row.setHeightInPoints(Math.min(400,Math.max(22,14*lines+8)));
             }
             if(!data.rows().isEmpty())sheet.setAutoFilter(new CellRangeAddress(headerIndex,rowIndex-1,0,HEADERS.length-1));
             Row totals=sheet.createRow(rowIndex);merged(sheet,totals,0,5,"Total Page Count",title);
             Cell sum=totals.createCell(6);sum.setCellStyle(title);
-            // The footer is an independent physical-source count, not a sum of editable range cells.
-            sum.setCellValue(data.pages());
-            merged(sheet,totals,7,HEADERS.length-1,"Total Records: "+data.rows().size(),title);
+            write(sum,data.pages()==null?"—":data.pages());
+            merged(sheet,totals,7,8,"Remaining Pages",title);
+            Cell remaining=totals.createCell(9);remaining.setCellStyle(style(wb,"fef3c7","000000",true,false));
+            write(remaining,data.remainingPages()==null?"—":data.remainingPages());
+            merged(sheet,totals,10,HEADERS.length-1,data.totalsRemark(),data.excessPages()>0?style(wb,"fef2f2","b91c1c",true,false):title);
+            if(data.excessPages()>0)totals.setHeightInPoints(30);
             merged(sheet,sheet.createRow(rowIndex+1),0,HEADERS.length-1,INTERNAL,header);
             sheet.createFreezePane(0,headerIndex+1);sheet.setFitToPage(true);sheet.getPrintSetup().setLandscape(true);sheet.getPrintSetup().setFitWidth((short)1);sheet.getPrintSetup().setFitHeight((short)0);
             sheet.setRepeatingRows(new CellRangeAddress(headerIndex-1,headerIndex,-1,-1));
@@ -306,8 +314,8 @@ public class ProductionReportService {
     }
     // PDF-only sizing. Use the same font and padding as the actual cells.
     private static final float PDF_TABLE_FONT=9f, PDF_TABLE_PADDING=3f, PDF_WIDTH_ALLOWANCE=3f;
-    private static final String[] PDF_HEADERS={"S.No.","File Split","ISBN","File/Article","Start\nPage","End\nPage","Total\nPages","Employee\nAssigned","Process","QC / VALID\nEmployee","Task\nCreator","Assigned Date","Due Date","Start Time","End Time","Status","Task Creation\nStatus"};
-    private static final Set<Integer> PDF_FLEXIBLE=Set.of(1,3,7,8,9,10);
+    private static final String[] PDF_HEADERS={"S.No.","File Split","ISBN","File/Article","Start\nPage","End\nPage","Total\nPages","Employee\nAssigned","Process","QC / VALID\nEmployee","Task\nCreator","Assigned Date","Due Date","Start Time","End Time","Status","Task Creation\nStatus","Note"};
+    private static final Set<Integer> PDF_FLEXIBLE=Set.of(1,3,7,8,9,10,17);
 
     private static float pdfTextWidth(BaseFont bf,String value,boolean bold) {
         float width=0;
@@ -316,7 +324,7 @@ public class ProductionReportService {
         return width*(bold?1.03f:1f)+2*PDF_TABLE_PADDING+PDF_WIDTH_ALLOWANCE;
     }
     private static String pdfWorkValue(int column,Object value) {
-        return (column==13||column==14)&&Objects.toString(value,"").isBlank()?"":text(value);
+        return (column==13||column==14||column==17)&&Objects.toString(value,"").isBlank()?"":text(value);
     }
     static float[] pdfColumnWidths(ReportData data,BaseFont bf,float available) {
         int n=HEADERS.length;
@@ -358,7 +366,8 @@ public class ProductionReportService {
         float remaining=pdfDistribute(widths,comfortable,available-base);
         remaining=pdfDistribute(widths,preferred,remaining);
         // Allocate leftover width primarily to descriptive fields, not page numbers or split codes.
-        float[] weights={0,.5f,0,3,0,0,0,2,2.5f,2,1,0,0,0,0,0,0};
+        float[] weights={0,.5f,0,3,0,0,0,2,2.5f,2,1,0,0,0,0,0,0,3};
+        if(data.rows().stream().noneMatch(r->populated(r[17])))weights[17]=0;
         float weight=0;for(float w:weights)weight+=w;
         for(int i=0;i<n;i++)widths[i]+=remaining*weights[i]/weight;
         return widths;
@@ -425,12 +434,15 @@ public class ProductionReportService {
                     filename.setSplitCharacter((start,current,end,cc,ck)->cc[current]=='_'||DefaultSplitCharacter.DEFAULT.isSplitCharacter(start,current,end,cc,ck));
                     cell.setPhrase(new Phrase(filename));
                 }
+                if(i==17)cell.setHorizontalAlignment(Element.ALIGN_LEFT);
                 table.addCell(cell);
             }
             if(data.rows().isEmpty()){PdfPCell empty=pdfCell("No saved Work Details records.",bf,10,false,"ffffff",MUTED,LINE);empty.setColspan(HEADERS.length);table.addCell(empty);}
             PdfPCell totalLabel=pdfCell("Total Page Count",bf,10,true,HEADER,INK,LINE);totalLabel.setColspan(6);totalLabel.setHorizontalAlignment(Element.ALIGN_RIGHT);table.addCell(totalLabel);
-            table.addCell(pdfCell(Long.toString(data.pages()),bf,10,true,"e0f2fe","0369a1",LINE));
-            PdfPCell recordCount=pdfCell("Total Records: "+data.rows().size(),bf,10,true,HEADER,INK,LINE);recordCount.setColspan(HEADERS.length-7);table.addCell(recordCount);doc.add(table);
+            table.addCell(pdfCell(text(data.pages()),bf,10,true,"e0f2fe","0369a1",LINE));
+            PdfPCell remainingLabel=pdfCell("Remaining Pages",bf,10,true,HEADER,INK,LINE);remainingLabel.setColspan(2);remainingLabel.setHorizontalAlignment(Element.ALIGN_RIGHT);table.addCell(remainingLabel);
+            table.addCell(pdfCell(text(data.remainingPages()),bf,10,true,"fef3c7","000000",LINE));
+            PdfPCell recordCount=pdfCell(data.totalsRemark(),bf,10,true,data.excessPages()>0?"fef2f2":HEADER,data.excessPages()>0?"b91c1c":INK,LINE);recordCount.setColspan(HEADERS.length-10);table.addCell(recordCount);doc.add(table);
         } finally {doc.close();}
         // Stamp after pagination so the footer can show the actual total on every page.
         ByteArrayOutputStream finished=new ByteArrayOutputStream();PdfReader reader=new PdfReader(out.toByteArray());

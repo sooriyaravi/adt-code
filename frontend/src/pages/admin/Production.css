@@ -1103,8 +1103,8 @@
 .production-container .job-code-col { white-space: nowrap; }
 .prod-work-toggle {
   border: 0;
-  background: #FF3B5C;
-  color: #0DB4CC;
+  background: transparent;
+  color: #FF3B5C;
   margin-right: 6px;
   font: inherit;
   font-size: 0.55rem;
@@ -1121,7 +1121,7 @@
   cursor: pointer;
   border-radius: 2px;
 }
-.prod-work-toggle:hover, .prod-work-toggle:focus-visible { background: #E52E4D; color: #0DB4CC; }
+.prod-work-toggle:hover, .prod-work-toggle:focus-visible { background: transparent; color: #FF3B5C; }
 .prod-work-toggle:focus-visible { outline: 2px solid #E52E4D; outline-offset: 2px; }
 .production-table > tbody > .prod-work-detail-row > td {
   padding: 0;
@@ -1437,6 +1437,11 @@
   max-height: clamp(120px, calc(100vh - 385px), 52vh);
   overflow: auto; overscroll-behavior: contain;
 }
+/* Keep Work Details header borders with the sticky header, not the scrolling table grid. */
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
 /* Keep the entire two-row header together, above the scrolling body and footer. */
 .production-table .prod-work-panel .prod-work-table-wrap .prod-work-table thead {
   position: sticky; top: 0; z-index: 3; background: #f8fafc;
@@ -1519,8 +1524,7 @@
 .prod-final-status > span { flex-shrink:0; white-space:nowrap; font-size:13px; font-weight:800; text-transform:uppercase; }
 .prod-final-status > select { width:140px; flex:0 0 140px; }
 .production-table .prod-work-panel .prod-work-table tfoot td { position:sticky; bottom:0; z-index:2; background:#f8fafc; border-top:1px solid #cbd5e1; font-weight:600; color:#334155; }
-.production-table .prod-work-panel .prod-work-table tfoot .prod-work-total-label { text-align:right; }
-.production-table .prod-work-panel .prod-work-table tfoot .prod-work-total-number { text-align:center; background:#e0f2fe; color:#0369a1; font-variant-numeric:tabular-nums; }
+.production-table .prod-work-panel .prod-work-table tfoot .prod-work-count-warning { text-align:left; color:#b91c1c; }
 
 /* Source registration: compact manual/PDF selector and independently scrolling preview. */
 .prod-source-mode { display:flex; gap:4px; padding:3px; border:1px solid #dbe2ea; border-radius:8px; background:#f8fafc; }
@@ -1645,8 +1649,8 @@
 .prod-work-source-toolbar .prod-bulk-task-btn { background:#1e3a5f; color:#fff; border-color:#1e3a5f; }
 .prod-work-source-toolbar .prod-bulk-task-btn:hover:not(:disabled) { background:#142b49; }
 .prod-bulk-task-count { font-size:12px; font-weight:600; color:#334155; white-space:nowrap; }
-.prod-work-toggle[aria-expanded="true"] { background:#FF3B5C; color:#0DB4CC; }
-.prod-work-toggle[aria-expanded="true"]:hover, .prod-work-toggle[aria-expanded="true"]:focus-visible { background:#E52E4D; }
+.prod-work-toggle[aria-expanded="true"] { background:transparent; color:#FF3B5C; }
+.prod-work-toggle[aria-expanded="true"]:hover, .prod-work-toggle[aria-expanded="true"]:focus-visible { background:transparent; color:#FF3B5C; }
 
 /* Work Details access: non-interactive records. */
 .prod-work-view-only td { text-align: center; }
@@ -1699,3 +1703,50 @@
 .prod-work-table .prod-work-create-task[data-created="true"]:disabled { cursor:default; }
 
 /* Retain inline ISBN editing for file preparation. */
+
+/* Independent Work Details notepad: always clickable, including read-only access. */
+.prod-work-table .prod-work-note-button { display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; width:36px; height:var(--prod-work-action-height,28px); border:1px solid #d1d5db; border-radius:6px; background:#f3f4f6; color:#374151; cursor:pointer; padding:0; }
+.prod-work-table .prod-work-note-button[data-has-note="true"] { color:#0284c7; background:#bae6fd; border-color:#7dd3fc; }
+.prod-work-table .prod-work-note-button:hover { filter:brightness(.95); }
+.prod-work-table .prod-work-note-button:focus-visible { outline:2px solid #64748b; outline-offset:2px; }
+.prod-work-note-modal .tm-modal-title { overflow-wrap:anywhere; }
+.prod-work-note-body { display:flex; flex-direction:column; gap:10px; }
+.prod-work-note-editor { display:block; box-sizing:border-box; width:100%; height:min(48vh,420px); min-height:160px; resize:vertical; border:1px solid #d1d5db; border-radius:3px; background:#fff; color:#111827; font:14px/1.55 Consolas,"Courier New",monospace; padding:12px; white-space:pre-wrap; overflow-wrap:break-word; }
+.prod-work-note-editor:focus { outline:2px solid #94a3b8; outline-offset:1px; }
+.prod-work-note-meta { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px; color:#64748b; }
+
+/* Compact adjacent page counts, independent of individual column widths. */
+.production-table .prod-work-panel .prod-work-table tfoot .prod-work-count-footer { text-align:left; }
+.prod-work-count-group { display:flex; align-items:center; gap:12px; flex-wrap:wrap; color:#000; }
+.prod-work-count-pair { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
+.prod-work-count-pair .prod-work-total-number, .prod-work-count-pair .prod-work-remaining-number { display:inline-block; min-width:32px; padding:4px 8px; text-align:center; border-radius:4px; font-variant-numeric:tabular-nums; }
+.prod-work-count-pair .prod-work-total-number { background:#e0f2fe; }
+.prod-work-count-pair .prod-work-remaining-number { background:#fef3c7; }
+.prod-work-count-group .prod-work-count-warning { color:#b91c1c; }
+/* Sticky note: same save lifecycle, compact light blue writing surface. */
+.tm-modal.prod-work-note-modal { width:min(420px,94vw); max-width:420px; height:auto; max-height:88vh; background:#e0f2fe; border-radius:6px; border:1px solid #bae6fd; color:#000; }
+.prod-work-note-modal .tm-modal-header { background:#bae6fd; padding:12px; gap:12px; border-bottom:1px solid #7dd3fc; border-radius:5px 5px 0 0; }
+.prod-work-note-modal .tm-modal-title { min-width:0; color:#000; font-size:13px; }
+.prod-work-note-heading-right { display:flex; align-items:center; gap:6px; flex-shrink:0; }
+.prod-work-note-job { color:#000; font-weight:700; font-size:13px; white-space:nowrap; }
+.prod-work-note-modal .tm-modal-close { color:#000; }
+.prod-work-note-modal .tm-modal-body { padding:12px; gap:8px; }
+.prod-work-note-modal .prod-work-note-editor { background:transparent; color:#000; border:0; border-radius:0; height:min(36vh,280px); min-height:110px; font-size:14px; font-family:inherit; line-height:1.6; padding:5px; }
+.prod-work-note-modal .prod-work-note-meta, .prod-work-note-modal .prod-bulk-hint { color:#000; }
+.prod-work-note-modal .tm-modal-footer { background:#e0f2fe; border-top:1px solid #bae6fd; padding:10px 12px; }
+
+/* Compact brand-gradient visual; the underlying hit area remains 15 × 12px. */
+.prod-work-toggle, .prod-work-toggle:hover, .prod-work-toggle:focus-visible,
+.prod-work-toggle[aria-expanded="true"], .prod-work-toggle[aria-expanded="true"]:hover, .prod-work-toggle[aria-expanded="true"]:focus-visible { position:relative; background:transparent; color:#000; }
+.prod-work-toggle::before { content:""; position:absolute; width:12px; height:10px; border-radius:2px; background:linear-gradient(90deg,#FF3B5C,#0DB4CC); pointer-events:none; }
+.prod-work-toggle-arrow { position:relative; width:8px; height:8px; flex:none; }
+/* Non-modal sticky note: only its own rectangle intercepts pointer events. */
+.tm-modal.prod-work-floating-note { position:fixed; right:24px; bottom:24px; z-index:1900; width:min(350px,calc(100vw - 24px)); max-width:calc(100vw - 48px); min-width:min(250px,calc(100vw - 48px)); height:min(340px,calc(100vh - 48px)); min-height:min(220px,calc(100vh - 48px)); max-height:calc(100vh - 48px); resize:both; overflow:auto; box-sizing:border-box; animation:none; box-shadow:0 6px 22px rgba(0,0,0,.19); }
+.prod-work-floating-note .tm-modal-header { cursor:move; touch-action:none; user-select:none; flex-shrink:0; }
+.prod-work-floating-note .tm-modal-body { flex:1; min-height:0; overflow:auto; }
+.prod-work-floating-note .prod-work-note-editor { flex:1; min-height:100px; height:auto; resize:none; }
+.prod-work-floating-note .tm-modal-footer { flex-shrink:0; }
+.prod-work-floating-note .btn-create-task { background:#1E3A5F; color:#fff; box-shadow:none; }
+.prod-work-floating-note .btn-create-task:hover { background:#1E3A5F; box-shadow:none; }
+.prod-work-floating-note .btn-create-task:disabled { opacity:.55; cursor:not-allowed; }
+@media(max-width:400px){ .tm-modal.prod-work-floating-note { right:6px; bottom:6px; max-width:calc(100vw - 12px); min-width:min(250px,calc(100vw - 12px)); } }

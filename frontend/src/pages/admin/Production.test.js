@@ -735,7 +735,7 @@ test('already classified records keep numbering and repeated assignment is a no-
  expect(second.changedKeys.length).toBe(0);expect(second.rows).toEqual(first.rows);
 });
 
-import {workPageTotals,workCombinedPageCount} from './Production';
+import {workPageTotals,workProductionPageCount,workRemainingPages} from './Production';
 test('bulk imports initialize explicit ranges; saved blank ranges remain blank',()=>{
  const rows=parseSourceImport('12345678901234\t25\nChapter 02    40\nIndex.pdf').map((f,i)=>sourceRow({...f,id:String(i)},String(i),[],null,true));
  expect(rows.map(r=>[r.startPage,r.endPage])).toEqual([['1','25'],['1','40'],['','']]);
@@ -762,32 +762,25 @@ test('single source count uses metadata without changing single-file naming beha
  expect(workPageTotals([row,{...row,key:'b'}],600)).toEqual([null,null]);
 });
 
-test('physical count stays fixed during page edits and counts a subdivided source only once',()=>{
+test('parent Production Pages remains independent of source counts and range edits',()=>{
  const a=sourceRow({id:'a',filename:'A',pageCount:50,detected:true},'a',[],null,true);
  const b=sourceRow({id:'b',filename:'B',pageCount:80,detected:true},'b',[],null,true);
- const unknown=sourceRow({id:'c',filename:'C'},'c',[],null,true);
- expect(workCombinedPageCount([a,b,unknown],600)).toBe(130);
- const edited={...a,startPage:'1',endPage:'30'};
- expect(workPageTotals([edited,b],600)).toEqual([30,80]);
- expect(workCombinedPageCount([edited,b],600)).toBe(130);
- expect(workCombinedPageCount([{...a,startPage:'1'},b],600)).toBe(130);
- const child={...a,key:'child',startPage:'31',endPage:'40'};
- expect(workPageTotals([edited,child,b],600)).toEqual([30,10,80]);
- expect(workCombinedPageCount([edited,child,b],600)).toBe(130);
- expect(workCombinedPageCount([edited,child,b,{...unknown,startPage:'1',endPage:'10'}],600)).toBe(130);
- expect(workCombinedPageCount([b],600)).toBe(80);
+ expect(workRemainingPages([a,b],600)).toEqual({total:600,remaining:600,excess:0});
+ expect(workRemainingPages([{...a,startPage:'1',endPage:'30'},b],600).total).toBe(600);
+ expect(workRemainingPages([],600).total).toBe(600);
+ expect(workRemainingPages([a],650).total).toBe(650);
 });
-
-test('registered source totals remain static even if their work rows are removed',()=>{
- const sources=[{id:'a',pageCount:50,detected:true},{id:'b',pageCount:80,detected:true},{id:'c',pageCount:100,detected:true}];
- const rows=sources.map((f,i)=>({...sourceRow({...f,filename:f.id},f.id,[],null,true),startPage:'1',endPage:String([30,60,90][i])}));
- expect(workPageTotals(rows,600)).toEqual([30,60,90]);
- expect(workCombinedPageCount(rows,600,undefined,sources)).toBe(230);
- expect(workCombinedPageCount(rows.slice(1),600,undefined,sources)).toBe(230);
- expect(workCombinedPageCount(rows.slice(1),600,undefined,sources.slice(1))).toBe(180);
- expect(workTotalPages({...rows[0],startPage:'31',endPage:'10'},600)).toBeNull();
+test('remaining pages deducts each finished record, not its multiple employees or processes',()=>{
+ const a={startPage:'1',endPage:'100',status:'Completed',employeeIds:['e1','e2'],processIds:['p1','p2']};
+ const b={startPage:'101',endPage:'250',status:'FINISH'};
+ const c={startPage:'251',endPage:'450',status:'In Progress'};
+ expect(workRemainingPages([a,b,c],600)).toEqual({total:600,remaining:350,excess:0});
+ expect(workRemainingPages([a,b,{...c,status:'Completed'}],600).remaining).toBe(150);
+ expect(workRemainingPages([{...a,status:'Pending'},b,c],600).remaining).toBe(450);
+ expect(workRemainingPages([a,b,c],200)).toEqual({total:200,remaining:0,excess:50});
+ expect(workRemainingPages([a,{status:'Completed',startPage:'1',endPage:''}],600).remaining).toBe(500);
+ expect(workRemainingPages([{...a,multiJob:true}],600).remaining).toBe(600);
 });
-
 
 // Server-side pagination is zero-based; the numbered UI is one-based.
 test('production pagination shows the first and last four pages', () => {
@@ -886,10 +879,14 @@ test('committed single source start fills and revises only automatic unsaved end
  expect(commitWorkStart([next[0],{...b,startPage:'31'}],'b',600)[0].endPage).toBe('30');
  expect(commitWorkStart([{...a,endPage:'19'},b],'b',600)[0].endPage).toBe('19');
 });
-test('footer includes all registered counts, never allocation ranges',()=>{
- const sources=[{id:'a',pageCount:50,detected:true},{id:'b',pageCount:40,detected:false},{id:'c',pageCount:60}];
- expect(workCombinedPageCount([{startPage:'1',endPage:'500'}],600,undefined,sources)).toBe(150);
- expect(workCombinedPageCount([{startPage:'1',endPage:'500'}],600,undefined,[])).toBe(0);
+test('missing parent count never falls back to detected PDF pages',()=>{
+ const r={startPage:'1',endPage:'50',sourceFileId:'a',sourcePageCount:50,status:'Completed'};
+ for(const n of [null,undefined,'','  ',NaN,-1,1.5]){
+  expect(workProductionPageCount(n)).toBeNull();
+  expect(workRemainingPages([r],n)).toEqual({total:null,remaining:null,excess:0});
+ }
+ expect(workProductionPageCount('600')).toBe(600);
+ expect(workProductionPageCount(0)).toBe(0);
 });
 test('offset numeric pages fit the physical source by span, not absolute labels',()=>{
  const row={...sourceRow({id:'offset',filename:'Offset',pageCount:50,detected:true},'x',[],null,true),startPage:'101',endPage:'150'};

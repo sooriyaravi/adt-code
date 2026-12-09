@@ -1543,3 +1543,5 @@
   z-index: 1000;
   background: transparent;
 }
+.hg-popup-notification { background:#ffd6e0; color:#000; border-color:#f5a0b5; border-left-color:#d81b60; }
+.hg-popup-notification p, .hg-popup-close { color:#000; }

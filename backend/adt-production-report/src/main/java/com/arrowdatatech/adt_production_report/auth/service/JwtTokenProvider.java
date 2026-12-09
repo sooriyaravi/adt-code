@@ -108,6 +108,10 @@ public class JwtTokenProvider {
         }
     }
 
+    public long getExpirationMillis(String token) {
+        return parseClaims(token).getExpiration().getTime();
+    }
+
     public long getAccessTokenExpiry() {
         return accessTokenExpiry;
     }

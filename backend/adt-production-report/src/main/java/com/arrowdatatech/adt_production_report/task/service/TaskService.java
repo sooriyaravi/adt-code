@@ -47,6 +47,18 @@ public class TaskService {
     private final JobRepository jobRepository;
     private final UserRepository userRepository;
     private final ActivityLogService activityLogService;
+    private final com.arrowdatatech.adt_production_report.notification.service.TaskAssignmentNotificationService assignmentNotifications;
+
+    /** Called only when an employee receives a genuinely new allocation. */
+    public void notifyNewAssignment(TaskEmployeeAssignment assignment, String jobCodes) {
+        assignmentNotifications.assigned(assignment, jobCodes);
+    }
+
+    private String notificationJobCodes(Task task) {
+        return taskJobRepository.findByTaskId(task.getId()).stream().filter(link -> link.getJob() != null)
+            .map(link -> link.getJob().getJobIdCode()).filter(java.util.Objects::nonNull).distinct()
+            .collect(Collectors.joining(", "));
+    }
 
     // ─────────────────────────────────────────────
     // SEARCH TASKS
@@ -199,6 +211,7 @@ public class TaskService {
                                 "User", "id", ea.getUserId()));
                 TaskEmployeeAssignment tea = newPendingAssignment(task, user, ea.getAssignedPages());
                 taskEmployeeRepository.save(tea);
+                notifyNewAssignment(tea, notificationJobCodes(task));
             }
         }
 
@@ -234,6 +247,8 @@ public class TaskService {
 
         // Keep exact completion records and remarks when Tasks edits an allocation.
         List<TaskEmployeeAssignment> previous = taskEmployeeRepository.findByTaskId(id);
+        java.util.Set<UUID> previousEmployeeIds = previous.stream().filter(a -> a.getUser() != null)
+                .map(a -> a.getUser().getId()).collect(Collectors.toSet());
         boolean hasTrackedHistory = previous.stream().anyMatch(a -> a.getCompletedPageRange() != null || a.getCompletedDate() != null);
         if (hasTrackedHistory) {
             boolean processChanged = request.getProcessIds() != null && !request.getProcessIds().isEmpty()
@@ -353,6 +368,7 @@ public class TaskService {
                         .updatedAt(OffsetDateTime.now())
                         .build();
                 taskEmployeeRepository.save(tea);
+                if (!previousEmployeeIds.contains(user.getId())) notifyNewAssignment(tea, notificationJobCodes(task));
             }
         }
 
