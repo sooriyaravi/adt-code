@@ -3,6 +3,7 @@ import React, {
 } from 'react';
 import './EmpWorkwise.css';
 import { apiCall } from '../../utils/api';
+import { workwiseTaskLabel } from '../../utils/workwiseTaskLabel';
 
 // ── Constants ─────────────────────────────────────────────────────
 const BREAK_REASONS = ['Tea Break', 'Lunch Break', 'Restroom', 'Other'];
@@ -1004,7 +1005,7 @@ export default function EmpWorkwise() {
                       <optgroup label="📋 Active Tasks">
                         {activeTasks.map(t => (
                           <option key={t.taskId} value={t.taskId}>
-                            {t.taskTitle}
+                            {workwiseTaskLabel(t)}
                             {t.assignedPages != null
                               ? ` [${t.pagesCompleted ?? 0}/${t.assignedPages} pg]`
                               : ''}

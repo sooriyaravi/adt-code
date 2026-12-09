@@ -5,6 +5,7 @@ import com.arrowdatatech.adt_production_report.job.dto.JobResponse;
 import com.arrowdatatech.adt_production_report.job.dto.ProductionSourceFile;
 import com.arrowdatatech.adt_production_report.job.dto.ProductionWorkDetailResponse;
 import com.itextpdf.text.BaseColor;
+import com.itextpdf.text.Chunk;
 import com.itextpdf.text.Document;
 import com.itextpdf.text.Element;
 import com.itextpdf.text.Font;
@@ -15,6 +16,7 @@ import com.itextpdf.text.pdf.BaseFont;
 import com.itextpdf.text.Image;
 import com.itextpdf.text.Rectangle;
 import com.itextpdf.text.pdf.ColumnText;
+import com.itextpdf.text.pdf.DefaultSplitCharacter;
 import com.itextpdf.text.pdf.PdfReader;
 import com.itextpdf.text.pdf.PdfStamper;
 import com.itextpdf.text.pdf.PdfPCell;
@@ -101,17 +103,26 @@ public class ProductionReportService {
         try {
             var styled=new ReportData(data.summary(),data.rows(),data.pages(),data.generatedBy(),data.generatedAt(),groups.prefixColors());
             byte[] bytes="xlsx".equals(format)?excel(styled):pdf(styled);
-            return new Download(filename(job.getJobIdCode(),format),"xlsx".equals(format)?"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":"application/pdf",Base64.getEncoder().encodeToString(bytes));
+            return new Download(filename(job.getJobIdCode(),job.getXmlIsbn(),job.getTitleName(),format),"xlsx".equals(format)?"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":"application/pdf",Base64.getEncoder().encodeToString(bytes));
         } catch(Exception e) {
             throw new IllegalStateException("Could not generate the Work Details report.",e);
         }
     }
 
-    static String filename(String jobId,String format) {
-        String name=Objects.toString(jobId,"").trim().replaceAll("[^\\p{L}\\p{N}._-]","_");
-        if(name.length()>100) name=name.substring(0,100);
-        if(name.isBlank()||name.matches("[.]+"))name="Book";
-        return name+"_Book_Production_Report."+format;
+    static String filename(String jobId,String isbn,String title,String format) {
+        String name=filenamePart(jobId);
+        if(name.isEmpty())name="Book";
+        String identifier=filenamePart(isbn);
+        if(identifier.isEmpty())identifier=filenamePart(title);
+        return name+(identifier.isEmpty()?"":"_"+identifier)+"_Book_Production_Report."+format;
+    }
+    private static String filenamePart(String value) {
+        String name=Objects.toString(value,"").trim().replaceAll("[^\\p{L}\\p{N}._-]","_");
+        // Keep the whole filename below common 255-byte filesystem limits,
+        // including Unicode names, and never truncate within a code point.
+        while(name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>100)
+            name=name.substring(0,name.offsetByCodePoints(name.length(),-1));
+        return name.matches("[._-]*")?"":name;
     }
     static List<UUID> selection(List<UUID> ids,UUID fallback) {
         return ids!=null?ids.stream().filter(Objects::nonNull).distinct().toList():fallback==null?List.of():List.of(fallback);
@@ -181,7 +192,7 @@ public class ProductionReportService {
             String creator=nonblank(r.getTaskCreatorName(),r.getTaskCreatorId()==null?null:employeeNames.get(r.getTaskCreatorId()));
             String task=r.isPendingTaskChanges()?"Update Tasks":r.isTaskCreated()?"Task Created":"Not Created";
             if(r.isGroupConflict()&&!r.isPendingTaskChanges())task+=" / Review Tasks";
-            rows.add(new Object[]{rows.size()+1,category(r.getChapterArticleBatch()),r.getIsbn(),pdfName(r.getPdfName()),start,end,n,
+            rows.add(new Object[]{rows.size()+1,category(r.getChapterArticleBatch()),j.getXmlIsbn(),pdfName(r.getPdfName()),start,end,n,
                 names(selection(r.getEmployeeIds(),r.getEmployeeId()),r.getEmployeeId(),r.getEmployeeName(),r.getEmployeeNames(),employeeNames),
                 names(selection(r.getProcessIds(),r.getProcessId()),r.getProcessId(),r.getProcessName(),r.getProcessNames(),processNames),qcNames(r,employeeNames,processNames),creator,r.getAssignedDate(),r.getDueDate(),workwiseTime(r,r.getWorkwiseStartedAt()),workwiseTime(r,r.getWorkwiseEndedAt()),status(r.getStatus()),task});
         }
@@ -293,6 +304,78 @@ public class ProductionReportService {
     private static PdfPCell pdfCell(String s,BaseFont bf,float size,boolean bold,String bg,String fg,String border) {
         PdfPCell c=new PdfPCell(new Phrase(s,font(bf,size,bold,fg)));c.setHorizontalAlignment(Element.ALIGN_CENTER);c.setVerticalAlignment(Element.ALIGN_MIDDLE);c.setPadding(5);c.setBackgroundColor(color(bg));c.setBorderColor(color(border));c.setBorderWidth(.5f);return c;
     }
+    // PDF-only sizing. Use the same font and padding as the actual cells.
+    private static final float PDF_TABLE_FONT=9f, PDF_TABLE_PADDING=3f, PDF_WIDTH_ALLOWANCE=3f;
+    private static final String[] PDF_HEADERS={"S.No.","File Split","ISBN","File/Article","Start\nPage","End\nPage","Total\nPages","Employee\nAssigned","Process","QC / VALID\nEmployee","Task\nCreator","Assigned Date","Due Date","Start Time","End Time","Status","Task Creation\nStatus"};
+    private static final Set<Integer> PDF_FLEXIBLE=Set.of(1,3,7,8,9,10);
+
+    private static float pdfTextWidth(BaseFont bf,String value,boolean bold) {
+        float width=0;
+        for(String line:value.split("\\R",-1))width=Math.max(width,bf.getWidthPoint(line,PDF_TABLE_FONT));
+        // Simulated bold extends slightly beyond the regular font's advance widths.
+        return width*(bold?1.03f:1f)+2*PDF_TABLE_PADDING+PDF_WIDTH_ALLOWANCE;
+    }
+    private static String pdfWorkValue(int column,Object value) {
+        return (column==13||column==14)&&Objects.toString(value,"").isBlank()?"":text(value);
+    }
+    static float[] pdfColumnWidths(ReportData data,BaseFont bf,float available) {
+        int n=HEADERS.length;
+        float[] minimum=new float[n],comfortable=new float[n],preferred=new float[n];
+        for(int i=0;i<n;i++)minimum[i]=pdfTextWidth(bf,PDF_HEADERS[i],true);
+        // Reserve ordinary identifiers, dates and status words before allocating space to descriptions.
+        minimum[2]=Math.max(minimum[2],pdfTextWidth(bf,"0000000000000",false));
+        for(int i:new int[]{11,12})minimum[i]=Math.max(minimum[i],pdfTextWidth(bf,"28-Sep-2026",false));
+        for(int i:new int[]{13,14})minimum[i]=Math.max(minimum[i],pdfTextWidth(bf,"28-Sep-2026 23:59:59",false));
+        for(String label:List.of("FINISH","WIP","PENDING"))minimum[15]=Math.max(minimum[15],pdfTextWidth(bf,label,true));
+        for(String label:List.of("Task Created","Not Created"))minimum[16]=Math.max(minimum[16],pdfTextWidth(bf,label,true));
+        minimum[6]=Math.max(minimum[6],bf.getWidthPoint(Long.toString(data.pages()),10f)*1.03f+2*PDF_TABLE_PADDING+PDF_WIDTH_ALLOWANCE);
+        for(Object[] row:data.rows())for(int i=0;i<n;i++) {
+            String value=pdfWorkValue(i,row[i]);boolean bold=i==1||i==15||i==16;
+            float measured=pdfTextWidth(bf,value,bold);
+            if(PDF_FLEXIBLE.contains(i)) {
+                // Prefer full values, but do not let one unusually long name consume the page.
+                preferred[i]=Math.max(preferred[i],Math.min(measured,available*.24f));
+                if(i==3)minimum[i]=Math.max(minimum[i],Math.min(measured,available*.12f));
+                for(String word:value.split("\\s+"))
+                    comfortable[i]=Math.max(comfortable[i],Math.min(pdfTextWidth(bf,word,bold),available*.075f));
+            } else {
+                // Reserve actual compact values; very unusual identifiers may still wrap.
+                minimum[i]=Math.max(minimum[i],Math.min(measured,available*.11f));
+                preferred[i]=Math.max(preferred[i],Math.min(measured,available*.16f));
+            }
+        }
+        for(int i=0;i<n;i++) {
+            comfortable[i]=Math.max(comfortable[i],minimum[i]);
+            preferred[i]=Math.max(preferred[i],comfortable[i]);
+        }
+        float[] widths=minimum.clone();float base=0;
+        for(float width:minimum)base+=width;
+        if(base>available) {
+            // Defensive fallback for unusually wide fonts or compact identifiers: retain every column.
+            for(int i=0;i<n;i++)widths[i]*=available/base;
+            return widths;
+        }
+        float remaining=pdfDistribute(widths,comfortable,available-base);
+        remaining=pdfDistribute(widths,preferred,remaining);
+        // Allocate leftover width primarily to descriptive fields, not page numbers or split codes.
+        float[] weights={0,.5f,0,3,0,0,0,2,2.5f,2,1,0,0,0,0,0,0};
+        float weight=0;for(float w:weights)weight+=w;
+        for(int i=0;i<n;i++)widths[i]+=remaining*weights[i]/weight;
+        return widths;
+    }
+    private static float pdfDistribute(float[] widths,float[] targets,float available) {
+        float demand=0;for(int i=0;i<widths.length;i++)demand+=Math.max(0,targets[i]-widths[i]);
+        if(demand<=0||available<=0)return Math.max(0,available);
+        float share=Math.min(1f,available/demand);
+        for(int i=0;i<widths.length;i++)widths[i]+=Math.max(0,targets[i]-widths[i])*share;
+        return Math.max(0,available-demand*share);
+    }
+    private static PdfPCell pdfWorkCell(String value,BaseFont bf,boolean bold,String bg,String fg) {
+        PdfPCell cell=pdfCell(value,bf,PDF_TABLE_FONT,bold,bg,fg,LINE);
+        cell.setPaddingLeft(PDF_TABLE_PADDING);cell.setPaddingRight(PDF_TABLE_PADDING);
+        // No fixed height and no clipping: iText wraps and expands rows naturally.
+        return cell;
+    }
     static byte[] pdf(ReportData data) throws Exception {
         ByteArrayOutputStream out=new ByteArrayOutputStream();Document doc=new Document(PageSize.A3.rotate(),24,24,24,44);
         PdfWriter.getInstance(doc,out);BaseFont bf=pdfFont();doc.open();
@@ -318,16 +401,31 @@ public class ProductionReportService {
                 }
             }
             doc.add(summary);Paragraph section=new Paragraph("Work Details",font(bf,12,true,INK));section.setSpacingAfter(5);doc.add(section);
-            PdfPTable table=new PdfPTable(new float[]{.48f,.8f,1.15f,2.1f,.7f,.7f,.7f,2.0f,1.8f,2.0f,1.15f,2.1f,1.0f,2.1f,2.1f,.95f,1.2f});table.setWidthPercentage(100);table.setHeaderRows(2);table.setSplitRows(true);table.setSplitLate(false);
+            float[] widths=pdfColumnWidths(data,bf,doc.right()-doc.left());
+            PdfPTable table=new PdfPTable(widths);table.setWidthPercentage(100);table.setHeaderRows(1);table.setSplitRows(true);table.setSplitLate(false);
             for(int i=0;i<HEADERS.length;i++) {
                 if(i==14)continue;
-                PdfPCell h=pdfCell(i==13?"Complete Time":HEADERS[i],bf,9,true,HEADER,INK,LINE);
-                if(i==13)h.setColspan(2);else h.setRowspan(2);table.addCell(h);
+                if(i==13) {
+                    // Use one outer header row with a nested two-column header. This keeps
+                    // the complete heading together when the table repeats across pages.
+                    PdfPTable times=new PdfPTable(new float[]{widths[13],widths[14]});
+                    times.setWidthPercentage(100);
+                    PdfPCell group=pdfWorkCell("Complete Time",bf,true,HEADER,INK);group.setColspan(2);times.addCell(group);
+                    times.addCell(pdfWorkCell("Start Time",bf,true,HEADER,INK));
+                    times.addCell(pdfWorkCell("End Time",bf,true,HEADER,INK));
+                    PdfPCell nested=new PdfPCell(times);nested.setPadding(0);nested.setBorder(Rectangle.NO_BORDER);nested.setColspan(2);nested.setBackgroundColor(color(HEADER));table.addCell(nested);
+                } else table.addCell(pdfWorkCell(PDF_HEADERS[i],bf,true,HEADER,INK));
             }
-            table.addCell(pdfCell("Start Time",bf,9,true,HEADER,INK,LINE));
-            table.addCell(pdfCell("End Time",bf,9,true,HEADER,INK,LINE));
             for(Object[] row:data.rows())for(int i=0;i<row.length;i++){
-                String[] p=palette(i,row[i],data.prefixColors());table.addCell(pdfCell((i==13||i==14) && Objects.toString(row[i],"").isBlank()?"":text(row[i]),bf,9,i==1||i==15||i==16,p[0],p[1],LINE));
+                String[] p=palette(i,row[i],data.prefixColors());String value=pdfWorkValue(i,row[i]);
+                PdfPCell cell=pdfWorkCell(value,bf,i==1||i==15||i==16,p[0],p[1]);
+                if(i==3) {
+                    // Prefer a natural filename separator over splitting an identifier mid-segment.
+                    Chunk filename=new Chunk(value,font(bf,PDF_TABLE_FONT,false,p[1]));
+                    filename.setSplitCharacter((start,current,end,cc,ck)->cc[current]=='_'||DefaultSplitCharacter.DEFAULT.isSplitCharacter(start,current,end,cc,ck));
+                    cell.setPhrase(new Phrase(filename));
+                }
+                table.addCell(cell);
             }
             if(data.rows().isEmpty()){PdfPCell empty=pdfCell("No saved Work Details records.",bf,10,false,"ffffff",MUTED,LINE);empty.setColspan(HEADERS.length);table.addCell(empty);}
             PdfPCell totalLabel=pdfCell("Total Page Count",bf,10,true,HEADER,INK,LINE);totalLabel.setColspan(6);totalLabel.setHorizontalAlignment(Element.ALIGN_RIGHT);table.addCell(totalLabel);

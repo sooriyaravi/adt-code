@@ -1103,8 +1103,8 @@
 .production-container .job-code-col { white-space: nowrap; }
 .prod-work-toggle {
   border: 0;
-  background: #EAB308;
-  color: #000;
+  background: #FF3B5C;
+  color: #0DB4CC;
   margin-right: 6px;
   font: inherit;
   font-size: 0.55rem;
@@ -1121,8 +1121,8 @@
   cursor: pointer;
   border-radius: 2px;
 }
-.prod-work-toggle:hover, .prod-work-toggle:focus-visible { background: #CA8A04; color: #000; }
-.prod-work-toggle:focus-visible { outline: 2px solid #A16207; outline-offset: 2px; }
+.prod-work-toggle:hover, .prod-work-toggle:focus-visible { background: #E52E4D; color: #0DB4CC; }
+.prod-work-toggle:focus-visible { outline: 2px solid #E52E4D; outline-offset: 2px; }
 .production-table > tbody > .prod-work-detail-row > td {
   padding: 0;
   background: #f8fafc;
@@ -1645,8 +1645,8 @@
 .prod-work-source-toolbar .prod-bulk-task-btn { background:#1e3a5f; color:#fff; border-color:#1e3a5f; }
 .prod-work-source-toolbar .prod-bulk-task-btn:hover:not(:disabled) { background:#142b49; }
 .prod-bulk-task-count { font-size:12px; font-weight:600; color:#334155; white-space:nowrap; }
-.prod-work-toggle[aria-expanded="true"] { background:#EAB308; color:#000; }
-.prod-work-toggle[aria-expanded="true"]:hover, .prod-work-toggle[aria-expanded="true"]:focus-visible { background:#CA8A04; }
+.prod-work-toggle[aria-expanded="true"] { background:#FF3B5C; color:#0DB4CC; }
+.prod-work-toggle[aria-expanded="true"]:hover, .prod-work-toggle[aria-expanded="true"]:focus-visible { background:#E52E4D; }
 
 /* Work Details access: non-interactive records. */
 .prod-work-view-only td { text-align: center; }
@@ -1698,11 +1698,4 @@
 .prod-work-table .prod-work-task-edit:disabled { opacity:.4; cursor:not-allowed; transform:none; }
 .prod-work-table .prod-work-create-task[data-created="true"]:disabled { cursor:default; }
 
-/* Retain optional pre-task planning edits inline after removing the old row modal. */
-.prod-work-table .prod-work-isbn-edit { width:100%; min-width:90px; text-align:center; }
-.prod-work-table .prod-work-draft-selection { width:220px; min-width:180px; max-width:260px; margin-inline:auto; }
-.prod-work-table .prod-work-draft-selection .multi-select-header { min-height:28px !important; height:28px; box-sizing:border-box; padding:0 8px !important; font-size:inherit !important; }
-.prod-work-table .prod-work-draft-employee .multi-select-header { background:#eef2ff !important; border-color:#818cf8 !important; }
-.prod-work-table .prod-work-draft-process .multi-select-header { background:#ecfdf5 !important; border-color:#34d399 !important; }
-.prod-work-table .prod-work-draft-creator { width:100%; min-width:180px; text-align:left; background:#fff7ed; border-color:#fb923c; }
-.prod-work-table .prod-work-draft-date { min-width:130px; text-align:center; }
+/* Retain inline ISBN editing for file preparation. */

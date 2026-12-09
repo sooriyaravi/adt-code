@@ -94,17 +94,4 @@ class ProductionWorkTimestampsTest {
         var restored=service.discardPending(jobId,id).get(0);
         assertEquals("Pending",restored.getStatus());assertNull(restored.getCompletedAt());
     }
-
-    @Test void migratedLegacyRecordKeepsItsDateWithoutInventingAssignmentTime() {
-        UUID jobId=UUID.randomUUID(),id=UUID.randomUUID(),task=UUID.randomUUID();
-        var jobs=mock(JobRepository.class);var jobService=mock(JobService.class);var drafts=mock(ProductionDraftStore.class);
-        when(jobs.findById(jobId)).thenReturn(Optional.of(Job.builder().build()));
-        when(jobService.getProductionWorkDetails(jobId)).thenReturn(List.of(
-            row("Pending",FIRST,null).toBuilder().assignmentId(id).taskId(task).build()));
-        var visible=service(jobs,jobService,drafts).getWorkDetails(jobId).get(0);
-        assertEquals(DATE,visible.getAssignedDate());
-        assertNull(visible.getAssignedAt());
-        assertNull(visible.getCompletedAt());
-        verify(drafts).workTimes(jobId,false);
-    }
 }

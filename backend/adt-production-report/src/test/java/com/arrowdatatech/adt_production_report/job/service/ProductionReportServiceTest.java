@@ -44,6 +44,16 @@ class ProductionReportServiceTest {
         assertEquals("Employee A",data.rows().get(0)[10]);assertEquals("",data.rows().get(0)[13]);assertEquals("",data.rows().get(0)[14]);assertEquals("PENDING",data.rows().get(0)[15]);assertEquals("Not Created",data.rows().get(0)[16]);
         assertEquals("0012345678901",data.summary()[5]);
     }
+    @Test void workDetailsIsbnAlwaysUsesParentProductionRecord() {
+        var legacy=row(SOURCE_A,"FM","FM_Book",1,20).toBuilder().isbn("OLD-ROW-ISBN").build();
+        var missing=legacy.toBuilder().isbn(null).build();
+        var data=ProductionReportService.reportData(book(),List.of(legacy,missing),List.of(),Map.of(),Map.of());
+        assertEquals("0012345678901",data.rows().get(0)[2]);
+        assertEquals("0012345678901",data.rows().get(1)[2]);
+        var noIsbn=JobResponse.builder().id(JOB).jobIdCode("BM0752").pageCount(600).build();
+        assertNull(ProductionReportService.reportData(noIsbn,List.of(legacy),List.of(),Map.of(),Map.of()).rows().get(0)[2]);
+        assertEquals("OLD-ROW-ISBN",legacy.getIsbn());
+    }
     @Test void timestampsAreIncludedInBothReportsWithoutInventingHistoricalTimes() throws Exception {
         var r=row(SOURCE_A,"FM","FM_Book",1,20).toBuilder().status("Completed")
             .assignedAt(java.time.OffsetDateTime.parse("2026-12-04T05:01:24Z"))
@@ -104,7 +114,7 @@ class ProductionReportServiceTest {
         PdfReader reader=new PdfReader(ProductionReportService.pdf(data));
         try {
             assertTrue(reader.getNumberOfPages()>1);StringBuilder text=new StringBuilder();
-            for(int i=1;i<=reader.getNumberOfPages();i++){String page=PdfTextExtractor.getTextFromPage(reader,i);text.append(page).append('\n');assertTrue(page.contains("File/Article"));assertTrue(page.contains("Page "+i+" of "+reader.getNumberOfPages()));}
+            for(int i=1;i<=reader.getNumberOfPages();i++){String page=PdfTextExtractor.getTextFromPage(reader,i);text.append(page).append('\n');assertTrue(page.contains("File/Article"));assertTrue(page.contains("Complete Time"));assertTrue(page.contains("Start Time"));assertTrue(page.contains("End Time"));assertTrue(page.contains("Page "+i+" of "+reader.getNumberOfPages()));}
             assertTrue(text.toString().contains("FILE-1-END"));assertTrue(text.toString().contains("FILE-120-END"));assertTrue(text.toString().contains("Total Page Count"));assertEquals(600L,data.pages());
         } finally {reader.close();}
     }
@@ -114,7 +124,7 @@ class ProductionReportServiceTest {
         when(groups.employeeNames(anyList())).thenReturn(Map.of(EMP_A,"Report User"));when(groups.processNames(anyList())).thenReturn(Map.of());
         var service=new ProductionReportService(jobs,allocations,groups);
         assertThrows(BadRequestException.class,()->service.export(JOB,"csv",EMP_A));
-        var pdf=service.export(JOB,"pdf",EMP_A);assertEquals("BM0752_Book_Production_Report.pdf",pdf.filename());assertEquals("application/pdf",pdf.contentType());
+        var pdf=service.export(JOB,"pdf",EMP_A);assertEquals("BM0752_0012345678901_Book_Production_Report.pdf",pdf.filename());assertEquals("application/pdf",pdf.contentType());
         assertTrue(new String(Base64.getDecoder().decode(pdf.base64()),0,4,java.nio.charset.StandardCharsets.US_ASCII).equals("%PDF"));
         verify(groups).employeeNames(List.of(EMP_A));verify(jobs).getJobById(JOB);verify(allocations).getWorkDetails(JOB);verify(allocations).getSourceFiles(JOB);verifyNoMoreInteractions(jobs,allocations);
     }
@@ -145,8 +155,15 @@ class ProductionReportServiceTest {
         } finally {reader.close();}
     }
     @Test void reportNamesCannotContainPathSeparators() {
-        assertEquals("A_B_Book_Production_Report.xlsx",ProductionReportService.filename("A/B","xlsx"));
-        assertEquals("Book_Book_Production_Report.pdf",ProductionReportService.filename("..","pdf"));
+        assertEquals("A_B_Book_Production_Report.xlsx",ProductionReportService.filename("A/B",null,null,"xlsx"));
+        assertEquals("Book_Book_Production_Report.pdf",ProductionReportService.filename("..",null,null,"pdf"));
+    }
+    @Test void reportNamesPreferIsbnThenTitleAndKeepTheExistingSuffix() {
+        assertEquals("BG001_0012345678901_Book_Production_Report.xlsx",ProductionReportService.filename("BG001","0012345678901","Sample Book","xlsx"));
+        assertEquals("BG001_Sample_Book_Book_Production_Report.pdf",ProductionReportService.filename("BG001","  ","Sample Book","pdf"));
+        assertEquals("BG001_A_B__C_Book_Production_Report.xlsx",ProductionReportService.filename("BG001",null,"A/B: C","xlsx"));
+        assertEquals("BG001_Book_Production_Report.pdf",ProductionReportService.filename("BG001",null,"  ","pdf"));
+        assertTrue(ProductionReportService.filename("BG001",null,"書".repeat(300),"pdf").getBytes(java.nio.charset.StandardCharsets.UTF_8).length<=255);
     }
     @Test void printedPageLabelsRemainTextButTotalIsNumeric() throws Exception {
         var r=row(SOURCE_A,"FM","FM_Book",1,10).toBuilder().draftStartPageLabel("001").draftEndPageLabel("010").build();
@@ -198,5 +215,51 @@ class ProductionReportServiceTest {
         var data=ProductionReportService.reportData(book(),List.of(row(SOURCE_A,"BDM","A",101,150)),sources,Map.of(),Map.of());
         assertEquals(230L,data.pages());assertEquals(50,data.rows().get(0)[6]);
         assertEquals(0L,ProductionReportService.reportData(book(),List.of(row(SOURCE_A,"BDM","A",1,50)),List.of(),Map.of(),Map.of()).pages());
+    }
+    @Test void pdfColumnWidthsFitStatusesTimestampsAndHeaderWords() throws Exception {
+        var bf=com.itextpdf.text.pdf.BaseFont.createFont(com.itextpdf.text.pdf.BaseFont.HELVETICA,com.itextpdf.text.pdf.BaseFont.WINANSI,false);
+        var base=sample();
+        Object[] row=base.rows().get(0).clone();
+        row[13]="08-Dec-2026 15:39:07";row[14]="08-Dec-2026 15:39:37";row[15]="PENDING";row[16]="Task Created";
+        var data=new ProductionReportService.ReportData(base.summary(),Collections.singletonList(row),base.pages(),base.generatedBy(),base.generatedAt());
+        float available=com.itextpdf.text.PageSize.A3.rotate().getWidth()-48;
+        float[] widths=ProductionReportService.pdfColumnWidths(data,bf,available);
+        assertEquals(17,widths.length);
+        float total=0;for(float w:widths){assertTrue(w>0);total+=w;}
+        assertEquals(available,total,.01f);
+        assertTrue(widths[0]>=bf.getWidthPoint("S.No.",9)+6);
+        assertTrue(widths[6]>=bf.getWidthPoint("Pages",9)+6);
+        assertTrue(widths[2]>=bf.getWidthPoint("0012345678901",9)+6);
+        assertTrue(widths[13]>=bf.getWidthPoint(row[13].toString(),9)+6);
+        assertTrue(widths[14]>=bf.getWidthPoint(row[14].toString(),9)+6);
+        assertTrue(widths[15]>=bf.getWidthPoint("PENDING",9)+6);
+        assertTrue(widths[16]>=bf.getWidthPoint("Task Created",9)+6);
+        Object[] longRow=row.clone();longRow[3]="VeryLongFileName_".repeat(20);longRow[7]="Employee A | Employee B | Employee C | Employee D";
+        var longData=new ProductionReportService.ReportData(base.summary(),Collections.singletonList(longRow),base.pages(),base.generatedBy(),base.generatedAt());
+        float[] longWidths=ProductionReportService.pdfColumnWidths(longData,bf,available);
+        assertTrue(longWidths[3]>widths[3]);
+        assertTrue(longWidths[15]>=bf.getWidthPoint("PENDING",9)+6);
+        assertTrue(longWidths[13]>=bf.getWidthPoint(row[13].toString(),9)+6);
+        float longTotal=0;for(float w:longWidths)longTotal+=w;
+        assertEquals(available,longTotal,.01f);
+    }
+    @Test void pdfKeepsPendingAndTimestampsIntactWithLongDescriptiveFields() throws Exception {
+        var base=sample();Object[] row=base.rows().get(0).clone();
+        row[3]="FilenameStart_"+"LongFileSegment_".repeat(12)+"_FilenameEnd";
+        row[7]="Employee A | Employee B | Employee C | Employee D";
+        row[8]="FIG - Croping | INDEX - Process | MATH - Keying";
+        row[13]="08-Dec-2026 15:39:07";row[14]="08-Dec-2026 15:39:37";row[15]="PENDING";row[16]="Task Created";
+        var data=new ProductionReportService.ReportData(base.summary(),Collections.singletonList(row),base.pages(),base.generatedBy(),base.generatedAt());
+        PdfReader reader=new PdfReader(ProductionReportService.pdf(data));
+        try {
+            StringBuilder out=new StringBuilder();
+            for(int page=1;page<=reader.getNumberOfPages();page++)out.append(PdfTextExtractor.getTextFromPage(reader,page)).append('\n');
+            String printed=out.toString();
+            assertTrue(printed.contains("PENDING"));assertTrue(printed.contains("S.No."));
+            assertTrue(printed.contains("08-Dec-2026 15:39:07"));assertTrue(printed.contains("08-Dec-2026 15:39:37"));
+            assertTrue(printed.replaceAll("\\s+","").contains("FilenameStart_"));
+            assertTrue(printed.replaceAll("\\s+","").contains("_FilenameEnd"));
+            assertTrue(printed.contains("Total Page Count"));
+        } finally {reader.close();}
     }
 }

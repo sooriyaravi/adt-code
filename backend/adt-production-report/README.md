@@ -1,11 +1,11 @@
 # Local database setup
 
-The backend connects to PostgreSQL at `localhost:5432/adt_production` as `postgres` by default. Set `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` in the process environment for the intended database. An optional ignored `config/database.properties` can supply local values. Start from this directory with `./mvnw.cmd spring-boot:run` so Spring Boot finds that file.
+The backend connects to PostgreSQL at `localhost:5432/adt_production` as `postgres` by default. Set `DB_PASSWORD` in the process environment, or copy `config/database.properties.example` to `config/database.properties` and replace the sample password with the actual password for that PostgreSQL user. The local file is ignored by Git.
 
-## Flyway workflow
+Start the backend from this directory so Spring Boot finds `./config/database.properties`:
 
-All migrations V00–V94 are again in `src/main/resources/db/migration`. The default and `prod` profiles use that single location and the normal Flyway `migrate` workflow, with no V89 target or ignored migration states. Automatic Flyway repair is not enabled. Flyway clean is disabled. Work Details requires the V93 timestamp table and the V94 `production_work_details.manage` permission. Existing Work Details rows without V93 timestamp metadata keep their assigned date and leave assignment/completion times blank; no historical time is invented or backfilled. The V94 grant is assigned to the Admin role by the migration. Other grants and direct denials continue to use the existing access-control system.
+```powershell
+.\mvnw.cmd spring-boot:run
+```
 
-**Production release gate:** `adt_production` has manually applied V90–V94 schema/data changes, but its Flyway history ends at V89. Do not start this build against that database until an administrator has verified the manual changes and reconciled history. Flyway would otherwise attempt V90 against the already changed schema and startup would fail. Do not run `flyway repair` or re-run V90–V94 against that database. The reviewed procedure and transaction script are in [deployment/flyway-history-reconcile-v90-v94.md](../../deployment/flyway-history-reconcile-v90-v94.md). Neither file is an automatic startup action.
-
-For isolated integration testing, set `ADT_FLYWAY_TEST_V89_URL`, `ADT_FLYWAY_TEST_V94_URL`, and `ADT_FLYWAY_TEST_USER` to **disposable** loopback PostgreSQL databases whose names begin `adt_flyway_test_`. Set `ADT_FLYWAY_TEST_PASSWORD` if the test database uses one. `FlywayMigrationIntegrationTest` applies V00–V89 in the first database, inserts a legacy record, migrates V90–V94, then validates a second fresh V94 database. It does not run when the test variables are absent.
+If you run from an IDE, set its working directory to `backend/adt-production-report` or use the `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` environment variables in its run configuration. Environment variables take precedence over the local file, so remove any stale `DB_PASSWORD` value from the run configuration.
