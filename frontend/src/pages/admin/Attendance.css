@@ -279,7 +279,8 @@
 ══════════════════════════════════════════ */
 .att-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 12px;
   min-width: 1100px;
 }
@@ -298,13 +299,11 @@
 }
 
 .att-th-name {
-  left: 80px;
   min-width: 190px;
   width: 190px;
 }
 
 .att-th-cat {
-  left: 280px;
   min-width: 120px;
   width: 120px;
 }
@@ -444,12 +443,7 @@
 }
 
 .att-td-name {
-  left: 90px;
   text-align: center;
-}
-
-.att-td-cat {
-  left: 280px;
 }
 
 .att-table tbody tr:hover .att-td-sno,
@@ -690,7 +684,8 @@
 ══════════════════════════════════════════ */
 .att-summary-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 13px;
   min-width: 1700px;
 }
@@ -708,7 +703,6 @@
 .att-summary-table th.att-sum-sticky-emp,
 .att-summary-table td.att-sum-sticky-emp {
   position: sticky;
-  left: 80px;
   min-width: 180px;
   max-width: 180px;
   width: 180px;
@@ -717,7 +711,6 @@
 .att-summary-table th.att-sum-sticky-role,
 .att-summary-table td.att-sum-sticky-role {
   position: sticky;
-  left: 270px;
   min-width: 130px;
   max-width: 130px;
   width: 130px;
@@ -726,7 +719,6 @@
 .att-summary-table th.att-sum-sticky-gpay,
 .att-summary-table td.att-sum-sticky-gpay {
   position: sticky;
-  left: 400px;
   min-width: 130px;
   max-width: 130px;
   width: 130px;
@@ -735,20 +727,9 @@
 .att-summary-table th.att-sum-sticky-salary,
 .att-summary-table td.att-sum-sticky-salary {
   position: sticky;
-  left: 530px;
   min-width: 160px;
   max-width: 160px;
   width: 160px;
-}
-
-/* Base sticky container backgrounds to cover items sliding behind them */
-.att-summary-table th.att-sum-sticky-id,
-.att-summary-table th.att-sum-sticky-emp,
-.att-summary-table th.att-sum-sticky-role,
-.att-summary-table th.att-sum-sticky-gpay,
-.att-summary-table th.att-sum-sticky-salary {
-  background: #f8fafc !important;
-  z-index: 3;
 }
 
 .att-summary-table td.att-sum-sticky-id,
@@ -758,24 +739,6 @@
 .att-summary-table td.att-sum-sticky-salary {
   background: #ffffff;
   z-index: 1;
-}
-
-/* Right shadow separator for the last sticky column to prevent overlay overlap look */
-.att-summary-table th.att-sum-sticky-salary,
-.att-summary-table td.att-sum-sticky-salary {
-  border-right: 2px solid #cbd5e1 !important;
-}
-
-.att-summary-table th.att-sum-sticky-salary::after,
-.att-summary-table td.att-sum-sticky-salary::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  right: -6px;
-  bottom: 0;
-  width: 6px;
-  background: linear-gradient(to right, rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0));
-  pointer-events: none;
 }
 
 /* Hover background logic for sticky columns */
@@ -1452,5 +1415,128 @@
   background: #cbd5e1;
   border-radius: 10px;
 }
-/* Sticky header overrides */
-.att-table th { position: sticky !important; top: 0 !important; z-index: 10 !important; background-color: #1e293b !important; color: #e2e8f0 !important; }
+
+/* Shared attendance freeze panes. Offsets are measured from the first header
+   row by Attendance.js, so headers and data always use the same coordinates. */
+.att-table-scroll {
+  isolation: isolate;
+}
+
+.att-table,
+.att-summary-table {
+  --att-freeze-1: 0px;
+}
+
+.att-table th,
+.att-summary-table th {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: #1e293b !important;
+  color: #ffffff !important;
+}
+
+.att-table .att-th-day-name {
+  color: #ffffff;
+}
+
+/* Monthly and Yearly freeze three columns; Summary freezes five. */
+.att-table > :is(thead, tbody) > tr:first-child > th:nth-child(-n+3),
+.att-table > tbody > tr > td:nth-child(-n+3),
+.att-yearly-table > :is(thead, tbody) > tr > :is(th, td):nth-child(-n+3),
+.att-summary-table:not(.att-yearly-table) > :is(thead, tbody) > tr > :is(th, td):nth-child(-n+5) {
+  position: sticky;
+  z-index: 5;
+}
+
+.att-table > :is(thead, tbody) > tr > :is(th, td):nth-child(1),
+.att-summary-table > :is(thead, tbody) > tr > :is(th, td):nth-child(1) {
+  left: var(--att-freeze-1, 0px);
+}
+.att-table > thead > tr:first-child > th:nth-child(2),
+.att-table > tbody > tr > td:nth-child(2),
+.att-summary-table > :is(thead, tbody) > tr > :is(th, td):nth-child(2) {
+  left: var(--att-freeze-2, 100px);
+}
+.att-table > thead > tr:first-child > th:nth-child(3),
+.att-table > tbody > tr > td:nth-child(3),
+.att-summary-table > :is(thead, tbody) > tr > :is(th, td):nth-child(3) {
+  left: var(--att-freeze-3, 290px);
+}
+.att-summary-table:not(.att-yearly-table) > :is(thead, tbody) > tr > :is(th, td):nth-child(4) {
+  left: var(--att-freeze-4, 430px);
+}
+.att-summary-table:not(.att-yearly-table) > :is(thead, tbody) > tr > :is(th, td):nth-child(5) {
+  left: var(--att-freeze-5, 560px);
+}
+
+.att-table > thead > tr:first-child > th:nth-child(-n+3),
+.att-yearly-table > thead > tr > th:nth-child(-n+3),
+.att-summary-table:not(.att-yearly-table) > thead > tr > th:nth-child(-n+5) {
+  z-index: 12;
+}
+
+/* The merged Quick Mark label covers exactly the first three columns. */
+.att-table .att-mark-label {
+  position: sticky;
+  left: 0;
+  z-index: 6;
+  background: #f8fafc;
+}
+
+/* Opaque record-cell fills (including hover) prevent content showing through. */
+.att-table .att-td-sno,
+.att-summary-table > tbody > tr > td:nth-child(1) {
+  background: #e0f2fe !important;
+  color: #000000 !important;
+}
+.att-table .att-td-name,
+.att-summary-table > tbody > tr > td:nth-child(2) {
+  background: #ede9fe !important;
+  color: #000000 !important;
+}
+.att-table .att-td-cat,
+.att-summary-table > tbody > tr > td:nth-child(3) {
+  background: #f1f3f5 !important;
+  color: #000000 !important;
+}
+.att-summary-table .att-sum-sticky-gpay:is(td) {
+  background: #dcfce7 !important;
+  color: #000000 !important;
+}
+.att-summary-table .att-sum-sticky-salary:is(td) {
+  background: #fef3c7 !important;
+  color: #000000 !important;
+}
+
+/* A subtle boundary stays attached to the final frozen column. */
+.att-table > thead > tr:first-child > th:nth-child(3),
+.att-table > tbody > tr > td:nth-child(3),
+.att-table .att-mark-label,
+.att-yearly-table > :is(thead, tbody) > tr > :is(th, td):nth-child(3),
+.att-summary-table:not(.att-yearly-table) > :is(thead, tbody) > tr > :is(th, td):nth-child(5) {
+  box-shadow: inset -1px 0 #cbd5e1;
+}
+
+.att-table .att-td-name .att-emp-name-btn,
+.att-table .att-td-cat .att-cat-badge,
+.att-summary-table td:nth-child(3) .att-cat-badge,
+.att-summary-table .att-sum-sticky-salary .att-summary-input,
+.att-summary-table .att-sum-sticky-salary .att-hidden-placeholder {
+  color: #000000;
+}
+
+/* Hidden payroll rows must not create a translucent stacking context over
+   the entire row. Keep the hidden indication on content, not frozen fills. */
+.att-summary-table .att-row-hidden {
+  opacity: 1;
+}
+.att-summary-table .att-row-hidden > td:nth-child(n+6) {
+  opacity: 0.55;
+}
+.att-summary-table .att-row-hidden > td:nth-child(-n+5) {
+  color: #64748b !important;
+}
+.att-summary-table .att-row-hidden > td:nth-child(-n+5) > * {
+  opacity: 0.55;
+}

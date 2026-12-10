@@ -18,6 +18,8 @@ public interface TaskEmployeeAssignmentRepository
 
     List<TaskEmployeeAssignment> findByTaskId(UUID taskId);
 
+    boolean existsByTaskIdAndTransferredTrue(UUID taskId);
+
     List<TaskEmployeeAssignment> findByUserId(UUID userId);
 
     // Preserve assignment IDs for Production groups, saved edits, and locally removed records.

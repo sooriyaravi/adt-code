@@ -95,6 +95,7 @@ public class WorkwiseService {
                                         ? tea.getPagesCompleted()
                                         : 0;
 
+                        if(tea!=null && tea.isTransferred()) return null;
                         boolean isCompleted = tea != null
                                         && "Completed".equalsIgnoreCase(tea.getStatus());
 
@@ -149,7 +150,9 @@ public class WorkwiseService {
                                                         ? t.getProcess().getName()
                                                         : null)
                                         .assignedPages(assignedPages)
-                                        .assignedPagesStr(t.getAssignedPagesStr())
+                                        .assignedPagesStr(assignmentRange(t,tea))
+                                        .priorWorkingSeconds(timeLogRepository.sumClosedWorkingSeconds(t.getId(),userId))
+                                        .activeTimer(timeLogRepository.existsByTaskIdAndUserIdAndStatusIn(t.getId(),userId,List.of("Running","On Break")))
                                         .assignmentStatus(tea != null ? tea.getStatus() : null)
                                         .pagesCompleted(pagesCompleted)
                                         .dueDate(t.getDueDate() != null
@@ -161,7 +164,7 @@ public class WorkwiseService {
                                         .serverPath(t.getServerPath())
                                         .jobs(jobs)
                                         .build();
-                }).collect(Collectors.toList());
+                }).filter(java.util.Objects::nonNull).collect(Collectors.toList());
         }
 
         // ─────────────────────────────────────────────
@@ -228,7 +231,9 @@ public class WorkwiseService {
                                                 ? t.getProcess().getName()
                                                 : null)
                                 .assignedPages(tea != null ? tea.getAssignedPages() : null)
-                                .assignedPagesStr(t.getAssignedPagesStr())
+                                .assignedPagesStr(assignmentRange(t,tea))
+                                        .priorWorkingSeconds(timeLogRepository.sumClosedWorkingSeconds(t.getId(),userId))
+                                        .activeTimer(timeLogRepository.existsByTaskIdAndUserIdAndStatusIn(t.getId(),userId,List.of("Running","On Break")))
                                         .assignmentStatus(tea != null ? tea.getStatus() : null)
                                 .pagesCompleted(tea != null && tea.getPagesCompleted() != null
                                                 ? tea.getPagesCompleted()
@@ -353,7 +358,7 @@ public class WorkwiseService {
                                                         "This task is not assigned to you."));
 
                         // Verify task is not already completed by this user
-                        if ("Completed".equals(tea.getStatus())) {
+                        if (tea.isTransferred() || "Completed".equals(tea.getStatus())) {
                                 throw new BadRequestException(
                                                 "This task is already completed by you.");
                         }
@@ -480,7 +485,8 @@ public class WorkwiseService {
                 timeLog.setEndTime(endTime);
                 timeLog.setElapsedSeconds((int) totalElapsed);
                 timeLog.setWorkingSeconds(workingSeconds);
-                timeLog.setSummary(request.getSummary());
+                timeLog.setSummary("on-hold".equalsIgnoreCase(request.getStatus()) && request.getOnHoldReason()!=null ?
+                        (request.getSummary()==null || request.getSummary().isBlank()?"On hold: "+request.getOnHoldReason():request.getSummary()+" | On hold: "+request.getOnHoldReason()) : request.getSummary());
 
                 String requestedStatus = request.getStatus();
 
@@ -584,7 +590,7 @@ public class WorkwiseService {
 
                                 Task assignedTask = timeLog.getTask();
                                 int[] bounds = assignedTask.getJobAssignments().size() == 1
-                                        ? CompletedPageRanges.bounds(assignedTask.getAssignedPagesStr(), assignedTask.getTotalPages()) : null;
+                                        ? CompletedPageRanges.bounds(assignmentRange(assignedTask,teaFinal), assignedTask.getTotalPages()) : null;
                                 if (request.getCompletedPageRange() != null && !request.getCompletedPageRange().isBlank()) {
                                         // Backward compatibility for clients supplying exact page ranges.
                                         teaFinal.setCompletedPageRange(CompletedPageRanges.append(teaFinal.getCompletedPageRange(),
@@ -929,8 +935,8 @@ public class WorkwiseService {
                                 .assignedPages(assignedPages)
                                 .pagesCompletedSoFar(alreadyCompleted)
                                 .taskTitle(timeLog.getTask().getTaskTitle())
-                                .assignedPagesStr(timeLog.getTask().getAssignedPagesStr())
-                                .pageRangeSupported(timeLog.getTask().getJobAssignments().size() == 1 && CompletedPageRanges.bounds(timeLog.getTask().getAssignedPagesStr(), timeLog.getTask().getTotalPages()) != null)
+                                .assignedPagesStr(assignmentRange(timeLog.getTask(),tea))
+                                .pageRangeSupported(timeLog.getTask().getJobAssignments().size() == 1 && CompletedPageRanges.bounds(assignmentRange(timeLog.getTask(),tea), timeLog.getTask().getTotalPages()) != null)
                                 .build();
         }
 
@@ -993,6 +999,7 @@ public class WorkwiseService {
                                         .orElse(null);
                         if (tea != null) {
                                 assignedPages = tea.getAssignedPages();
+                                pages=assignmentRange(task,tea);
                                 pagesCompletedSoFar = tea.getPagesCompleted() != null
                                                 ? tea.getPagesCompleted()
                                                 : 0;
@@ -1042,6 +1049,7 @@ public class WorkwiseService {
                                 .elapsedSeconds(elapsed)
                                 .breakSeconds(breakSeconds)
                                 .workingSeconds(workingSeconds)
+                                .priorWorkingSeconds(log.getTask()==null?0L:timeLogRepository.sumClosedWorkingSeconds(log.getTask().getId(),userId))
                                 .projectName(log.getProject() != null ? log.getProject().getName()
                                                 : (log.getDevProject() != null ? log.getDevProject().getName() : null))
                                 .processName(log.getProcess() != null
@@ -1073,6 +1081,9 @@ public class WorkwiseService {
                                 .build();
         }
 
+        private static String assignmentRange(Task task,TaskEmployeeAssignment assignment) {
+                return assignment!=null && assignment.getHandoverRange()!=null ? assignment.getHandoverRange() : task.getAssignedPagesStr();
+        }
         private String buildPagesChapter(String pages, String chapter) {
                 if (pages == null && chapter == null)
                         return null;

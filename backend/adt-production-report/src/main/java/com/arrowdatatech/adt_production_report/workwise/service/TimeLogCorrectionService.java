@@ -98,6 +98,7 @@ public class TimeLogCorrectionService {
         // Same task row lock used by the existing Workwise start flow. Keep live APIs unchanged.
         for (UUID task : tasks) {
             require(!db.queryForList("SELECT id FROM tasks WHERE id=? AND deleted_at IS NULL FOR UPDATE",task).isEmpty(),"Linked task is unavailable.");
+            require(Boolean.FALSE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM task_employee_assignments WHERE task_id=? AND transferred)",Boolean.class,task)),"Page corrections for a handed-over task require review of its confirmed allocation. Timing corrections remain available.");
             require(Boolean.FALSE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM time_logs WHERE task_id=? AND (end_time IS NULL OR status IN ('Running','On Break')))",Boolean.class,task)),"A linked task has an active timer. Stop it before correcting pages.");
         }
         Day before = read(user,date,true);

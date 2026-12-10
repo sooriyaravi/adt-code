@@ -60,6 +60,14 @@ public class ProductionGroupStore {
         jdbc.update("DELETE FROM production_work_group_members WHERE group_id=?",id);
         for(UUID member:members) jdbc.update("INSERT INTO production_work_group_members(group_id,assignment_id) VALUES (?,?)",id,member);
     }
+    void recordHandover(UUID jobId, UUID recordId, UUID taskId, UUID fromId, UUID toId,
+                        UUID fromUser, UUID toUser, ProductionHandoverPages.Partition pages, String reason, UUID actor) {
+        jdbc.update("""
+            INSERT INTO production_task_handovers(task_id,job_id,record_id,from_assignment_id,to_assignment_id,
+              from_user_id,to_user_id,original_assigned_pages,completed_pages,transferred_pages,remaining_range,reason,transferred_by)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,taskId,jobId,recordId,fromId,toId,fromUser,toUser,pages.original(),pages.completed(),pages.remaining(),pages.remainingRange(),reason,actor);
+    }
     // V82 already provides a 255-character assignment filename metadata field.
     // Store a group-qualified publication snapshot there, independent of local draft renames.
     // Old plain filenames are not snapshots and retain the legacy split comparison.

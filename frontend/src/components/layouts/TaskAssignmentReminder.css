@@ -38,3 +38,26 @@
 .adt-notification-stack { overflow-y:auto; overscroll-behavior:contain; }
 .adt-notification-stack:has(> :nth-child(3)) .task-assignment-list { max-height:min(120px, 18vh); }
 .pending-task-popup .task-assignment-details { background:#fff; border:1px solid #f5a0b5; border-radius:4px; padding:7px; margin-bottom:5px; }
+
+/* Pending reminder only: visually hide the scrollbar, not the scroll region. */
+.pending-task-popup .pending-task-list {
+  scrollbar-width: none; -ms-overflow-style: none; overscroll-behavior-y: contain;
+  overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 5px;
+  min-height: 0; flex: 0 1 auto; touch-action: pan-y; pointer-events: auto;
+}
+.pending-task-popup .pending-task-list::-webkit-scrollbar { display: none; width: 0; height: 0; }
+.pending-task-popup .pending-task-list:focus-visible { outline: 2px solid #d81b60; outline-offset: 1px; }
+.pending-task-popup .pending-task-list > .pending-task-group { flex: 0 0 auto; min-height: max-content; }
+.pending-task-popup .global-popup-content > :not(.pending-task-list) { flex-shrink: 0; }
+.pending-task-group { background: #fff; border: 1px solid #f5a0b5; border-radius: 4px; overflow: hidden; color: #000; font-size: 12px; }
+.pending-task-group-heading { background: #ffe9ef; padding: 5px 7px; display: grid; gap: 2px; }
+.pending-task-group-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; overflow-wrap: anywhere; }
+.pending-task-group-top > * { min-width: 0; }
+.pending-task-group-top > span { text-align: right; }
+.pending-task-isbn { overflow-wrap: anywhere; font-size: 11px; }
+.pending-task-group-body { padding: 0 7px; }
+.pending-task-row { display: flex; align-items: center; gap: 6px; justify-content: space-between; padding: 5px 0; }
+.pending-task-row + .pending-task-row { border-top: 1px solid #f1e1e5; }
+.pending-task-description { min-width: 0; flex: 1; display: grid; gap: 1px; overflow-wrap: anywhere; }
+.pending-task-description > span { font-size: 11px; }
+.pending-task-pages { flex: 0 0 auto; background: #ffe9ef; border-radius: 4px; padding: 3px 6px; font-weight: 600; white-space: nowrap; }

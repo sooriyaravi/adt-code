@@ -1715,38 +1715,125 @@
 .prod-work-note-editor:focus { outline:2px solid #94a3b8; outline-offset:1px; }
 .prod-work-note-meta { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px; color:#64748b; }
 
-/* Compact adjacent page counts, independent of individual column widths. */
-.production-table .prod-work-panel .prod-work-table tfoot .prod-work-count-footer { text-align:left; }
-.prod-work-count-group { display:flex; align-items:center; gap:12px; flex-wrap:wrap; color:#000; }
+/* Anchor the blue count badge to the exact End Page column, without widening columns. */
+.production-table .prod-work-panel .prod-work-table tfoot .prod-work-count-footer { text-align:center; z-index:2; overflow:visible; }
+.production-table .prod-work-panel .prod-work-table tfoot .prod-work-count-spacer { z-index:1; }
+.prod-work-count-group { position:relative; display:inline-flex; align-items:center; color:#000; vertical-align:middle; }
 .prod-work-count-pair { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
-.prod-work-count-pair .prod-work-total-number, .prod-work-count-pair .prod-work-remaining-number { display:inline-block; min-width:32px; padding:4px 8px; text-align:center; border-radius:4px; font-variant-numeric:tabular-nums; }
-.prod-work-count-pair .prod-work-total-number { background:#e0f2fe; }
+.prod-work-count-group .prod-work-total-number, .prod-work-count-pair .prod-work-remaining-number { display:inline-block; min-width:32px; padding:4px 8px; text-align:center; border-radius:4px; font-variant-numeric:tabular-nums; }
+.prod-work-count-group .prod-work-total-number { background:#e0f2fe; }
 .prod-work-count-pair .prod-work-remaining-number { background:#fef3c7; }
+.prod-work-total-label, .prod-work-count-tail { position:absolute; top:50%; transform:translateY(-50%); white-space:nowrap; }
+.prod-work-total-label { right:calc(100% + 5px); }
+.prod-work-count-tail { left:calc(100% + 12px); display:flex; align-items:center; gap:12px; }
 .prod-work-count-group .prod-work-count-warning { color:#b91c1c; }
 /* Sticky note: same save lifecycle, compact light blue writing surface. */
 .tm-modal.prod-work-note-modal { width:min(420px,94vw); max-width:420px; height:auto; max-height:88vh; background:#e0f2fe; border-radius:6px; border:1px solid #bae6fd; color:#000; }
-.prod-work-note-modal .tm-modal-header { background:#bae6fd; padding:12px; gap:12px; border-bottom:1px solid #7dd3fc; border-radius:5px 5px 0 0; }
+.prod-work-note-modal .tm-modal-header { background:#bae6fd; padding:6px 8px; gap:6px; border-bottom:1px solid #7dd3fc; border-radius:5px 5px 0 0; }
 .prod-work-note-modal .tm-modal-title { min-width:0; color:#000; font-size:13px; }
-.prod-work-note-heading-right { display:flex; align-items:center; gap:6px; flex-shrink:0; }
+.prod-work-floating-note .tm-modal-title { flex:1; min-width:0; text-align:right; overflow-wrap:anywhere; }
+.prod-work-floating-note .tm-modal-close { flex-shrink:0; }
 .prod-work-note-job { color:#000; font-weight:700; font-size:13px; white-space:nowrap; }
 .prod-work-note-modal .tm-modal-close { color:#000; }
-.prod-work-note-modal .tm-modal-body { padding:12px; gap:8px; }
-.prod-work-note-modal .prod-work-note-editor { background:transparent; color:#000; border:0; border-radius:0; height:min(36vh,280px); min-height:110px; font-size:14px; font-family:inherit; line-height:1.6; padding:5px; }
+.prod-work-note-modal .tm-modal-body { padding:6px 8px; gap:4px; }
+.prod-work-note-modal .prod-work-note-editor { background:transparent; color:#000; border:0; border-radius:0; height:min(36vh,280px); min-height:110px; font-size:14px; font-family:inherit; line-height:1.5; padding:4px; }
 .prod-work-note-modal .prod-work-note-meta, .prod-work-note-modal .prod-bulk-hint { color:#000; }
-.prod-work-note-modal .tm-modal-footer { background:#e0f2fe; border-top:1px solid #bae6fd; padding:10px 12px; }
 
-/* Compact brand-gradient visual; the underlying hit area remains 15 × 12px. */
+/* Compact company-gradient visual with white arrow; underlying hit area remains 15 × 12px. */
 .prod-work-toggle, .prod-work-toggle:hover, .prod-work-toggle:focus-visible,
-.prod-work-toggle[aria-expanded="true"], .prod-work-toggle[aria-expanded="true"]:hover, .prod-work-toggle[aria-expanded="true"]:focus-visible { position:relative; background:transparent; color:#000; }
+.prod-work-toggle[aria-expanded="true"], .prod-work-toggle[aria-expanded="true"]:hover, .prod-work-toggle[aria-expanded="true"]:focus-visible { position:relative; background:transparent; color:#fff; }
 .prod-work-toggle::before { content:""; position:absolute; width:12px; height:10px; border-radius:2px; background:linear-gradient(90deg,#FF3B5C,#0DB4CC); pointer-events:none; }
 .prod-work-toggle-arrow { position:relative; width:8px; height:8px; flex:none; }
 /* Non-modal sticky note: only its own rectangle intercepts pointer events. */
-.tm-modal.prod-work-floating-note { position:fixed; right:24px; bottom:24px; z-index:1900; width:min(350px,calc(100vw - 24px)); max-width:calc(100vw - 48px); min-width:min(250px,calc(100vw - 48px)); height:min(340px,calc(100vh - 48px)); min-height:min(220px,calc(100vh - 48px)); max-height:calc(100vh - 48px); resize:both; overflow:auto; box-sizing:border-box; animation:none; box-shadow:0 6px 22px rgba(0,0,0,.19); }
+.tm-modal.prod-work-floating-note { position:fixed; right:24px; bottom:24px; z-index:1900; width:min(350px,calc(100vw - 24px)); max-width:calc(100vw - 48px); min-width:min(250px,calc(100vw - 48px)); height:min(280px,calc(100vh - 48px)); min-height:min(200px,calc(100vh - 48px)); max-height:calc(100vh - 48px); resize:both; overflow:auto; box-sizing:border-box; animation:none; box-shadow:0 6px 22px rgba(0,0,0,.19); }
 .prod-work-floating-note .tm-modal-header { cursor:move; touch-action:none; user-select:none; flex-shrink:0; }
 .prod-work-floating-note .tm-modal-body { flex:1; min-height:0; overflow:auto; }
-.prod-work-floating-note .prod-work-note-editor { flex:1; min-height:100px; height:auto; resize:none; }
-.prod-work-floating-note .tm-modal-footer { flex-shrink:0; }
+.prod-work-floating-note .prod-work-note-editor { flex:1; min-height:90px; height:auto; resize:none; }
+/* Remove inherited bulk-dialog whitespace only inside the floating note. */
+.prod-work-floating-note .prod-work-note-meta { gap:4px; }
+.prod-work-floating-note .prod-bulk-hint { margin:0; padding:5px 7px; line-height:1.35; }
+.prod-work-floating-note .tm-modal-body > p[role="status"] { margin:0; }
+.prod-work-floating-note .prod-work-note-actions { display:flex; align-items:center; justify-content:center; flex-shrink:0; gap:6px; padding:0; }
+.prod-work-floating-note .prod-work-note-actions > :is(.btn-cancel,.btn-create-task) { box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; min-width:58px; min-height:0; height:27px; padding:3px 12px; font-size:12px; line-height:1.2; border-radius:5px; }
 .prod-work-floating-note .btn-create-task { background:#1E3A5F; color:#fff; box-shadow:none; }
 .prod-work-floating-note .btn-create-task:hover { background:#1E3A5F; box-shadow:none; }
 .prod-work-floating-note .btn-create-task:disabled { opacity:.55; cursor:not-allowed; }
 @media(max-width:400px){ .tm-modal.prod-work-floating-note { right:6px; bottom:6px; max-width:calc(100vw - 12px); min-width:min(250px,calc(100vw - 12px)); } }
+
+/* Work Details records only: compact spacing and two-axis frozen columns. */
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table { --prod-work-action-height:26px; --prod-record-item-height:26px; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table > :is(thead,tbody,tfoot) > tr > :is(th,td) { padding: 2px 3px; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table thead tr:first-child th:not([rowspan]) { height:22px; padding:2px 3px; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table tbody .prod-work-page-input { width:66px; min-width:60px; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-work-isbn-text { min-width:0; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-work-split-trigger { width:84px; min-width:84px; padding-inline:10px; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-work-static-split { width:auto; min-width:70px; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-work-chapter-cell { gap:3px; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-work-add-split { width:20px; flex-basis:20px; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-work-employee-display { width:auto; min-width:max-content; max-width:none; padding-right:4px; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-work-status { min-width:100px; padding-inline:4px; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-work-create-task .prod-work-task-image { width:22px; height:22px; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-article-name-display, .production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-work-filename-cell { max-width:none; white-space:nowrap; overflow-wrap:normal; word-break:normal; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-article-name-display { padding:2px 3px; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-article-base { max-width:none; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-bulk-task-select { width:26px; min-width:26px; padding:2px; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table { width:max-content; min-width:100%; table-layout:auto; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table > :is(thead,tbody) > tr > :is(th,td) { white-space:nowrap; overflow-wrap:normal; word-break:normal; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-work-allocation-text { flex:0 0 auto; width:max-content; min-width:max-content; max-width:none; display:flex; align-items:center; white-space:nowrap; overflow:visible; text-overflow:clip; padding-inline:0; user-select:text; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-work-split-trigger { width:auto; min-width:84px; padding-right:20px; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-work-split-trigger > span:first-child { overflow:visible; text-overflow:clip; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-work-static-split { padding-inline:8px; min-width:70px; }
+/* Keep the whole grouped header vertically sticky. The first-row header cells
+   additionally stick horizontally; the second-row time headers remain free. */
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > thead > tr:first-child > th:nth-child(-n+8),
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"][data-freeze-count="9"] > thead > tr:first-child > th:nth-child(9) { position:sticky !important; top:auto !important; z-index:5 !important; background:#f8fafc !important; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > tbody > tr > td:not([colspan]):nth-child(-n+8),
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"][data-freeze-count="9"] > tbody > tr > td:not([colspan]):nth-child(9) { position:sticky; z-index:2; background:#fff; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > tbody > tr:hover > td:not([colspan]):nth-child(-n+8),
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"][data-freeze-count="9"] > tbody > tr:hover > td:not([colspan]):nth-child(9) { background:#f8fafc; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > tbody > tr.prod-bulk-task-selected > td:not([colspan]):nth-child(-n+9) { background:#eff6ff; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > thead > tr:first-child > th:nth-child(1),
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > tbody > tr > td:not([colspan]):nth-child(1) { left:var(--prod-freeze-1); }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > thead > tr:first-child > th:nth-child(2),
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > tbody > tr > td:not([colspan]):nth-child(2) { left:var(--prod-freeze-2); }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > thead > tr:first-child > th:nth-child(3),
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > tbody > tr > td:not([colspan]):nth-child(3) { left:var(--prod-freeze-3); }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > thead > tr:first-child > th:nth-child(4),
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > tbody > tr > td:not([colspan]):nth-child(4) { left:var(--prod-freeze-4); }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > thead > tr:first-child > th:nth-child(5),
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > tbody > tr > td:not([colspan]):nth-child(5) { left:var(--prod-freeze-5); }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > thead > tr:first-child > th:nth-child(6),
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > tbody > tr > td:not([colspan]):nth-child(6) { left:var(--prod-freeze-6); }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > thead > tr:first-child > th:nth-child(7),
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > tbody > tr > td:not([colspan]):nth-child(7) { left:var(--prod-freeze-7); }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > thead > tr:first-child > th:nth-child(8),
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > tbody > tr > td:not([colspan]):nth-child(8) { left:var(--prod-freeze-8); }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"][data-freeze-count="9"] > thead > tr:first-child > th:nth-child(9),
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"][data-freeze-count="9"] > tbody > tr > td:not([colspan]):nth-child(9) { left:var(--prod-freeze-9); }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"][data-freeze-count="8"] > thead > tr:first-child > th:nth-child(8),
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"][data-freeze-count="9"] > thead > tr:first-child > th:nth-child(9) { box-shadow:inset 0 -1px 0 #e2e8f0, inset -2px 0 0 #cbd5e1 !important; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"][data-freeze-count="8"] > tbody > tr > td:not([colspan]):nth-child(8),
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"][data-freeze-count="9"] > tbody > tr > td:not([colspan]):nth-child(9) { box-shadow:inset -2px 0 0 #cbd5e1; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table > thead { z-index:5; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table > tfoot > tr > td { z-index:3; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > tfoot > tr > td:first-child { left:0; z-index:3; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > tfoot > tr > .prod-work-count-footer { left:var(--prod-freeze-end-page); z-index:4; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > tfoot > tr > td:last-child { z-index:3; }
+/* Keep the original footer count geometry; higher stacking covers moving text. */
+
+/* Individual Work Details Total Pages: compact orange value boxes in every view. */
+.production-table .prod-work-panel .prod-work-table tbody .prod-work-total-pages-value {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  width: 100%;
+  height: var(--prod-record-item-height,26px);
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #fed7aa;
+  color: #000000;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

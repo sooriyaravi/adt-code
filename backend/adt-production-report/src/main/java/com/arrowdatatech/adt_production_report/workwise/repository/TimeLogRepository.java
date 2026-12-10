@@ -17,10 +17,12 @@ import java.util.UUID;
 public interface TimeLogRepository extends JpaRepository<TimeLog, UUID> {
 
     boolean existsByTaskIdAndUserId(UUID taskId, UUID userId);
+    @Query("SELECT COALESCE(SUM(t.workingSeconds),0) FROM TimeLog t WHERE t.task.id=:taskId AND t.user.id=:userId AND t.endTime IS NOT NULL AND t.status NOT IN ('Running','On Break')")
+    Long sumClosedWorkingSeconds(@Param("taskId") UUID taskId,@Param("userId") UUID userId);
 
     // Read-only projection for Production; no timer or assignment mutations.
     @Query("""
-            SELECT t.task.id, t.user.id, t.startTime, t.endTime, t.markTaskCompleted, t.status
+            SELECT t.task.id, t.user.id, t.startTime, t.endTime, t.markTaskCompleted, t.status, t.workingSeconds
             FROM TimeLog t LEFT JOIN t.job j
             WHERE t.task.id IN :taskIds AND (j.id IS NULL OR j.id = :jobId)
             """)

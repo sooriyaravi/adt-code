@@ -39,6 +39,10 @@ public class TaskAssignmentNotificationService {
         events.publishEvent(new TaskNotificationSocket.Assigned(employee.getId()));
     }
 
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void withdraw(UUID userId, UUID taskId) {
+        notifications.supersedeAssignment(userId,taskId,OffsetDateTime.now());
+    }
     static String message(Task task, Integer assignedPages, String jobCodes) {
         User creator = task.getAssignedBy();
         String by = creator == null ? null : creator.getEmployeeProfile() != null

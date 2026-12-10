@@ -1,5 +1,5 @@
 import React, {
-  useState, useMemo, useEffect, useRef, useCallback
+  useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback
 } from 'react';
 import './Attendance.css';
 
@@ -163,6 +163,7 @@ const Attendance = () => {
   const monthlyTableRef = useRef(null);
   const summaryTopRef = useRef(null);
   const summaryTableRef = useRef(null);
+  const yearlyTableRef = useRef(null);
   const [monthlyW, setMonthlyW] = useState(0);
   const [summaryW, setSummaryW] = useState(0);
 
@@ -230,24 +231,40 @@ const Attendance = () => {
     return () => { window.clearInterval(timer); ++requestVersion.current; };
   }, [selYear, selMonth, loadMonth]);
 
-  // ── Scroll width observers ────────────────────────────────────
-  useEffect(() => {
-    if (activeView !== 'monthly' || !monthlyTableRef.current) return;
-    const el = monthlyTableRef.current;
-    setMonthlyW(el.scrollWidth);
-    const ro = new ResizeObserver(() => setMonthlyW(el.scrollWidth));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [activeView, employees]);
-
-  useEffect(() => {
-    if (activeView !== 'summary' || !summaryTableRef.current) return;
-    const el = summaryTableRef.current;
-    setSummaryW(el.scrollWidth);
-    const ro = new ResizeObserver(() => setSummaryW(el.scrollWidth));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [activeView, employees]);
+  // Measure the real table columns, rather than guessing sticky offsets from
+  // nominal CSS widths. Observe header cells as well as the scroll viewport:
+  // employee names, role labels, filters and fonts can change column sizes.
+  useLayoutEffect(() => {
+    if (loading) return;
+    const el = activeView === 'monthly' ? monthlyTableRef.current
+      : activeView === 'summary' ? summaryTableRef.current
+        : yearlyTableRef.current;
+    const table = el?.querySelector('table');
+    if (!table) return;
+    const count = activeView === 'summary' ? 5 : 3;
+    const headers = Array.from(table.tHead?.rows[0]?.cells || []);
+    const frozenHeaders = headers.slice(0, count);
+    const measure = () => {
+      let offset = 0;
+      frozenHeaders.forEach((cell, index) => {
+        table.style.setProperty(`--att-freeze-${index + 1}`, `${offset}px`);
+        offset += cell.getBoundingClientRect().width;
+      });
+      if (activeView === 'monthly') setMonthlyW(el.scrollWidth);
+      if (activeView === 'summary') setSummaryW(el.scrollWidth);
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'function'
+      ? new ResizeObserver(measure) : null;
+    observer?.observe(el);
+    observer?.observe(table);
+    headers.forEach(cell => observer?.observe(cell));
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [activeView, loading, selYear, selMonth]);
 
   const sortedEmployees = useMemo(() => {
     return [...employees].sort((a, b) => {
@@ -1114,8 +1131,8 @@ const Attendance = () => {
             })}
           </div>
 
-          <div className="att-table-scroll" style={{ marginTop: 20 }}>
-            <table className="att-summary-table">
+          <div ref={yearlyTableRef} className="att-table-scroll" style={{ marginTop: 20 }}>
+            <table className="att-summary-table att-yearly-table">
               <thead>
                 <tr>
                   <th>ID</th>

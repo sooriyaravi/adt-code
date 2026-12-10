@@ -42,6 +42,13 @@ public class TaskEmployeeAssignment {
     @Column(name = "assigned_pages")
     private Integer assignedPages;
 
+    @Column(name = "transferred", nullable = false)
+    @Builder.Default
+    private boolean transferred = false;
+
+    @Column(name = "handover_range", length = 100)
+    private String handoverRange;
+
     // Running total updated on each Stop Timer
     @Column(name = "pages_completed", nullable = false)
     @Builder.Default

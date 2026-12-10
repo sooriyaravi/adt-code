@@ -75,6 +75,7 @@ export const mapTask = (t) => ({
     name: e.fullName,
     assignedPages: e.assignedPages,
     status: e.status,
+    pagesCompleted: e.pagesCompleted, handoverRange: e.handoverRange,
   })),
   status: t.status || "PENDING",
   date: t.assignedDate || "",
@@ -363,11 +364,33 @@ function SearchableDropdown({ title, icon, items, selected, onChange,
 }
 
 // ── TaskModal ─────────────────────────────────────────────────────
-export function TaskModal({ mode, task, onClose, onSave, productionJob=null, productionTaskCreated=false, productionBulk=null,
+export function TaskModal({ mode, task, onClose, onSave, productionJob=null, productionTaskCreated=false, productionBulk=null, onHandover=null,
   projects = [], clients = [], workflows = [], processes = [], employees = [] }) {
 
-  const TaskFields = productionTaskCreated ? "fieldset" : React.Fragment;
-  const taskFieldsProps = productionTaskCreated ? {disabled:true,style:{display:"contents"}} : {};
+  const [handoverOpen,setHandoverOpen]=useState(false);
+  const [handoverUser,setHandoverUser]=useState("");
+  const [handoverReason,setHandoverReason]=useState("");
+  const [handoverConfirmed,setHandoverConfirmed]=useState(false);
+  const [handoverBusy,setHandoverBusy]=useState(false);
+  const [handoverError,setHandoverError]=useState("");
+  const priorHandover=(task?.employees||[]).some(e=>e.status==="Transferred");
+  const activeMembers=(task?.employees||[]).filter(e=>e.status!=="Transferred");
+  const from=activeMembers.length===1&&activeMembers[0].status==="In Progress"?activeMembers[0]:null;
+  const range=String(from?.handoverRange||task?.pages||"").match(/^\s*(\d+)\s*[-–]\s*(\d+)\s*$/);
+  const originalStart=range?Number(range[1]):/^all pages$/i.test(task?.pages||"")?1:NaN;
+  const originalEnd=range?Number(range[2]):/^all pages$/i.test(task?.pages||"")?Number(task?.totalPages):NaN;
+  const done=Number(from?.pagesCompleted??0), assigned=Number(from?.assignedPages), remaining=assigned-done;
+  const canHandover=!!(onHandover&&from&&Number.isSafeInteger(originalStart)&&Number.isSafeInteger(originalEnd)&&originalEnd-originalStart+1===assigned&&Number.isSafeInteger(done)&&done>=0&&remaining>0);
+  const submitHandover=async()=>{
+    if(!canHandover||!handoverUser||!handoverReason.trim()||!handoverConfirmed||handoverBusy)return;
+    setHandoverBusy(true);setHandoverError("");
+    try{await onHandover({fromUserId:from.id,toUserId:handoverUser,expectedCompletedPages:done,remainingStart:originalStart+done,remainingEnd:originalEnd,reason:handoverReason.trim()});}
+    catch(e){setHandoverError(e.message||"Could not reassign task.");}
+    finally{setHandoverBusy(false);}
+  };
+  const lockedFields=productionTaskCreated||priorHandover||handoverOpen;
+  const TaskFields = lockedFields ? "fieldset" : React.Fragment;
+  const taskFieldsProps = lockedFields ? {disabled:true,style:{display:"contents"}} : {};
   const emptyForm = {
     title: "", projectId: null, processIds: [],
     jobIds: [], employeeIds: [],
@@ -674,7 +697,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
 
         {productionBulk&&<div className="tm-one-col" role="status" style={{padding:"10px 20px",color:"#1e40af",background:"#eff6ff"}}>Create separate tasks for {productionBulk.count} selected records. Common task details apply to every record; each retains its own File/Article and page range.</div>}
         {productionTaskCreated && <div role="status" style={{padding:"10px 20px",color:"#166534",background:"#dcfce7",fontSize:"0.85rem"}}>Task already created. This is a preview of Work Details, not the linked task editor. Use Task Management to edit existing tasks.</div>}
-        <div className="tm-modal-body">
+        <div className="tm-modal-body" style={handoverOpen?{display:"none"}:undefined}>
           <TaskFields {...taskFieldsProps}>
 
           {/* Row 1: Client, Project, Task Name */}
@@ -1037,9 +1060,21 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
           </TaskFields>
         </div>
 
+        {priorHandover&&!handoverOpen&&<p style={{padding:"0 16px",margin:0}}>This task has recorded handover history. Allocation edits are protected.</p>}
+        {handoverOpen&&canHandover&&<div className="tm-modal-body" style={{minHeight:0,borderTop:"1px solid #cbd5e1",paddingTop:12}}>
+          <strong>Reassign Task</strong><p>Current employee: {from.name}</p>
+          <p>Assigned: {assigned} · Completed: {done} · Remaining: {remaining}</p>
+          <p>Remaining page range: <strong>{originalStart+done} – {originalEnd}</strong></p>
+          <label>New employee<select className="tm-form-input" value={handoverUser} onChange={e=>setHandoverUser(e.target.value)} disabled={handoverBusy}><option value="">Select employee</option>{employees.filter(e=>!(task.employees||[]).some(a=>a.id===e.id)&&e.isActive!==false).map(e=><option key={e.id} value={e.id}>{e.fullName||e.name||e.userCode}</option>)}</select></label>
+          <label>Reason<textarea className="tm-form-input" value={handoverReason} maxLength={2000} onChange={e=>setHandoverReason(e.target.value)} disabled={handoverBusy}/></label>
+          <label style={{display:"flex",gap:8,alignItems:"center"}}><input type="checkbox" checked={handoverConfirmed} onChange={e=>setHandoverConfirmed(e.target.checked)} disabled={handoverBusy}/>I confirm the previous employee completed all pages before this remaining range, and no other pages have been completed.</label>
+          {handoverError&&<p role="alert">{handoverError}</p>}
+        </div>}
         <div className="tm-modal-footer">
-          <button className="btn-cancel" onClick={onClose}>{productionTaskCreated ? "Close" : "Cancel"}</button>
-          {!productionTaskCreated && <button className="btn-create-task" onClick={handleSave}
+          <button className="btn-cancel" disabled={handoverBusy} onClick={handoverOpen?()=>setHandoverOpen(false):onClose}>{productionTaskCreated ? "Close" : "Cancel"}</button>
+          {canHandover&&!handoverOpen&&<button type="button" className="btn-cancel" onClick={()=>setHandoverOpen(true)}>Reassign Task</button>}
+          {handoverOpen&&canHandover&&<button type="button" className="btn-create-task" disabled={handoverBusy||!handoverUser||!handoverReason.trim()||!handoverConfirmed} onClick={submitHandover}>{handoverBusy?"Reassigning...":"Confirm Handover"}</button>}
+          {!productionTaskCreated && !handoverOpen && !priorHandover && <button className="btn-create-task" onClick={handleSave}
             disabled={saving}>
             ✦ {saving
               ? (mode === "add" ? "Creating..." : "Updating...")

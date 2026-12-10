@@ -22,6 +22,8 @@ public class MyTaskOption {
     private Integer assignedPages;
     private String  assignedPagesStr;
     private Integer pagesCompleted;
+    private Long priorWorkingSeconds;
+    private boolean activeTimer;
     private String assignmentStatus;
     private String  dueDate;
     private String  complexity;

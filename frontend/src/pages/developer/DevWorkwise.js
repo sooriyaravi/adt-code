@@ -5,7 +5,7 @@ import { apiCall, getCurrentUser } from '../../utils/api';
 
 // ── Constants ─────────────────────────────────────────────────────
 const BREAK_REASONS = ['Tea Break', 'Lunch Break', 'Restroom', 'Other'];
-const ON_HOLD_REASONS = ['Client query', 'Rework', 'Need update', 'Others'];
+const ON_HOLD_REASONS = ['Client query', 'Rework', 'Need update', 'Continue Tomorrow', 'Others'];
 const LOG_STATUSES = ['Running', 'On Break', 'FINISH', 'WIP', 'HOLD', 'PENDING'];
 
 // ── Helpers ───────────────────────────────────────────────────────
@@ -355,7 +355,7 @@ const DevWorkwise = ({ tasks, setTasks, isCheckedIn, checkInTime, isOvertimeActi
         pagesCompleted: 0,
         markTaskCompleted: stopStatus === 'completed',
         status: stopStatus,
-        onHoldReason: holdReason || null,
+        onHoldReason: holdReason === "Others" && holdOther.trim() ? holdOther.trim() : holdReason || null,
         summary: sessionSummary.trim() || 'Developer work session',
       });
 

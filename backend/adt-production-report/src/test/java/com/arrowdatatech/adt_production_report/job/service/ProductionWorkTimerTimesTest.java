@@ -30,6 +30,21 @@ class ProductionWorkTimerTimesTest {
         assertEquals(new ProductionWorkTimerTimes.Times(FIRST,null),ProductionWorkTimerTimes.fromSessions(List.of(
             new ProductionWorkTimerTimes.Session(FIRST,STOP,false),new ProductionWorkTimerTimes.Session(SECOND,null,false))));
     }
+    @Test void activeProcessTimeExcludesBreaksAndOvernightHold() {
+        var first=new ProductionWorkTimerTimes.Session(FIRST,STOP,false,3600L);
+        var second=new ProductionWorkTimerTimes.Session(SECOND,FINISH,true,9000L);
+        var times=ProductionWorkTimerTimes.fromSessions(List.of(first,second));
+        assertEquals(12600L,times.working()); assertEquals(FIRST,times.start()); assertEquals(FINISH,times.end());
+        assertNull(ProductionWorkTimerTimes.fromSessions(List.of(first,new ProductionWorkTimerTimes.Session(SECOND,null,false,100L))).working());
+    }
+    @Test void handoverRetainsOldHoldDurationAndUsesFinalCompletion() {
+        UUID task=UUID.randomUUID(),old=UUID.randomUUID(),next=UUID.randomUUID();
+        var retired=new ProductionWorkTimerTimes.Key(task,old);
+        var replacement=new ProductionWorkTimerTimes.Key(task,next);
+        var index=ProductionWorkTimerTimes.index(List.of(new Object[]{task,old,FIRST,STOP,false,"HOLD",3600},new Object[]{task,next,SECOND,FINISH,true,"FINISH",9000}),Set.of(retired));
+        var all=ProductionWorkTimerTimes.combine(List.of(index.get(retired),index.get(replacement)));
+        assertEquals(FIRST,all.start()); assertEquals(FINISH,all.end()); assertEquals(12600L,all.working());
+    }
     @Test void indexUsesTaskAndEmployeeNotJobOrName() {
         UUID task=UUID.randomUUID(), other=UUID.randomUUID(), employee=UUID.randomUUID(), colleague=UUID.randomUUID();
         var map=ProductionWorkTimerTimes.index(List.of(new Object[]{task,employee,FIRST,STOP,true,"FINISH"},new Object[]{task,colleague,SECOND,FINISH,false,"WIP"},new Object[]{other,employee,SECOND,FINISH,true,"FINISH"}));

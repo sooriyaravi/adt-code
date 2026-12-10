@@ -54,6 +54,10 @@ public class TaskService {
         assignmentNotifications.assigned(assignment, jobCodes);
     }
 
+    public void notifyHandover(UUID previousUser,TaskEmployeeAssignment assignment,String jobCodes) {
+        assignmentNotifications.withdraw(previousUser,assignment.getTask().getId());
+        notifyNewAssignment(assignment,jobCodes);
+    }
     private String notificationJobCodes(Task task) {
         return taskJobRepository.findByTaskId(task.getId()).stream().filter(link -> link.getJob() != null)
             .map(link -> link.getJob().getJobIdCode()).filter(java.util.Objects::nonNull).distinct()
@@ -245,6 +249,8 @@ public class TaskService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Task", "id", id));
 
+        if(taskEmployeeRepository.existsByTaskIdAndTransferredTrue(id)) throw new BadRequestException("This task has handover history. Ordinary edits are protected; use Reassign Task.");
+
         // Keep exact completion records and remarks when Tasks edits an allocation.
         List<TaskEmployeeAssignment> previous = taskEmployeeRepository.findByTaskId(id);
         java.util.Set<UUID> previousEmployeeIds = previous.stream().filter(a -> a.getUser() != null)
@@ -381,6 +387,8 @@ public class TaskService {
     // ─────────────────────────────────────────────
     @Transactional
     public TaskResponse updateTaskStatus(UUID id, String status) {
+        taskRepository.lockActiveTask(id).orElseThrow(() -> new ResourceNotFoundException("Task", "id", id));
+        if(taskEmployeeRepository.existsByTaskIdAndTransferredTrue(id)) throw new BadRequestException("Handover status follows recorded completion.");
         Task task = taskRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Task", "id", id));
@@ -395,6 +403,8 @@ public class TaskService {
     // ─────────────────────────────────────────────
     @Transactional
     public void deleteTask(UUID id) {
+        taskRepository.lockActiveTask(id).orElseThrow(() -> new ResourceNotFoundException("Task", "id", id));
+        if(taskEmployeeRepository.existsByTaskIdAndTransferredTrue(id)) throw new BadRequestException("Cannot delete a task with handover history.");
         Task task = taskRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Task", "id", id));
@@ -427,7 +437,7 @@ public class TaskService {
                     + "|" + (task.getProcess() != null
                             ? task.getProcess().getId()
                             : "");
-            if (!seen.add(key)) {
+            if (!seen.add(key) && !taskEmployeeRepository.existsByTaskIdAndTransferredTrue(task.getId())) {
                 taskJobRepository.deleteByTaskId(task.getId());
                 taskEmployeeRepository.deleteByTaskId(task.getId());
                 taskRepository.deleteById(task.getId());
@@ -527,7 +537,8 @@ public class TaskService {
                             .fullName(fullName)
                             .assignedPages(tea.getAssignedPages())
                             .pagesCompleted(tea.getPagesCompleted())
-                            .status(tea.getStatus())
+                            .status(tea.isTransferred() ? "Transferred" : tea.getStatus())
+                            .handoverRange(tea.getHandoverRange())
                             .build();
                 })
                 .collect(Collectors.toList());

@@ -7,7 +7,7 @@ import { workwiseTaskLabel } from '../../utils/workwiseTaskLabel';
 
 // ── Constants ─────────────────────────────────────────────────────
 const BREAK_REASONS = ['Tea Break', 'Lunch Break', 'Restroom', 'Other'];
-const ON_HOLD_REASONS = ['Client query', 'Rework', 'Need update', 'Others'];
+const ON_HOLD_REASONS = ['Client query', 'Rework', 'Need update', 'Continue Tomorrow', 'Others'];
 
 // Must match time_logs.status DB CHECK constraint
 const LOG_STATUSES = [
@@ -532,7 +532,7 @@ export default function EmpWorkwise() {
         pagesCompleted: pages,
         markTaskCompleted: stopStatus === 'completed',
         status: stopStatus,
-        onHoldReason: holdReason || null,
+        onHoldReason: holdReason === "Others" && holdOther.trim() ? holdOther.trim() : holdReason || null,
       });
 
       // Reset all state
@@ -1071,6 +1071,8 @@ export default function EmpWorkwise() {
                       value={`${selectedTask.pagesCompleted ?? 0} / ${selectedTask.assignedPages} pages completed`}
                     />
                   )}
+                  {selectedTask.assignedPagesStr && <ReadOnly label="Page Range" icon="📄" value={selectedTask.assignedPagesStr}/>}
+                  {selectedTask.priorWorkingSeconds > 0 && <ReadOnly label="Previous Process Time" icon="⏱️" value={fmt(selectedTask.priorWorkingSeconds)}/>}
                   {selectedTask.serverPath && (
                     <div className="ww-field">
                       <label className="ww-label">
@@ -1138,7 +1140,7 @@ export default function EmpWorkwise() {
                     }`}
                   onClick={handleStart}
                   disabled={!isFormValid() || busy}>
-                  {busy ? 'Starting...' : '▶ Start Task'}
+                  {busy ? 'Starting...' : selectedTask?.assignmentStatus === 'In Progress' ? '▶ Resume Task' : '▶ Start Task'}
                 </button>
                 <button
                   className="ww-btn-break ww-toggle-btn"
@@ -1260,7 +1262,8 @@ export default function EmpWorkwise() {
             <div className="ww-dynamic-running-section">
               <div className="ww-timer-banner ww-timer-running">
                 <div className="ww-timer-display">{fmt(elapsed)}</div>
-                <div className="ww-timer-label">ELAPSED TIME</div>
+                <div className="ww-timer-label">CURRENT SESSION</div>
+                <div className="ww-timer-label">TOTAL PROCESS TIME: {fmt((context.priorWorkingSeconds || 0) + elapsed)}</div>
               </div>
 
               {/* Page progress bar */}

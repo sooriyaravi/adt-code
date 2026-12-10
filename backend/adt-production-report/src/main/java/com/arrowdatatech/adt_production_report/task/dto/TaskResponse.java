@@ -60,6 +60,7 @@ public class TaskResponse {
         private String fullName;
         private Integer assignedPages;
         private Integer pagesCompleted;
+        private String handoverRange;
         private String status;
     }
 }

@@ -164,10 +164,11 @@ public class ProductionAllocationService {
             var eligible = actual.stream().filter(r -> !r.isMultiJob() && r.getTaskId()!=null && r.getEmployeeId()!=null).toList();
             var ids = eligible.stream().map(ProductionWorkDetailResponse::getTaskId).distinct().toList();
             if (!ids.isEmpty()) {
-                var timerTimes = ProductionWorkTimerTimes.index(logs.findProductionSessionTimes(ids,jobId));
+                var retired=eligible.stream().filter(ProductionWorkDetailResponse::isTransferred).map(r->new ProductionWorkTimerTimes.Key(r.getTaskId(),r.getEmployeeId())).collect(java.util.stream.Collectors.toSet());
+                var timerTimes = ProductionWorkTimerTimes.index(logs.findProductionSessionTimes(ids,jobId),retired);
                 for (var r : eligible) {
                     var times = timerTimes.get(new ProductionWorkTimerTimes.Key(r.getTaskId(),r.getEmployeeId()));
-                    if (times != null) { r.setWorkwiseStartedAt(times.start()); r.setWorkwiseEndedAt("Completed".equals(r.getStatus()) ? times.end() : null); }
+                    if (times != null) { r.setWorkwiseStartedAt(times.start()); r.setWorkwiseEndedAt("Completed".equals(r.getStatus()) ? times.end() : null); r.setProcessSeconds(times.working()); }
                 }
             }
         }
@@ -193,6 +194,8 @@ public class ProductionAllocationService {
             d.setGrouped(true); d.setEmployeeIds(g.employees()); d.setProcessIds(g.processes());
             d.setEmployeeNames(groups.employeeNames(g.employees())); d.setProcessNames(groups.processNames(g.processes()));
             d.setGroupConflict(ProductionGroupStore.conflict(d,g,members));
+            d.setHandoverProtected(members.stream().anyMatch(ProductionWorkDetailResponse::isHandoverProtected));
+            if(d.isHandoverProtected()) d.setTransferredEmployeeIds(members.stream().filter(ProductionWorkDetailResponse::isTransferred).map(ProductionWorkDetailResponse::getEmployeeId).distinct().toList());
             d.setGroupProtected(members.stream().anyMatch(ProductionWorkDetailResponse::isTaskUpdateProtected));
             d.setTaskUpdateProtected(d.isGroupProtected() || d.isGroupConflict());
             boolean wholeTask = d.getLinkedTasks().size()==1 && !members.isEmpty()
@@ -209,10 +212,13 @@ public class ProductionAllocationService {
                 Set<String> statuses = new HashSet<>(); members.forEach(m->statuses.add(m.getStatus()));
                 d.setStatus(statuses.size()==1?statuses.iterator().next():"Mixed");
                 if (includeTimerTimes && g.materialized()) {
-                    var combined = ProductionWorkTimerTimes.combine(members.stream().map(m -> m.getWorkwiseStartedAt()==null ? null : new ProductionWorkTimerTimes.Times(m.getWorkwiseStartedAt(),m.getWorkwiseEndedAt())).toList());
+                    var combined = ProductionWorkTimerTimes.combine(members.stream().map(m -> m.getWorkwiseStartedAt()==null ? null : new ProductionWorkTimerTimes.Times(m.getWorkwiseStartedAt(),m.getWorkwiseEndedAt(),m.getProcessSeconds())).toList());
                     if (combined!=null) {
-                        d.setWorkwiseStartedAt(combined.start());
-                        d.setWorkwiseEndedAt(members.size()==g.members().size() && "Completed".equals(d.getStatus()) ? combined.end() : null);
+                        d.setWorkwiseStartedAt(combined.start()); d.setProcessSeconds(combined.working());
+                        // Retired members contribute historical work but their hold time is never the final FINISH time.
+                        d.setWorkwiseEndedAt(members.size()==g.members().size() && "Completed".equals(d.getStatus()) && combined.end()!=null
+                            ? members.stream().filter(m->!m.isTransferred()).map(ProductionWorkDetailResponse::getWorkwiseEndedAt).filter(Objects::nonNull)
+                                .max(Comparator.comparing(OffsetDateTime::toInstant)).orElse(null) : null);
                     }
                 }
             }
@@ -254,6 +260,62 @@ public class ProductionAllocationService {
         return !row.isSharedAssignment();
     }
 
+    public record Handover(UUID fromUserId,UUID toUserId,Integer expectedCompletedPages,Integer remainingStart,Integer remainingEnd,String reason) {}
+
+    /** Atomically transfer a confirmed contiguous unfinished allocation without replacing the task or any timer history. */
+    @Transactional
+    public List<ProductionWorkDetailResponse> reassign(UUID jobId,UUID recordId,UUID taskId,Handover request) {
+        if(request==null||request.fromUserId()==null||request.toUserId()==null||request.expectedCompletedPages()==null
+            ||request.remainingStart()==null||request.remainingEnd()==null||Objects.equals(request.fromUserId(),request.toUserId())
+            ||request.reason()==null||request.reason().isBlank()||request.reason().length()>2000)
+            throw new BadRequestException("Select both employees, confirm the remaining page range and enter a reason.");
+        drafts.lockJob(jobId);
+        tasks.lockActiveTask(taskId).orElseThrow(()->new BadRequestException("Task no longer exists."));
+        entityManager.clear();
+        var row=linkedEditRow(jobId,recordId,taskId);
+        if(!row.isGrouped()||row.isGroupConflict()||drafts.pending(jobId,recordId)!=null)
+            throw new BadRequestException("Reassignment requires a saved, unambiguous grouped Work Details record with no pending edits.");
+        var group=groups.require(jobId,recordId);
+        var task=tasks.findById(taskId).orElseThrow(()->new BadRequestException("Task no longer exists."));
+        var all=employees.findByTaskId(taskId);
+        var taskLinks=links.findByTaskId(taskId);
+        if(group.processes().size()!=1||row.getLinkedTasks().size()!=1||taskLinks.size()!=1||!jobId.equals(taskLinks.get(0).getJob().getId())
+            ||!new HashSet<>(group.members()).equals(all.stream().map(TaskEmployeeAssignment::getId).collect(java.util.stream.Collectors.toSet()))
+            ||all.size()>=200||all.stream().filter(a->!a.isTransferred()).count()!=1)
+            throw new BadRequestException("Handover currently supports one active employee on a single-process, single-job record. Shared or ambiguous allocations require review.");
+        var old=all.stream().filter(a->a.getUser()!=null&&request.fromUserId().equals(a.getUser().getId())).findFirst()
+            .orElseThrow(()->new BadRequestException("The original employee is no longer assigned."));
+        if(old.isTransferred()||!"In Progress".equals(old.getStatus())||!Objects.equals(old.getPagesCompleted(),request.expectedCompletedPages())
+            ||!logs.existsByTaskIdAndUserId(taskId,request.fromUserId()))
+            throw new BadRequestException("The task has changed or has not started. Reload before transferring.");
+        if(all.stream().anyMatch(a->a.getUser()==null||logs.existsByTaskIdAndUserIdAndStatusIn(taskId,a.getUser().getId(),List.of("Running","On Break")))
+            ||logs.findProductionSessionTimes(List.of(taskId),jobId).stream().anyMatch(r->r[3]==null))
+            throw new BadRequestException("Stop all active timers on this task before reassignment.");
+        if(all.stream().anyMatch(a->a.getUser()!=null&&request.toUserId().equals(a.getUser().getId())))
+            throw new BadRequestException("Select an employee who has not previously held this task.");
+        var nextUser=users.findById(request.toUserId()).filter(u->Boolean.TRUE.equals(u.getIsActive()))
+            .orElseThrow(()->new BadRequestException("Select an active employee."));
+        var pages=ProductionHandoverPages.validate(old.getHandoverRange()!=null?old.getHandoverRange():task.getAssignedPagesStr(),task.getTotalPages(),
+            old.getAssignedPages(),old.getPagesCompleted(),old.getCompletedPageRange(),request.remainingStart(),request.remainingEnd());
+        var now=OffsetDateTime.now();
+        // Completed here means the retained allocation has no further responsibility;
+        // the transfer flag distinguishes it from a genuine FINISH timer session.
+        old.setAssignedPages(pages.completed()); old.setTransferred(true); old.setStatus("Completed");
+        old.setHandoverRange(pages.completedRange()); old.setUpdatedAt(now); employees.save(old);
+        var next=taskService.newPendingAssignment(task,nextUser,pages.remaining());
+        next.setHandoverRange(pages.remainingRange()); next.setProductionIsbn(old.getProductionIsbn()); next.setProductionRemarks(old.getProductionRemarks());
+        next=employees.saveAndFlush(next);
+        var memberIds=new ArrayList<>(group.members()); memberIds.add(next.getId());
+        var employeeIds=new ArrayList<>(group.employees()); employeeIds.add(nextUser.getId());
+        groups.save(recordId,employeeIds,group.processes(),memberIds);
+        groups.setTaskScope(recordId,task.getChapterArticleBatch());
+        groups.recordHandover(jobId,recordId,taskId,old.getId(),next.getId(),request.fromUserId(),nextUser.getId(),pages,request.reason().strip(),SecurityUtils.getCurrentUserId());
+        task.setStatus("WIP"); task.setUpdatedAt(now); tasks.save(task);
+        taskService.notifyHandover(request.fromUserId(),next,taskLinks.get(0).getJob().getJobIdCode());
+        entityManager.flush(); entityManager.clear();
+        return getWorkDetails(jobId);
+    }
+
     /** Standard task edit, with atomic reconciliation of the Work Details row. */
     @Transactional
     public List<ProductionWorkDetailResponse> updateLinkedTask(UUID jobId, UUID recordId, UUID taskId, ProductionLinkedTaskEdit edit) {
@@ -279,6 +341,7 @@ public class ProductionAllocationService {
         var row=linkedEditRow(jobId,recordId,taskId);
         var taskIds=linkedEditTaskIds(row,taskId);
         for(UUID id:taskIds) tasks.lockActiveTask(id).orElseThrow(()->new BadRequestException("A linked task no longer exists."));
+        if(taskIds.stream().anyMatch(employees::existsByTaskIdAndTransferredTrue)) throw new BadRequestException("Use Reassign Task to transfer a handover allocation. Ordinary task edits are protected.");
         entityManager.clear();
         row=linkedEditRow(jobId,recordId,taskId);
         if(!taskIds.equals(linkedEditTaskIds(row,taskId))) throw new BadRequestException("Task linkage changed. Reload Work Details.");
@@ -716,6 +779,7 @@ public class ProductionAllocationService {
     /** Removal is scoped to this book's Production view, never the executable task. */
     void removeLocal(UUID jobId, ProductionWorkDetailResponse base) {
         if(base==null) throw new BadRequestException("Select a saved Work Details record.");
+        if(base.isHandoverProtected()) throw new BadRequestException("A record with handover history cannot be removed from Work Details.");
         UUID id=base.getAssignmentId();
         drafts.deleteWorkNote(jobId,ProductionDraftStore.noteKey(base));
         drafts.clearPending(jobId,id);
@@ -824,6 +888,7 @@ public class ProductionAllocationService {
         UUID creator=Boolean.TRUE.equals(c.taskCreatorSpecified())?c.taskCreatorId():base!=null?base.getTaskCreatorId():null;
         if(creator!=null&&!users.findById(creator).map(u->Boolean.TRUE.equals(u.getIsActive())||(base!=null&&Objects.equals(creator,base.getTaskCreatorId()))).orElse(false)) throw new BadRequestException("Select an active task creator.");
         if(base!=null && base.isTaskCreated()) {
+            if(base.isHandoverProtected()) throw new BadRequestException("Handover allocation and status follow recorded task completion.");
             var pending=drafts.pending(jobId,base.getAssignmentId());
             // Even if tasks changed after the original edit, local planning can be saved.
             // Keep the original baseline; publishing still detects stale or protected tasks.
@@ -1148,6 +1213,7 @@ public class ProductionAllocationService {
     private void applyStatus(Task task, TaskEmployeeAssignment a, String status) {
         boolean changed = !Objects.equals(a.getStatus(),status);
         if (changed) {
+            if (employees.existsByTaskIdAndTransferredTrue(task.getId())) throw new BadRequestException("Handover status follows recorded task completion.");
             if (logs.existsByTaskIdAndUserIdAndStatusIn(task.getId(),a.getUser().getId(),List.of("Running","On Break")))
                 throw new BadRequestException("Stop the active Workwise timer before changing status.");
             a.setStatus(status);

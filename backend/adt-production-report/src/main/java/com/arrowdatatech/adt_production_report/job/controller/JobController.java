@@ -4,6 +4,7 @@ import com.arrowdatatech.adt_production_report.common.audit.dto.PagedResponse;
 import com.arrowdatatech.adt_production_report.common.response.ApiResponse;
 import com.arrowdatatech.adt_production_report.job.dto.*;
 import com.arrowdatatech.adt_production_report.job.service.JobService;
+import com.arrowdatatech.adt_production_report.job.service.ProductionAllocationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -76,6 +77,14 @@ public class JobController {
                         @PathVariable UUID id, @PathVariable UUID recordId, @PathVariable UUID taskId,
                         @RequestBody ProductionLinkedTaskEdit edit) {
                 return ResponseEntity.ok(ApiResponse.success("Linked task updated",productionAllocationService.updateLinkedTask(id,recordId,taskId,edit)));
+        }
+
+        @PostMapping("/{id}/production/work-details/{recordId}/tasks/{taskId}/handover")
+        @PreAuthorize("@workDetailsAccess.canManage() and (hasAnyRole('Admin','Manager','Team Leader') or hasAuthority('tasks.update'))")
+        public ResponseEntity<ApiResponse<List<ProductionWorkDetailResponse>>> reassignProductionTask(
+                        @PathVariable UUID id,@PathVariable UUID recordId,@PathVariable UUID taskId,
+                        @RequestBody ProductionAllocationService.Handover request) {
+                return ResponseEntity.ok(ApiResponse.success("Task reassigned",productionAllocationService.reassign(id,recordId,taskId,request)));
         }
 
         @DeleteMapping("/{id}/production/work-details/{recordId}/pending")

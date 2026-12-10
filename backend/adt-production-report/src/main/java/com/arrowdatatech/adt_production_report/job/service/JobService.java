@@ -777,6 +777,8 @@ public class JobService {
                                         .assignedPages(assignment.getAssignedPages())
                                         .pagesCompleted(assignment.getPagesCompleted())
                                         .status(assignment.getStatus())
+                                        .transferred(assignment.isTransferred())
+                                        .handoverProtected(assignment.isTransferred() || assignment.getHandoverRange()!=null)
                                         .assignedDate(task.getAssignedDate())
                                         .assignedAt(task.getCreatedAt())
                                         .multiJob(multiJob)

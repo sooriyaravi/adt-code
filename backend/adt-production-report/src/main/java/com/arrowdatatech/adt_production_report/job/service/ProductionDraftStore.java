@@ -121,7 +121,7 @@ public class ProductionDraftStore {
         snapshot.remove("pendingTaskStatusOnly");
         // Work Details timestamps are local metadata, not executable task conflict fields.
         snapshot.remove("assignedAt"); snapshot.remove("completedAt");
-        snapshot.remove("workwiseStartedAt"); snapshot.remove("workwiseEndedAt");
+        snapshot.remove("workwiseStartedAt"); snapshot.remove("workwiseEndedAt"); snapshot.remove("processSeconds"); snapshot.remove("handoverProtected"); snapshot.remove("transferred"); snapshot.remove("transferredEmployeeIds");
         // Read-only editor lookup metadata must not invalidate previously saved baselines.
         snapshot.remove("linkedTasks");
         // Keep existing pending-task baselines compatible with rows predating page labels.

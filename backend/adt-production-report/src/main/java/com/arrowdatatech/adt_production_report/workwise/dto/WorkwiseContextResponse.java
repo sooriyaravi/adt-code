@@ -17,6 +17,7 @@ public class WorkwiseContextResponse {
     private Integer        elapsedSeconds;
     private Integer        breakSeconds;
     private Integer        workingSeconds;
+    private Long priorWorkingSeconds;
 
     // Running task context (shared)
     private String  projectName;

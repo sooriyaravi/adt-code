@@ -63,6 +63,10 @@ public class ProductionWorkDetailResponse {
     @lombok.Setter private OffsetDateTime completedAt;
     @lombok.Setter private OffsetDateTime workwiseStartedAt;
     @lombok.Setter private OffsetDateTime workwiseEndedAt;
+    @lombok.Setter private Long processSeconds;
+    @lombok.Setter private boolean handoverProtected;
+    private boolean transferred;
+    @lombok.Setter private java.util.List<UUID> transferredEmployeeIds;
     private boolean multiJob;
     private boolean sharedAssignment;
 }
