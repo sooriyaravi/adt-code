@@ -760,6 +760,7 @@ public class JobService {
                                         ? user.getEmployeeProfile().getFullName() : user.getUserCode();
                                 return ProductionWorkDetailResponse.builder()
                                         .taskId(task.getId())
+                                        .bulkTaskGroupId(task.getBulkTaskGroupId())
                                         .assignmentId(assignment.getId())
                                         .employeeId(user.getId())
                                         .taskCreatorId(task.getAssignedBy() == null ? null : task.getAssignedBy().getId())

@@ -28,6 +28,7 @@ public class ProductionWorkDetailResponse {
     @lombok.Setter private Integer sourcePageCount;
     @lombok.Setter private boolean importedFile;
     private UUID taskId;
+    @lombok.Setter private UUID bulkTaskGroupId;
     public record LinkedTask(UUID id, String label) {}
     @lombok.Setter private java.util.List<LinkedTask> linkedTasks;
     @lombok.Setter private boolean linkedScheduleEditable;

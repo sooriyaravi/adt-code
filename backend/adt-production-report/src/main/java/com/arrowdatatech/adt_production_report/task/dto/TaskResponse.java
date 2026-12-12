@@ -14,6 +14,7 @@ import java.util.UUID;
 public class TaskResponse {
 
     private UUID id;
+    private UUID bulkTaskGroupId;
     private UUID projectId;
     private String projectName;
     private UUID processId;

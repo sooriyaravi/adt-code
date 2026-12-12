@@ -30,4 +30,8 @@ public class SalaryDetailDto {
 
     @JsonProperty("isHidden")
     private Boolean isHidden;
+
+    private BigDecimal paymentAmount;
+    private BigDecimal paymentLossOfPay;
+    private BigDecimal paymentNetSalary;
 }

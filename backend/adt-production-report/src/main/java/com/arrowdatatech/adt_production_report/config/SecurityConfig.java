@@ -59,6 +59,7 @@ public class SecurityConfig {
                 .requestMatchers("/swagger-ui/**", "/api-docs/**", "/swagger-ui.html").permitAll()
                 
                 // 4. SECURE API ENDPOINTS
+                .requestMatchers("/api/salary-credit", "/api/salary-credit/**", "/api/payroll-bank", "/api/payroll-bank/**").hasRole("Admin")
                 .requestMatchers("/api/users/reset-password").authenticated()
                 .requestMatchers("/api/users/approvers").authenticated()
                 .requestMatchers(HttpMethod.GET, "/api/users").authenticated()

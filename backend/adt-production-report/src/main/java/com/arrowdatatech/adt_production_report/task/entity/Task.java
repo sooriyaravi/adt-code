@@ -40,6 +40,9 @@ public class Task extends BaseEntity {
     @Column(name = "task_title", length = 300)
     private String taskTitle;
 
+    @Column(name = "bulk_task_group_id")
+    private java.util.UUID bulkTaskGroupId;
+
     @Column(name = "description", columnDefinition = "TEXT")
     private String description;
 

@@ -71,6 +71,20 @@ public class JobController {
                 return ResponseEntity.ok(ApiResponse.success("Production tasks sent", allocation == null ? productionAllocationService.createTasks(id, recordId) : productionAllocationService.createTasksWithAllocation(id, recordId, allocation)));
         }
 
+        @PostMapping("/{id}/production/work-details/bulk-create-task")
+        @PreAuthorize("@workDetailsAccess.canManage()")
+        public ResponseEntity<ApiResponse<List<ProductionWorkDetailResponse>>> bulkCreateProductionTasks(
+                        @PathVariable UUID id, @RequestBody List<ProductionWorkChange> allocations) {
+                return ResponseEntity.ok(ApiResponse.success("Bulk tasks created",productionAllocationService.bulkCreateTasks(id,allocations)));
+        }
+
+        @PutMapping("/{id}/production/work-details/bulk-task-edit")
+        @PreAuthorize("@workDetailsAccess.canManage() and (hasAnyRole('Admin','Manager','Team Leader') or hasAuthority('tasks.update'))")
+        public ResponseEntity<ApiResponse<List<ProductionWorkDetailResponse>>> bulkEditProductionTasks(
+                        @PathVariable UUID id, @RequestBody ProductionBulkTaskEdit edit) {
+                return ResponseEntity.ok(ApiResponse.success("Linked tasks updated",productionAllocationService.bulkEditLinkedTasks(id,edit)));
+        }
+
         @PutMapping("/{id}/production/work-details/{recordId}/tasks/{taskId}")
         @PreAuthorize("@workDetailsAccess.canManage() and (hasAnyRole('Admin','Manager','Team Leader') or hasAuthority('tasks.update'))")
         public ResponseEntity<ApiResponse<List<ProductionWorkDetailResponse>>> updateLinkedProductionTask(

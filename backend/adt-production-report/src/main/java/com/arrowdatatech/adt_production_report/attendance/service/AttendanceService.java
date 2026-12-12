@@ -32,6 +32,7 @@ public class AttendanceService {
     private final AttendanceSalaryDetailRepository salaryRepository;
     private final UserRoleAssignmentRepository roleAssignmentRepository;
     private final UserRepository userRepository;
+    private final SalaryPaymentStore salaryPayments;
 
     // ─────────────────────────────────────────────
     // GET ALL EMPLOYEES (active)
@@ -215,6 +216,19 @@ public class AttendanceService {
                         .build()
         ));
 
+        // Preserve recorded salary amounts even when attendance is corrected later.
+        for (SalaryCreditRow payment : salaryPayments.findMonth(year, month)) {
+            SalaryDetailDto detail = salaryMap.getOrDefault(payment.employeeId(), new SalaryDetailDto());
+            detail.setBaseSalary(payment.baseSalary());
+            detail.setIncentive(payment.incentive());
+            detail.setAdvance(payment.advance());
+            detail.setSalaryStatus("credited");
+            detail.setPaymentAmount(payment.totalSalary());
+            detail.setPaymentLossOfPay(payment.lossOfPay());
+            detail.setPaymentNetSalary(payment.netSalary());
+            salaryMap.put(payment.employeeId(), detail);
+        }
+
         List<AttendanceEmployeeResponse> empResponses = employees.stream()
                 .map(this::toEmployeeResponse)
                 .sorted((e1, e2) -> {
@@ -244,6 +258,8 @@ public class AttendanceService {
     // ─────────────────────────────────────────────
     @Transactional
     public void clearMonthlyAttendance(int year, int month) {
+        salaryPayments.lockMonth(year, month);
+        if (salaryPayments.hasCredited(year, month)) throw new BadRequestException("Cannot clear a month with credited salaries. Payment history must be preserved.");
         log.info("Admin clearing all attendance records and salary details for year: {}, month: {}", year, month);
 
         LocalDate start = LocalDate.of(year, month + 1, 1);
@@ -396,13 +412,27 @@ public class AttendanceService {
                         "AttendanceEmployee", "id",
                         request.getEmployeeId()));
 
+        if (request.getYear()==null || request.getMonth()==null) throw new BadRequestException("Salary month is required.");
+        SalaryCreditService.validateMonth(request.getYear(), request.getMonth());
         short year  = request.getYear().shortValue();
         short month = request.getMonth().shortValue();
+        salaryPayments.lockMonth(year, month);
 
         AttendanceSalaryDetail detail = salaryRepository
                 .findByEmployeeIdAndYearAndMonth(emp.getId(), year, month)
                 .orElse(null);
 
+        boolean recorded = salaryPayments.exists(emp.getId(), year, month);
+        boolean legacyCredited = detail != null && "credited".equals(detail.getSalaryStatus());
+        if (recorded || legacyCredited) {
+            if (detail == null || (request.getSalaryStatus()!=null && !"credited".equals(request.getSalaryStatus())) ||
+                (request.getBaseSalary()!=null && (detail.getBaseSalary()==null || request.getBaseSalary().compareTo(detail.getBaseSalary())!=0)) ||
+                (request.getIncentive()!=null && request.getIncentive().compareTo(detail.getIncentive())!=0) ||
+                (request.getAdvance()!=null && request.getAdvance().compareTo(detail.getAdvance())!=0))
+                throw new BadRequestException("Credited salary is locked. Contact payroll administration for reconciliation.");
+        } else if ("credited".equals(request.getSalaryStatus())) {
+            throw new BadRequestException("Record completed payments on the Salary Credit page.");
+        }
         if (detail == null) {
             detail = AttendanceSalaryDetail.builder()
                     .employee(emp)

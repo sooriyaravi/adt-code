@@ -243,11 +243,20 @@ public class TaskService {
     /** Work Details links address assignment IDs; retain them when an employee is unchanged. */
     @Transactional
     public TaskResponse updateTask(UUID id, CreateTaskRequest request, boolean preserveAssignmentIds) {
+        return updateTask(id, request, preserveAssignmentIds, null);
+    }
+
+    /** Only the validated production bulk workflow may pass a group identity. */
+    @Transactional
+    public TaskResponse updateTask(UUID id, CreateTaskRequest request, boolean preserveAssignmentIds, UUID bulkGroupId) {
 
         taskRepository.lockActiveTask(id).orElseThrow(() -> new ResourceNotFoundException("Task", "id", id));
         Task task = taskRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Task", "id", id));
+
+        if (!java.util.Objects.equals(task.getBulkTaskGroupId(), bulkGroupId))
+            throw new BadRequestException("Bulk-created tasks must be edited through Bulk Edit Task in Work Details.");
 
         if(taskEmployeeRepository.existsByTaskIdAndTransferredTrue(id)) throw new BadRequestException("This task has handover history. Ordinary edits are protected; use Reassign Task.");
 
@@ -569,6 +578,7 @@ public class TaskService {
 
         return TaskResponse.builder()
                 .id(task.getId())
+                .bulkTaskGroupId(task.getBulkTaskGroupId())
                 .projectId(task.getProject() != null
                         ? task.getProject().getId()
                         : null)
