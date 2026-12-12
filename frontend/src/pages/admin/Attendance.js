@@ -202,7 +202,17 @@ const Attendance = () => {
       });
       setAttendance(att);
       setAttendanceTimes(data.attendanceTimes || {});
-      if (refresh) return;
+      if (refresh) {
+        // Only merge newly credited rows; never overwrite unsaved ordinary salary edits.
+        setSalaryDetails(prev => {
+          const next = {...prev};
+          Object.entries(data.salaryDetails || {}).forEach(([id, detail]) => {
+            if (detail.paymentAmount != null) next[id] = detail;
+          });
+          return next;
+        });
+        return;
+      }
 
       // Salary details: keyed by employeeId
       const sal = {};
@@ -361,6 +371,7 @@ const Attendance = () => {
   };
 
   const updateSalaryDetail = useCallback(async (empId, field, val) => {
+    if (salaryDetails[empId]?.salaryStatus === 'credited' && field !== 'isHidden') return;
     // Optimistic
     setSalaryDetails(prev => ({
       ...prev,
@@ -390,11 +401,15 @@ const Attendance = () => {
           ? val
           : (salaryDetails[empId]?.isHidden ?? false),
       };
-      await apiCall('/attendance/salary-detail', 'POST', payload);
+      await apiCall('/attendance/salary-detail', 'POST',
+        salaryDetails[empId]?.salaryStatus === 'credited' && field === 'isHidden'
+          ? { employeeId: empId, year: selYear, month: selMonth, isHidden: val } : payload);
     } catch (err) {
       console.error('Salary detail save failed:', err.message);
+      window.alert(err.message || 'Salary detail save failed.');
+      await loadMonth(selYear, selMonth);
     }
-  }, [employees, salaryDetails, selYear, selMonth]);
+  }, [employees, salaryDetails, selYear, selMonth, loadMonth]);
 
   const toggleHide = useCallback(async (empId) => {
     const current = salaryDetails[empId]?.isHidden ?? false;
@@ -416,6 +431,7 @@ const Attendance = () => {
   const totalMonthlySalary = useMemo(() =>
     summaries.reduce((sum, s) => {
       const detail = salaryDetails[s.emp.id];
+      if (detail?.paymentAmount != null) return sum + Number(detail.paymentAmount);
       const basic = Number(detail?.baseSalary ?? s.emp.baseSalary ?? 5000);
       const perDay = basic / 31;
       const net = perDay * s.totalForWages;
@@ -947,11 +963,11 @@ const Attendance = () => {
                     const basic = Number(
                       detail?.baseSalary ?? s.emp.baseSalary ?? 5000);
                     const perDay = basic / 31;
-                    const lop = perDay * s.absent;
-                    const net = perDay * s.totalForWages;
+                    const lop = Number(detail?.paymentLossOfPay ?? perDay * s.absent);
+                    const net = Number(detail?.paymentNetSalary ?? perDay * s.totalForWages);
                     const incVal = Number(detail?.incentive ?? 0);
                     const advVal = Number(detail?.advance ?? 0);
-                    const total = net + incVal - advVal;
+                    const total = Number(detail?.paymentAmount ?? net + incVal - advVal);
                     const isHidden = detail?.isHidden
                       || hiddenEmpIds.has(s.emp.id);
                     const statusVal = detail?.salaryStatus ?? 'pending';
@@ -982,7 +998,7 @@ const Attendance = () => {
                               style={{ width: '90px' }}
                               value={detail?.baseSalary ?? s.emp.baseSalary ?? 5000}
                               placeholder="5000"
-                              disabled={!hasPermission('attendance.update')}
+                              disabled={statusVal === 'credited' || !hasPermission('attendance.update')}
                               onChange={e =>
                                 updateSalaryDetail(
                                   s.emp.id, 'baseSalary', e.target.value)} />
@@ -990,7 +1006,7 @@ const Attendance = () => {
                         </td>
                         <td>
                           <div className="att-actions-cell">
-                            {hasPermission('attendance.update') && (
+                            {statusVal !== 'credited' && hasPermission('attendance.update') && (
                               <button className="att-action-btn edit"
                                 onClick={() =>
                                   setModal({ type: 'edit', emp: s.emp })}
@@ -1042,7 +1058,7 @@ const Attendance = () => {
                               className="att-summary-input"
                               value={detail?.incentive ?? ''}
                               placeholder="0"
-                              disabled={!hasPermission('attendance.update')}
+                              disabled={statusVal === 'credited' || !hasPermission('attendance.update')}
                               onChange={e =>
                                 updateSalaryDetail(
                                   s.emp.id, 'incentive', e.target.value)} />
@@ -1056,14 +1072,15 @@ const Attendance = () => {
                               className="att-summary-input"
                               value={detail?.advance ?? ''}
                               placeholder="0"
-                              disabled={!hasPermission('attendance.update')}
+                              disabled={statusVal === 'credited' || !hasPermission('attendance.update')}
                               onChange={e =>
                                 updateSalaryDetail(
                                   s.emp.id, 'advance', e.target.value)} />
                           )}
                         </td>
                         <td className="td-center"
-                          style={{ fontWeight: 700, color: '#111827' }}>
+                          style={{ fontWeight: 700, color: '#111827' }}
+                          title={detail?.paymentAmount != null ? 'Recorded salary amount (locked)' : undefined}>
                           {isHidden ? (
                             <span className="att-hidden-placeholder">—</span>
                           ) : `₹${total.toFixed(2)}`}
@@ -1073,13 +1090,14 @@ const Attendance = () => {
                             <span className="att-hidden-placeholder">—</span>
                           ) : (
                             <select
+                              title="Record credited payments in Salary Credit"
                               className={`att-summary-select status-${statusVal}`}
                               value={statusVal}
-                              disabled={!hasPermission('attendance.update')}
+                              disabled={statusVal === 'credited' || !hasPermission('attendance.update')}
                               onChange={e =>
                                 updateSalaryDetail(
                                   s.emp.id, 'salaryStatus', e.target.value)}>
-                              <option value="credited">Credited</option>
+                              {statusVal === 'credited' && <option value="credited">Credited</option>}
                               <option value="pending">Pending</option>
                               <option value="wip">WIP</option>
                             </select>

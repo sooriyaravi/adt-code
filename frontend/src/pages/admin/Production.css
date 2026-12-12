@@ -1837,3 +1837,54 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+/* Portal keeps the End Time hover above the scrollable Work Details table. */
+.prod-work-duration-tooltip {
+  position:fixed; z-index:20000; transform:translate(-50%,-100%); pointer-events:none;
+  display:inline-flex; align-items:center; gap:6px; white-space:nowrap;
+  background:#fff; color:#111; border:1px solid #d1d5db; border-radius:5px;
+  padding:5px 9px; font-size:12px; font-weight:500; font-variant-numeric:tabular-nums;
+  box-shadow:0 2px 8px rgba(0,0,0,.12);
+}
+.prod-work-duration-tooltip.below { transform:translate(-50%,0); }
+.prod-work-duration-tooltip svg { flex:none; }
+
+/* Compact two-line page headings in editable and read-only Work Details. */
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table > thead > tr > th.prod-work-page-heading,
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table > tbody > tr > td.prod-work-page-cell {
+  box-sizing: border-box;
+  width: 64px;
+  min-width: 64px;
+  padding-inline: 2px;
+  text-align: center;
+  vertical-align: middle;
+}
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table > thead > tr > th.prod-work-page-heading {
+  line-height: 1.15;
+}
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table tbody .prod-work-page-cell .prod-work-page-input {
+  box-sizing: border-box;
+  width: 58px;
+  min-width: 0;
+  padding-inline: 3px;
+  text-align: center;
+}
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-work-page-cell .prod-work-end-cell {
+  width: 58px;
+  margin-inline: auto;
+  gap: 1px;
+}
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-work-page-cell .prod-work-end-cell .prod-work-page-input {
+  flex: 0 1 58px;
+}
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-work-page-cell .prod-work-end-cell .prod-work-icon {
+  box-sizing: border-box;
+  flex: 0 0 15px;
+  width: 15px;
+  padding-inline: 0;
+}
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table .prod-work-page-cell .prod-work-total-pages-value {
+  width: 58px;
+  max-width: 100%;
+  padding-inline: 2px;
+}

@@ -24,6 +24,7 @@ const menuItems = [
   { name: 'WORKWISE', icon: '➤', path: '/admin/workwise' },
   { name: 'DIGICONVERTOR', icon: '🔄', path: '/admin/digiconvertor' },
   { name: 'ATTENDANCE', icon: '📅', path: '/admin/attendance' },
+  { name: 'SALARY CREDIT', icon: '💰', path: '/admin/salary-credit' },
   { name: 'PROJECT', icon: '📁', path: '/admin/projects' },
   { name: 'TARGETS', icon: '🎯', path: '/admin/targets' },
   { name: 'BOOK/JOB', icon: '📖', path: '/admin/books' },
@@ -145,6 +146,8 @@ const Sidebar = ({ isMobileOpen, onCloseMobile }) => {
     if (roles.includes('Admin')) {
       return true;
     }
+    // Salary Credit is Admin-only; no permission-code fallback.
+    if (item.name === 'SALARY CREDIT') return false;
     switch (item.name) {
       case 'DASHBOARD':
       case 'DEV DASHBOARD':

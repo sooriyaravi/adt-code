@@ -1309,3 +1309,11 @@ input[type="date"].tm-form-input {
 .tm-pagination { display: flex !important; justify-content: space-between !important; align-items: center !important; padding: 12px 16px !important; margin: 0 !important; background: #ffffff !important; border: 1px solid #e2e8f0 !important; border-radius: 8px !important; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05) !important; width: 100% !important; box-sizing: border-box !important; }
 .tm-pagination label { display: inline-block !important; margin: 0 !important; padding: 0 !important; white-space: nowrap !important; }
 .tm-pagination select { padding: 0 !important; margin: 0 !important; }
+/* Bulk editing reuses the normal TaskModal layout and existing input controls. */
+.tm-bulk-edit-summary { padding:10px 20px; background:#eff6ff; color:#1e40af; font-size:.82rem; display:grid; gap:4px; }
+.tm-bulk-edit-files { overflow-wrap:anywhere; max-height:72px; overflow:auto; }
+.tm-bulk-edit-field { min-width:0; }
+.tm-bulk-edit-toggle { display:flex; align-items:center; gap:6px; font-size:.82rem; font-weight:600; margin-bottom:5px; }
+.tm-bulk-edit-toggle input { width:auto; margin:0; }
+.tm-bulk-edit-inputs { min-width:0; margin:0; padding:0; border:0; }
+.tm-bulk-edit-keep { color:#64748b; background:#f8fafc; }

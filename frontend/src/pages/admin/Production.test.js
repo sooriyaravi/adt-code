@@ -1,7 +1,7 @@
 import { blankWorkRecord, prepareWorkBoundaries } from './Production';
 import { reconcileWorkSuffixes } from "./Production";
 import { bulkTaskRowIssue, workTaskAllocation, workTaskOptions, runBulkWorkTasks } from './Production';
-import { workTimestampDisplay } from './Production';
+import { workTimestampDisplay, workDurationDisplay, bulkLinkedTaskRowIssue } from './Production';
 import { productionPaginationItems } from './Production';
 import { rowSaveState, workStatusOptions, workDisplayStatus, defaultWorkStatus, toolbarSplitChoice } from './Production';
 import { cleanArticleDefault, articleParts, articleBase, articleInputBase, articleName, nextArticleSplit, articleDuplicate, changeArticleBase, splitShortcut } from "./Production";
@@ -1036,4 +1036,20 @@ test('classified imported and ordinary sections reuse the existing active split 
  const row=sourceRow(sourceA,'a',[],{prefix:'BDM',kind:'chap'});
  for(const importedFile of [true,false])expect(workAddSplitChoice({...row,importedFile},rangePrefixes,rangeCatalog)).toMatchObject({prefix:'BDM',kind:'chap'});
  expect(workAddSplitChoice({...row,chapterArticleBatch:'BDM'},rangePrefixes,rangeCatalog)).toBeUndefined();
+});
+
+ test('bulk edit accepts linked tasks but excludes protected or shared rows',()=>{
+  const row={assignmentId:'row',taskCreated:true,taskId:'task',bulkTaskGroupId:'group-1'};
+  expect(bulkLinkedTaskRowIssue(row)).toBe('');
+  expect(bulkLinkedTaskRowIssue({...row,taskUpdateProtected:true})).toBe('');
+  for(const field of ['pendingTaskChanges','groupConflict','handoverProtected','multiJob','sharedAssignment']) expect(bulkLinkedTaskRowIssue({...row,[field]:true})).not.toBe('');
+  expect(bulkLinkedTaskRowIssue({...row,taskCreated:false})).not.toBe('');
+  expect(bulkLinkedTaskRowIssue({...row,bulkTaskGroupId:null})).not.toBe('');
+});
+test('duration hover uses padded hours minutes seconds, without wrapping at 24 hours',()=>{
+  expect(workDurationDisplay(9348)).toBe('02:35:48');
+  expect(workDurationDisplay(90061)).toBe('25:01:01');
+  expect(workDurationDisplay(0)).toBe('00:00:00');
+  expect(workDurationDisplay(null)).toBe('');
+  expect(workDurationDisplay(-1)).toBe('');
 });

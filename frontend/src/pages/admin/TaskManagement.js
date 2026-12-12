@@ -5,6 +5,7 @@ import { useLocation } from "react-router-dom";
 import "./TaskManagement.css";
 import { apiCall, getCurrentUser } from "../../utils/api";
 import { countPrintedPages } from "../../utils/productionPageLabels";
+import { bulkEditFieldBlocked, bulkEditPayload } from "../../utils/productionBulkTaskEdit";
 
 // ── Constants ─────────────────────────────────────────────────────
 const ALL_STATUSES = [
@@ -52,6 +53,7 @@ const badgeClass = (s) => {
 // Map backend response → frontend shape
 export const mapTask = (t) => ({
   id: t.id,
+  bulkTaskGroupId: t.bulkTaskGroupId || null,
   title: t.taskTitle || "",
   projectId: t.projectId || null,
   project: t.projectName || "",
@@ -364,10 +366,14 @@ function SearchableDropdown({ title, icon, items, selected, onChange,
 }
 
 // ── TaskModal ─────────────────────────────────────────────────────
-export function TaskModal({ mode, task, onClose, onSave, productionJob=null, productionTaskCreated=false, productionBulk=null, onHandover=null,
+export function TaskModal({ mode, task, onClose, onSave, productionJob=null, productionTaskCreated=false, productionBulk=null, productionBulkEdit=null, onHandover=null, handoverOnly=false,
   projects = [], clients = [], workflows = [], processes = [], employees = [] }) {
 
-  const [handoverOpen,setHandoverOpen]=useState(false);
+  const isBulkEdit=!!productionBulkEdit;
+  const bulkScope=productionBulkEdit||productionBulk;
+  const [bulkFields,setBulkFields]=useState([]);
+  const [bulkError,setBulkError]=useState("");
+  const [handoverOpen,setHandoverOpen]=useState(handoverOnly);
   const [handoverUser,setHandoverUser]=useState("");
   const [handoverReason,setHandoverReason]=useState("");
   const [handoverConfirmed,setHandoverConfirmed]=useState(false);
@@ -388,7 +394,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
     catch(e){setHandoverError(e.message||"Could not reassign task.");}
     finally{setHandoverBusy(false);}
   };
-  const lockedFields=productionTaskCreated||priorHandover||handoverOpen;
+  const lockedFields=handoverOnly||productionTaskCreated||priorHandover||handoverOpen;
   const TaskFields = lockedFields ? "fieldset" : React.Fragment;
   const taskFieldsProps = lockedFields ? {disabled:true,style:{display:"contents"}} : {};
   const emptyForm = {
@@ -409,6 +415,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
     const matchedEmp = employees.find(e => String(e.id) === String(currentUser?.userId));
     const defaultAssignedBy = matchedEmp ? matchedEmp.id : (currentUser?.userId || null);
 
+    if (isBulkEdit) return {...emptyForm,projectId:productionJob?.projectId||null,clientId:productionJob?.clientId||"",workflowId:productionJob?.workflowId||"",jobIds:productionJob?[productionJob.id]:[],status:"",estimateHours:"",...productionBulkEdit.common};
     if (!task) {
       return {
         ...emptyForm,
@@ -458,7 +465,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
 
   // Auto-select current logged-in user in 'Assigned By' once employee list is loaded
   useEffect(() => {
-    if (!form.assignedBy && employees.length > 0) {
+    if (!isBulkEdit && !form.assignedBy && employees.length > 0) {
       const currentUser = getCurrentUser();
       if (currentUser?.userId) {
         const matchedEmp = employees.find(e => String(e.id) === String(currentUser.userId));
@@ -467,7 +474,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
         }
       }
     }
-  }, [employees, form.assignedBy]);
+  }, [employees, form.assignedBy, isBulkEdit]);
 
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
@@ -483,6 +490,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
   const [jobReceiveDateFilter, setJobReceiveDateFilter] = useState("");
 
   useEffect(() => {
+    if (isBulkEdit) return;
     if (!form.projectId && !form.clientId && initialJobIds.length === 0) {
       setProjectJobs([]);
       return;
@@ -517,9 +525,19 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
         })));
       })
       .catch(() => setProjectJobs([]));
-  }, [form.projectId, form.clientId, initialJobIds]);
+  }, [form.projectId, form.clientId, initialJobIds, isBulkEdit]);
 
+  const bulkDisabled = key => isBulkEdit && (saving || bulkEditFieldBlocked(key,productionBulkEdit));
+  const bulkField = (key,label,children) => !isBulkEdit ? children : (
+    <fieldset className="tm-bulk-edit-inputs" disabled={bulkDisabled(key)}>{children}{bulkEditFieldBlocked(key,productionBulkEdit)&&<small>Protected for this selection.</small>}</fieldset>
+  );
+  const bulkReadOnly = (label,children) => isBulkEdit ? <div><div className="tm-field-label">{label}</div><input className="tm-form-input" readOnly value="Keep existing (per task)"/></div> : children;
   const setF = (k, v) => {
+    if(isBulkEdit && bulkDisabled(k))return;
+    if(isBulkEdit){
+      setBulkError("");
+      if(["employeeIds","processIds","date","dueDate","assignedBy","description","status","title","estimateHours","complexity","serverPath"].includes(k))setBulkFields(old=>[...new Set([...old,k])]);
+    }
     if(productionJob && (["clientId","projectId","workflowId","jobIds","totalPages","chapterType","chapterStart","chapterEnd"].includes(k)||["pagesType","pagesStart","pagesEnd"].includes(k)))return;
     setForm(p => {
       const next = { ...p, [k]: v };
@@ -600,8 +618,19 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
     return e;
   };
 
+  const changedBulkFields=isBulkEdit?bulkFields.filter(k=>JSON.stringify(form[k])!==JSON.stringify(productionBulkEdit.common?.[k])):[];
+  const bulkRequest = isBulkEdit ? bulkEditPayload(productionBulkEdit,changedBulkFields,form) : null;
   const handleSave = async () => {
-    if (productionTaskCreated) return;
+    if (handoverOnly || productionTaskCreated || saving) return;
+    if(isBulkEdit){
+      if(!bulkRequest.payload){setBulkError(bulkRequest.error);return;}
+      if(!window.confirm(`Apply these changes to all ${productionBulkEdit.count} selected files?`))return;
+      setSaving(true);setBulkError("");
+      try{await onSave(bulkRequest.payload);onClose();}
+      catch(err){setBulkError(err.message||"Could not update selected tasks.");}
+      finally{setSaving(false);}
+      return;
+    }
     const e = validate();
     if (Object.keys(e).length) { setErrors(e); return; }
 
@@ -682,19 +711,20 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
 
   return (
     <Overlay onClose={onClose}>
-      <div className="tm-modal">
+      <div className="tm-modal" role={isBulkEdit?"dialog":undefined} aria-modal={isBulkEdit?true:undefined} aria-label={isBulkEdit?"Bulk Edit Task":undefined}>
 
         {/* Header */}
         <div className="tm-modal-header">
           <div className="tm-modal-header-left">
             <span style={{ fontSize: "1.1rem" }}>✅</span>
             <h2 className="tm-modal-title">
-              {mode === "add" ? "Add New Task" : "Edit Task"}
+              {handoverOnly?"Reassign Task":isBulkEdit ? `Edit Tasks (${productionBulkEdit.count})` : mode === "add" ? "Add New Task" : "Edit Task"}
             </h2>
           </div>
-          <button className="tm-modal-close" onClick={onClose}>✕</button>
+          <button className="tm-modal-close" disabled={isBulkEdit&&saving} onClick={onClose}>✕</button>
         </div>
 
+        {isBulkEdit&&<div className="tm-bulk-edit-summary" role="status"><strong>{productionBulkEdit.count} records · {productionBulkEdit.records.reduce((n,r)=>n+r.taskIds.length,0)} existing tasks</strong><div className="tm-bulk-edit-files" title={productionBulkEdit.files.join(", ")}>{productionBulkEdit.files.join(", ")}</div><div>Edit common task details once. Changes apply to all selected files; each retains its own page range and unchanged values. Existing selected processes retain their task IDs; adding or removing processes changes only unstarted process tasks. Blank fields may contain different values across files.</div>{productionBulkEdit.protectedRows&&<div>Recorded work: employee, process and status updates are disabled. Use Reassign Task for recorded work.</div>}</div>}
         {productionBulk&&<div className="tm-one-col" role="status" style={{padding:"10px 20px",color:"#1e40af",background:"#eff6ff"}}>Create separate tasks for {productionBulk.count} selected records. Common task details apply to every record; each retains its own File/Article and page range.</div>}
         {productionTaskCreated && <div role="status" style={{padding:"10px 20px",color:"#166534",background:"#dcfce7",fontSize:"0.85rem"}}>Task already created. This is a preview of Work Details, not the linked task editor. Use Task Management to edit existing tasks.</div>}
         <div className="tm-modal-body" style={handoverOpen?{display:"none"}:undefined}>
@@ -760,7 +790,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
           </div>
 
           {/* Row 2: Status filter for filter bookjob, Date filter receive date */}
-          <div className="tm-two-col">
+          {!isBulkEdit&&<div className="tm-two-col">
             <div>
               <div className="tm-field-label">🔍 Filter Book/Job Status</div>
               <select
@@ -785,7 +815,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
                 onChange={e => setJobReceiveDateFilter(e.target.value)}
               />
             </div>
-          </div>
+          </div>}
 
           {/* Row 3: Book/Job, Process (Stage) */}
           <div className="tm-bookjob-row">
@@ -802,7 +832,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
                 labelKey="label"
               />}
             </div>
-            <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+            {bulkField("processIds","Process",<div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
               <div className="tm-field-label">⚙️ Process (Stage) <span className="req">*</span></div>
               {<CheckboxList
                 title="Available Processes"
@@ -814,11 +844,12 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
                 valueKey="id"
                 labelKey="name"
                 required={true}
+                disabled={bulkDisabled("processIds")}
               />}
               {errors.processIds && (
                 <span className="tm-form-error">{errors.processIds}</span>
               )}
-            </div>
+            </div>)}
           </div>
 
           {/* Row 4: Pages, Assigned Pages, Chapter/Article/Book, Complexity */}
@@ -827,9 +858,9 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
               <div className="tm-field-label">📄 Pages</div>
               <input type="number" className="tm-form-input"
                 placeholder="Job pages"
-                disabled={!!productionJob} value={productionBulk?productionBulk.totalPages:form.totalPages}
+                disabled={!!productionJob} value={bulkScope?bulkScope.totalPages:form.totalPages}
                 onChange={e => setF("totalPages", e.target.value)} />
-              {!productionBulk && form.pagesType === "All Pages" && form.totalPages && (
+              {!bulkScope && form.pagesType === "All Pages" && form.totalPages && (
                 <div style={{
                   marginTop: '6px',
                   fontSize: '0.78rem',
@@ -846,7 +877,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
 
             <div>
               <div className="tm-field-label">📄 Assigned Pages</div>
-              {productionBulk?<input className="tm-form-input" readOnly value="Per selected record"/>:<><select className="tm-form-select" disabled={!!productionJob} value={form.pagesType}
+              {bulkScope?<input className="tm-form-input" readOnly value="Per selected record"/>:<><select className="tm-form-select" disabled={!!productionJob} value={form.pagesType}
                 onChange={e => setF("pagesType", e.target.value)}>
                 <option value="">-- Select --</option>
                 <option value="All Pages">All Pages</option>
@@ -884,7 +915,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
 
             <div>
               <div className="tm-field-label">📑 Chapter / Article / Book</div>
-              {productionJob ? <input className="tm-form-input" readOnly value={productionBulk?`${productionBulk.count} selected records`:task?.chapter||""} /> : <>
+              {productionJob ? <input className="tm-form-input" readOnly value={bulkScope?`${bulkScope.count} selected records`:task?.chapter||""} /> : <>
               <select className="tm-form-select" value={form.chapterType}
                 onChange={e => setF("chapterType", e.target.value)}>
                 <option value="">-- Select --</option>
@@ -909,7 +940,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
               </>}
             </div>
 
-            <div>
+            {bulkField("complexity","Complexity",<div>
               <div style={{ display: "flex", alignItems: "center", height: "24px" }}>
                 <label className="tm-checkbox-item"
                   style={{ borderBottom: "none", padding: 0, background: "none" }}>
@@ -947,12 +978,12 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
                   </select>
                 )}
               </div>
-            </div>
+            </div>)}
           </div>
 
           {/* Row 5: Assigned Employee(s), Assigned By */}
           <div className="tm-two-col" style={{ alignItems: "start" }}>
-            <div>
+            {bulkField("employeeIds","Assigned Employee(s)",<div>
               {<SearchableDropdown
                 title="Assigned Employee(s)"
                 icon="👥"
@@ -964,12 +995,13 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
                 isMulti={true}
                 placeholder="Select Employees"
                 required={true}
+                disabled={bulkDisabled("employeeIds")}
               />}
               {errors.employeeIds && (
                 <span className="tm-form-error">{errors.employeeIds}</span>
               )}
-            </div>
-            <div>
+            </div>)}
+            {bulkField("assignedBy","Assigned By",<div>
               {<SearchableDropdown
                 title="Assigned By"
                 icon="👤"
@@ -980,13 +1012,14 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
                 labelKey="fullName"
                 isMulti={false}
                 placeholder="Select Employee"
+                disabled={bulkDisabled("assignedBy")}
               />}
-            </div>
+            </div>)}
           </div>
 
           {/* Row 6: Title, Status, Estimate Hours */}
           <div className="tm-three-col" style={{ alignItems: "start" }}>
-            <div>
+            {bulkField("title","Task Title",<div>
               <div className="tm-field-label">
                 🏷️ Task Title
                 <span className="tm-field-hint">
@@ -997,69 +1030,73 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
                 placeholder="Enter task title or leave blank for auto-generation"
                 value={form.title}
                 onChange={e => setF("title", e.target.value)} />
-            </div>
-            <div>
+            </div>)}
+            {bulkField("status","Status",<div>
               <div className="tm-field-label">🏷️ Status</div>
               {<select className="tm-form-select" value={form.status}
                 onChange={e => setF("status", e.target.value)}>
+                {isBulkEdit&&<option value="">Select Status</option>}
                 {(productionJob?["PENDING","WIP","FINISH"]:ALL_STATUSES).map(s => (
                   <option key={s} value={s}>{s}</option>
                 ))}
               </select>}
-            </div>
-            <div>
+            </div>)}
+            {bulkField("estimateHours","Estimate Hours",<div>
               <div className="tm-field-label">⏱️ Estimate Hours</div>
               <input className="tm-form-input" type="number"
                 min="0" step="0.1"
                 value={form.estimateHours}
                 onChange={e => setF("estimateHours", e.target.value)} />
-            </div>
+            </div>)}
           </div>
 
           {/* Row 7: Assigned Date, Due Date */}
           <div className="tm-two-col" style={{ alignItems: "start" }}>
-            <div>
+            {bulkField("date","Assigned Date",<div>
               <div className="tm-field-label">📅 Assigned Date</div>
               <input type="date" className="tm-form-input"
                 value={form.date}
                 onChange={e => setF("date", e.target.value)} />
-            </div>
-            <div>
+            </div>)}
+            {bulkField("dueDate","Due Date",<div>
               <div className="tm-field-label">📅 Due Date</div>
               <input type="date" className="tm-form-input"
                 value={form.dueDate}
                 onChange={e => setF("dueDate", e.target.value)} />
-            </div>
+            </div>)}
           </div>
 
 
           {/* Row 8 (Last Line): Description, Path */}
-          {productionJob&&<div className="tm-one-col"><div><div className="tm-field-label">File / Article (from Work Details)</div><input className="tm-form-input" readOnly value={productionBulk?"Individual File / Article for each record":task?.description||""}/></div></div>}
+          {productionJob&&<div className="tm-one-col"><div><div className="tm-field-label">File / Article (from Work Details)</div><input className="tm-form-input" readOnly value={bulkScope?"Individual File / Article for each record":task?.description||""}/></div></div>}
           <div className="tm-one-col" style={{ alignItems: "start" }}>
-            <div>
+            {bulkField("description","Description",<div>
               <div className="tm-field-label">📝 Description</div>
               <textarea className="tm-form-textarea"
-                placeholder={productionBulk?"Common instructions (optional; file identity added automatically)":"Enter task description (optional)"}
+                placeholder={bulkScope?"Common instructions (optional; file identity added automatically)":"Enter task description (optional)"}
                 value={form.description}
                 onChange={e => setF("description", e.target.value)}
 
               />
-            </div>
+            </div>)}
           </div>
 
           <div className="tm-one-col" style={{ alignItems: "start" }}>
-            <div>
+            {bulkField("serverPath","Path",<div>
               <div className="tm-field-label">🔗 Path</div>
               <input className="tm-form-input"
                 placeholder="Enter file/folder path"
                 value={form.serverPath}
                 onChange={e => setF("serverPath", e.target.value)} />
-            </div>
+            </div>)}
           </div>
 
           </TaskFields>
+          {isBulkEdit&&bulkError&&<p className="tm-form-error" role="alert">{bulkError}</p>}
+          {isBulkEdit&&changedBulkFields.length>0&&!bulkRequest.payload&&!bulkError&&<p className="tm-form-error" role="status">{bulkRequest.error}</p>}
         </div>
 
+        {handoverOnly&&!canHandover&&<p style={{padding:"16px"}}>This task is not currently eligible for reassignment.</p>}
         {priorHandover&&!handoverOpen&&<p style={{padding:"0 16px",margin:0}}>This task has recorded handover history. Allocation edits are protected.</p>}
         {handoverOpen&&canHandover&&<div className="tm-modal-body" style={{minHeight:0,borderTop:"1px solid #cbd5e1",paddingTop:12}}>
           <strong>Reassign Task</strong><p>Current employee: {from.name}</p>
@@ -1071,14 +1108,14 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
           {handoverError&&<p role="alert">{handoverError}</p>}
         </div>}
         <div className="tm-modal-footer">
-          <button className="btn-cancel" disabled={handoverBusy} onClick={handoverOpen?()=>setHandoverOpen(false):onClose}>{productionTaskCreated ? "Close" : "Cancel"}</button>
+          <button className="btn-cancel" disabled={handoverBusy||(isBulkEdit&&saving)} onClick={handoverOnly?onClose:handoverOpen?()=>setHandoverOpen(false):onClose}>{productionTaskCreated ? "Close" : "Cancel"}</button>
           {canHandover&&!handoverOpen&&<button type="button" className="btn-cancel" onClick={()=>setHandoverOpen(true)}>Reassign Task</button>}
           {handoverOpen&&canHandover&&<button type="button" className="btn-create-task" disabled={handoverBusy||!handoverUser||!handoverReason.trim()||!handoverConfirmed} onClick={submitHandover}>{handoverBusy?"Reassigning...":"Confirm Handover"}</button>}
-          {!productionTaskCreated && !handoverOpen && !priorHandover && <button className="btn-create-task" onClick={handleSave}
-            disabled={saving}>
+          {!handoverOnly && !productionTaskCreated && !handoverOpen && !priorHandover && <button className="btn-create-task" onClick={handleSave}
+            disabled={saving||(isBulkEdit&&!bulkRequest.payload)}>
             ✦ {saving
               ? (mode === "add" ? "Creating..." : "Updating...")
-              : (mode === "add" ? "Create Task" : "Update Task")}
+              : (isBulkEdit ? `Update ${productionBulkEdit.count} Records` : mode === "add" ? "Create Task" : "Update Task")}
           </button>}
         </div>
       </div>
@@ -1718,8 +1755,8 @@ export default function TaskManagement() {
                     <td className="col-actions">
                       <div className="tm-actions">
                         {hasPermission('tasks.update') && (
-                          <button className="tm-action-btn" title="Edit"
-                            onClick={() => setModal({ type: "edit", task })}>
+                          <button className="tm-action-btn" title={task.bulkTaskGroupId?"Bulk-created task — use Bulk Edit Task in Work Details":"Edit"} disabled={!!task.bulkTaskGroupId}
+                            onClick={() => {if(!task.bulkTaskGroupId)setModal({ type: "edit", task });}}>
                             ✏️
                           </button>
                         )}

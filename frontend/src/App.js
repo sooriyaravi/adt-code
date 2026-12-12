@@ -29,6 +29,7 @@ import DeveloperDashboard from './pages/developer/DeveloperDashboard';
 import AdminDashboard from './pages/admin/AdminDashboard';
 import UserManagement from './pages/admin/UserManagement';
 import Attendance from './pages/admin/Attendance';
+import SalaryCredit from './pages/admin/SalaryCredit';
 import Project from './pages/admin/Project';
 import MonthlyTargets from './pages/admin/MonthlyTargets';
 import BooksJobs from './pages/admin/BooksJobs';
@@ -149,6 +150,8 @@ const getAllowedRoutes = (roles, permissions) => {
   if (isDevRole) {
     allowed.push(`/workwise/${prefix}/roles`);
   }
+
+  if (roles.includes('Admin')) allowed.push(`/workwise/${prefix}/salary-credit`);
 
   const isEmployeeOnly = !hasDevRole && (prefix === 'executive' || ((roles.includes('Employee') || roles.includes('Executive')) && !roles.includes('Admin') && !roles.includes('Manager') && !roles.includes('Team Leader')));
   if (isEmployeeOnly) {
@@ -394,6 +397,8 @@ function App() {
           <Route path=":role/attendance" element={
             <AdminLayout><Attendance /></AdminLayout>
           } />
+
+          <Route path=":role/salary-credit" element={<AdminLayout><SalaryCredit /></AdminLayout>} />
 
           <Route path=":role/projects" element={
             <AdminLayout><Project /></AdminLayout>

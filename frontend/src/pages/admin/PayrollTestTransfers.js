@@ -1,0 +1,57 @@
+import React,{useCallback,useEffect,useRef,useState} from 'react';
+import {apiCall,getCurrentUser} from '../../utils/api';
+import PayrollBankDetails from './PayrollBankDetails';
+import './SalaryCredit.css';
+const money = x => Number(x||0).toLocaleString('en-IN',{style:'currency',currency:'INR'});
+const today=()=>{const p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));return `${p.year}-${p.month}-${p.day}`;};
+const pending=r=>['PENDING','WIP'].includes(r.status);
+
+export default function PayrollTestTransfers(props){
+  if (!getCurrentUser()?.roles?.includes('Admin')) return null;
+  return <PayrollTestTransfersAdmin {...props}/>;
+}
+function PayrollTestTransfersAdmin({period,rows,ready,onRefresh}){
+  const admin=true,prepare=true,approve=true,manageBank=true;
+  const [data,setData]=useState(null),[dataPeriod,setDataPeriod]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false);
+  const [selected,setSelected]=useState([]),[date,setDate]=useState(today),[confirmed,setConfirmed]=useState(false),[bankEdit,setBankEdit]=useState(null),[open,setOpen]=useState(null),[fail,setFail]=useState(''),[runConfirm,setRunConfirm]=useState(false),[events,setEvents]=useState(null),[cfg,setCfg]=useState(null);
+  const request=useRef(0),lock=useRef(false);
+  const load=useCallback(async()=>{const v=++request.current;setLoading(true);setDataPeriod('');
+    try{const [y,m]=period.split('-').map(Number);const d=await apiCall(`/salary-credit/test?year=${y}&month=${m-1}`);if(v===request.current){setData(d);setDataPeriod(period);setCfg({provider:d.config.provider,autoTest:d.config.autoTest});}}
+    catch(e){if(v===request.current){setData(null);setError(e.message);}}finally{if(v===request.current)setLoading(false);}},[period]);
+  useEffect(()=>{setSelected([]);setConfirmed(false);setBankEdit(null);setOpen(null);setEvents(null);setNotice('');setError('');setDate(today());if(ready)load();else{setData(null);setDataPeriod('');}return()=>{request.current++;};},[load,ready]);
+  const active=ready&&dataPeriod===period&&!loading&&!!data;
+  const banks=new Map((data?.banks||[]).map(b=>[b.employeeId,b]));
+  const occupied=new Set((data?.batches||[]).flatMap(b=>b.items.filter(i=>['DRAFT','APPROVED','TEST_SUCCESS'].includes(i.status)).map(i=>i.employeeId)));
+  const eligible=r=>pending(r)&&!r.hidden&&Number(r.totalSalary)>0&&banks.get(r.employeeId)?.reviewed&&!occupied.has(r.employeeId);
+  const chosen=rows.filter(r=>selected.includes(r.employeeId)&&eligible(r));
+  const selectionChanged=chosen.length!==selected.length;
+  const total=chosen.reduce((n,r)=>n+Math.round(Number(r.totalSalary)*100),0)/100;
+  const batch=data?.batches?.find(b=>b.id===open);
+  function resetSelection(){setSelected([]);setConfirmed(false);}
+  async function mutate(endpoint,method,body,message){if(lock.current||!active)return;lock.current=true;setBusy(true);setError('');setNotice('');let ok=false;
+    try{await apiCall(endpoint,method,body);ok=true;setNotice(message);resetSelection();setRunConfirm(false);setFail('');setEvents(null);}catch(e){setError(`${e.message||'Request failed'} Check refreshed test records before retrying.`);}finally{await load();setBusy(false);lock.current=false;}return ok;}
+  const prepareBatch=()=>{if(!confirmed||selectionChanged||!chosen.length||chosen.length>500||!date||date<today())return;const [year,month]=period.split('-').map(Number);mutate('/salary-credit/test','POST',{year,month:month-1,scheduledDate:date,confirmed:true,employees:chosen.map(r=>({employeeId:r.employeeId,expectedAmount:r.totalSalary,bankVersion:banks.get(r.employeeId).version}))},'Draft test batch prepared. No money transferred.');};
+  const run=()=>{if(!runConfirm||!batch)return;mutate(`/salary-credit/test/${batch.id}/run`,'POST',{confirmed:true,failEmployeeId:fail||null},'Simulation completed. Check test results below; no real salary status has changed.');};
+  async function audit(id){setEvents(null);try{const v=await apiCall(`/salary-credit/test/${id}/events`);setEvents({id,items:v});}catch(e){setError(e.message);}}
+  return <section className="sc-test-section">
+    <header className="sc-header"><div><h2>Bank Transfer Preparation</h2><p>TEST ONLY · No bank connected · No real money can be transferred</p></div><button disabled={busy||loading||!ready} onClick={()=>{resetSelection();load();onRefresh?.();}}>Refresh</button></header>
+    {error&&<div className="sc-error" role="alert">{error}</div>}{notice&&<div className="sc-success" role="status">{notice}</div>}
+    {loading&&<p>Loading bank details and test batches...</p>}
+    {active&&<>
+      {!data.config.encryptionReady&&<div className="sc-note">Bank account storage is disabled until the backend encryption key is configured. See PAYROLL_TEST_SETUP.md. Use fictional accounts for testing.</div>}
+      <div className="sc-note">Review Attendance first. Select eligible unpaid employees with manually reviewed bank details. Test success does not mean a salary has been paid.</div>
+      <div className="sc-scroll"><table className="sc-table sc-bank-table"><thead><tr>{['Select','Employee ID','Employee Name','Bank','Account','Salary / Paid Amount','Real Status','Test Availability','Bank Details'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>
+        {rows.map(r=>{const b=banks.get(r.employeeId);return <tr key={r.employeeId}><td><input aria-label={`Select ${r.name}`} type="checkbox" disabled={busy||!prepare||!eligible(r)} checked={chosen.some(x=>x.employeeId===r.employeeId)} onChange={e=>{setSelected(old=>e.target.checked?[...old,r.employeeId]:old.filter(id=>id!==r.employeeId));setConfirmed(false);}}/></td><td>{r.userCode?.replace(/^ADT-/i,'')||'-'}</td><td>{r.name}</td><td>{b?.bankName||'-'}</td><td>{b?.last4?`•••• ${b.last4}`:'-'}</td><td className="sc-total-cell">{money(r.totalSalary)}</td><td>{r.status}</td><td>{!pending(r)?'Already credited':r.hidden?'Hidden payroll row':occupied.has(r.employeeId)?'Test exists':!b?'Bank details missing':!b.reviewed?'Review required':!eligible(r)?'Review amount':'Ready for test'}</td><td>{manageBank&&pending(r)?<button disabled={busy} onClick={()=>setBankEdit(r)}>{b?'Edit':'Add'}</button>:'-'}</td></tr>;})}
+        {!rows.length&&<tr><td colSpan={9}>No salary records.</td></tr>}
+      </tbody></table></div>
+      {prepare&&<div className="sc-test-controls"><div className="sc-actions"><button disabled={busy} onClick={()=>{setSelected(rows.filter(eligible).slice(0,500).map(r=>r.employeeId));setConfirmed(false);}}>Select eligible (up to 500)</button><button disabled={busy} onClick={resetSelection}>Clear</button><strong>{chosen.length} selected · {money(total)}</strong></div><label>Test execution date <input type="date" min={today()} value={date} disabled={busy} onChange={e=>{setDate(e.target.value);setConfirmed(false);}}/></label><label className="sc-inline-check"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> I reviewed eligibility and understand this is a simulation only.</label><button className="sc-record" disabled={busy||!confirmed||selectionChanged||!chosen.length||chosen.length>500||!date||date<today()} onClick={prepareBatch}>Prepare Test Batch</button></div>}
+      <h3>Test Batch History</h3>
+      <div className="sc-scroll"><table className="sc-table"><thead><tr>{['Batch','Test Date','Employees','Test Amount','Test Status','Actions'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{data.batches.map(b=><tr key={b.id}><td title={b.id}>{b.id.slice(0,8)}</td><td>{b.scheduledDate}</td><td>{b.items.length}</td><td>{money(b.items.reduce((n,i)=>n+Math.round(Number(i.amount)*100),0)/100)}</td><td><strong>{b.status}</strong></td><td><div className="sc-actions"><button disabled={busy} onClick={()=>{setOpen(b.id);setRunConfirm(false);setFail('');audit(b.id);}}>View</button>{approve&&b.status==='DRAFT'&&<button disabled={busy} onClick={()=>{if(window.confirm('Approve this batch for simulation only?'))mutate(`/salary-credit/test/${b.id}/approve`,'POST',null,'Test batch approved.');}}>Approve Test</button>}{approve&&['DRAFT','APPROVED'].includes(b.status)&&<button disabled={busy} onClick={()=>{if(window.confirm('Cancel this unexecuted test batch?'))mutate(`/salary-credit/test/${b.id}/cancel`,'POST',null,'Test batch cancelled.');}}>Cancel</button>}</div></td></tr>)}{!data.batches.length&&<tr><td colSpan={6}>No test batches for this month.</td></tr>}</tbody></table></div>
+      {batch&&<div className="sc-test-controls"><h3>Test batch {batch.id.slice(0,8)}</h3><p>{batch.status} · Scheduled {batch.scheduledDate} · Approved {batch.approvedAt||'-'}</p><div className="sc-scroll"><table className="sc-table"><thead><tr>{['Employee','Bank','Amount','Test Result','Test Reference'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{batch.items.map(i=><tr key={i.employeeId}><td>{i.employeeName}</td><td>{i.bankName} •••• {i.last4}</td><td>{money(i.amount)}</td><td>{i.status}</td><td>{i.testReference||'-'}</td></tr>)}</tbody></table></div>
+        {approve&&batch.status==='APPROVED'&&<><label>Test failure scenario <select value={fail} disabled={busy} onChange={e=>{setFail(e.target.value);setRunConfirm(false);}}><option value="">All successful</option>{batch.items.map(i=><option key={i.employeeId} value={i.employeeId}>Fail {i.employeeName}</option>)}</select></label><label className="sc-inline-check"><input type="checkbox" checked={runConfirm} disabled={busy} onChange={e=>setRunConfirm(e.target.checked)}/> Run mock bank service only.</label><button className="sc-record" disabled={busy||!runConfirm||batch.scheduledDate>today()} onClick={run}>Simulate Bank Transfer</button></>}
+        <h4>Audit history</h4>{events?.id===batch.id?events.items.map((e,i)=><p key={i}>{e.createdAt} · {e.event} · {e.detail} · Actor: {e.actor}</p>):<button disabled={busy} onClick={()=>audit(batch.id)}>Load audit history</button>}<button disabled={busy} onClick={()=>{setOpen(null);setEvents(null);}}>Close batch</button></div>}
+      <h3>Bank Configuration</h3><div className="sc-test-controls"><p>Connection: Not connected · Environment: TEST ONLY · Live transfers: Disabled</p><p>Company account, API endpoint, credentials and certificates: not configured. Real API integration requires bank documentation and a separate reviewed deployment.</p>{admin&&cfg?<><label>Planned bank provider <select disabled={busy} value={cfg.provider} onChange={e=>setCfg(c=>({...c,provider:e.target.value}))}><option value="INDIAN_BANK">Indian Bank</option><option value="OTHER">Other bank</option></select></label><label className="sc-inline-check"><input type="checkbox" disabled={busy} checked={cfg.autoTest} onChange={e=>setCfg(c=>({...c,autoTest:e.target.checked}))}/> Automatically run approved scheduled test batches (no money).</label><button disabled={busy} onClick={()=>mutate('/salary-credit/test/config','PUT',cfg,'Test configuration saved.')}>Save Test Configuration</button></>:<p>Planned provider: {data.config.provider} · Automatic tests: {data.config.autoTest?'Enabled':'Disabled'}</p>}</div>
+    </>}
+    {bankEdit&&<div className="sc-bank-overlay"><div className="sc-bank-modal"><PayrollBankDetails employeeId={bankEdit.employeeId} name={bankEdit.name} onClose={()=>setBankEdit(null)} onSaved={()=>{resetSelection();load();}}/></div></div>}
+  </section>;
+}

@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
 import './UserManagement.css';
+import PayrollBankDetails from './PayrollBankDetails';
 import { apiCall, getRolePrefix, getCurrentUser, saveSession } from '../../utils/api';
 
 const mapRoleName = (roleVal) => roleVal || 'Executive';
@@ -1182,6 +1183,7 @@ const UserManagement = () => {
                     {hasPermission('employees.update') && <option value="setpw">🔑 Set Password</option>}
                     {hasPermission('employees.update') && <option value="resetpw">🔄 Reset Password</option>}
                     {hasPermission('employees.update') && <option value="edit">✏️ Edit User</option>}
+                    {currentUser?.roles?.includes('Admin') && <option value="bank">🏦 Bank Details</option>}
                     {hasPermission('employees.delete') && <option value="delete">🗑️ Delete User</option>}
                   </select>
                 </td>
@@ -1202,6 +1204,7 @@ const UserManagement = () => {
       )}
 
       {/* ── Action Modals ── */}
+      {currentUser?.roles?.includes('Admin') && modal?.type === 'bank' && (<div className="sc-bank-overlay"><div className="sc-bank-modal"><PayrollBankDetails userId={modal.user.id} name={modal.user.name} onClose={close}/></div></div>)}
       {modal?.type === 'assign' && (
         <AssignProjectModal
           user={modal.user}
