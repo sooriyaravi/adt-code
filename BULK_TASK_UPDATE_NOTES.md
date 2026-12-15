@@ -1,0 +1,27 @@
+# Bulk Task, Bulk Edit and Reassign Task update
+
+## Implemented
+- Bulk creation is a convenience, not an editing dependency. Original bulk group IDs remain as historical metadata. Individually created tasks and tasks from different bulk creation batches can be selected together in the current Work Details view.
+- Individual Edit pencils remain available to authorized users for bulk-created and started tasks. Ordinary updates preserve existing task IDs and retained employee assignment IDs. Pending employee replacement removes the former pending assignment and supersedes its unread assignment notification; newly assigned employees receive their assignment notifications.
+- Task Management routes grouped Work Details task edits through the Production reconciliation service. Shared allocation updates across multiple linked processes require explicit confirmation and Work Details manage access. Unselected files and unchecked bulk fields are preserved.
+- Existing reassignment controls are inside the existing Edit Task modal in Production and Task Management. No new separate page or tabs. The existing reassignment safety contract remains: one active employee, one process/job, an unambiguous grouped record, valid contiguous numeric page range, recorded WIP and stopped timers. Completed pages, old assignment IDs, timer sessions and handover audit are retained. Pending tasks can instead use direct employee replacement (including multiple new employees). Existing handover-history restrictions on ordinary edits remain. Standalone tasks without an eligible grouped record do not have a reassignment action in this version.
+- Bulk edit uses one batch context request instead of fetching each task over HTTP. Group lookups use set-based SQL / targeted queries. Bulk creation stages and publishes the entire selection transactionally, avoiding repeated full job reloads. Bulk edit skips redundant full response building and uses prevalidated record linkage under the batch locks. No measured speed benchmark is claimed.
+- Explicit bulk field masks distinguish mixed values, allow clearing optional fields, and keep unchecked fields unchanged. An Exclude protected selection action supports employee/process changes for pending records without changing started records. Legacy ungrouped records support a single process replacement; adding/removing multiple processes requires a grouped record.
+- V105 adds transactionally committed operation receipts. The new frontend includes a UUID per bulk mutation; a repeated identical operation ID does not repeat a committed mutation. On an uncertain response, the frontend checks the receipt and fetches current Work Details if committed. Unknown outcomes require manual refresh, not automatic mutation retry. No asynchronous job/progress service was introduced.
+
+## Database and deployment
+Apply the frontend and backend together. Flyway migration `V105__production_bulk_operation_receipts.sql` creates a new receipt table only. V103 and V104 and all earlier migrations are unchanged. Back up PostgreSQL and verify on a staging database before deploying. Existing role and permission checks are retained; shared Work Details updates and reassignment still enforce the Work Details manage grant.
+
+## Verification
+- All 396 Java files parsed using the JDK Java 17 syntax parser: no syntax errors. This is not a dependency-resolved compilation.
+- Seven frontend JS/JSX files parsed/transpiled without syntax errors using TypeScript's JSX parser.
+- Twelve pure bulk-edit / operation-recovery utility test cases executed successfully using a Node assertion harness. These are not a full React/Jest suite run.
+- Added Java regression test cases for pending employee replacement and timer-history protection. They were not executed: Maven wrapper download failed in this environment. The React suite could not start because react-scripts was not installed. No live PostgreSQL or browser integration test was executed.
+
+## Local acceptance checks
+1. Run `./mvnw.cmd test` from the backend directory and `npm ci` then `npm test -- --watchAll=false --runInBand` from frontend.
+2. Create two bulk batches and one individually created file in the same job. Select records from all three sources in Bulk Edit; update the due date. Confirm unselected records and other fields are unchanged.
+3. Edit a pending bulk-created file; replace employee A with B and C. Confirm the original task ID is retained, A no longer sees a pending assignment, and both B/C have an assignment. Confirm retained employee IDs and page scopes are unchanged. Multiple assignees receive the existing assigned-page count unless managed separately by the existing allocation workflow; this change does not auto-split the page count.
+4. Start and stop work on an eligible single-process grouped file, record partial completion, open the Edit pencil from Production and Task Management and use Reassign Task within the modal. Confirm history, current allocation and remaining pages. Try reassignment with an active timer: backend must reject it.
+5. Run bulk creation/editing for larger selections and measure time and query counts. Simulate a lost response and replay the same operation ID and payload; verify only one committed operation. Verify failure rolls back all rows.
+6. Check access permissions with authorized and unauthorized users and verify existing tasks, Work Details, Workwise reports and unrelated salary/attendance screens.

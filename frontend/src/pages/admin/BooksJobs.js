@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import './BooksJobs.css';
 import { apiCall, getCurrentUser } from '../../utils/api';
 import MultiSelectDropdown from '../../components/MultiSelectDropdown';
+import { referenceTypeOptions, useJobReferenceTypes } from '../../utils/jobReferenceTypes';
 
 
 // ── Constants ─────────────────────────────────────────────────────
@@ -21,7 +22,6 @@ const STATUS_OPTIONS = [
 ];
 const FILE_STATUS_OPTIONS = ['-', 'UPLOADED', 'RTU', 'QUERY', 'HOLD', 'REVERT'];
 const BILLING_STATUS_OPTIONS = ['CREDITED', 'PENDING', 'INVOICED'];
-const REF_TYPES = ['-', 'BK-REF', 'CH-REF', 'BK/CH-REF', 'FN-REF', 'BK/FN-REF', 'CH/FN-REF', 'PG/FN-REF'];
 
 const ALL_BULK_FIELDS = [
   { key: 'receiveDate', label: 'RECEIVED DATE', mandatory: true },
@@ -177,8 +177,60 @@ const Modal = ({ onClose, children, wide, xl }) => (
   </div>
 );
 
+// Ref Type management is mounted only by Add Job.
+const RefTypeField = ({ value, onChange, catalog, manage }) => {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const { types, loading, error: loadError, refresh, update } = catalog;
+  const code = name.trim().toUpperCase();
+  const duplicate = types.includes(code);
+  const mutate = async (target, remove = false) => {
+    if (busy) return;
+    if (remove && !window.confirm(`Remove ${target} from the Ref Type list? Existing jobs will not change.`)) return;
+    setBusy(true); setError('');
+    try {
+      await update(target, remove);
+      if (remove) { if (value === target) onChange(''); }
+      else { onChange(target); setName(''); }
+    } catch (e) { setError(e.message); await refresh(); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="bj-form-group">
+      <label>Reference Type</label>
+      <div className="bj-ref-type-row">
+        <select value={value || ''} onChange={e => onChange(e.target.value)} disabled={busy || !!loadError || loading}>
+          <option value="">Select...</option>
+          {referenceTypeOptions(types, value, true).map(r => <option key={r} value={r}>{r}</option>)}
+        </select>
+        {manage && <button type="button" className="bj-ref-type-add" title="Manage Ref Type" aria-label="Manage Ref Type" aria-expanded={open} disabled={busy} onClick={() => { setOpen(!open); setError(''); }}>+</button>}
+      </div>
+      {loadError && <div className="bj-ref-type-error">Could not load Ref Types. <button type="button" onClick={refresh}>Retry</button></div>}
+      {manage && open && <div className="bj-ref-type-panel">
+        <strong>Manage Ref Type</strong>
+        <div className="bj-ref-type-list">
+          {types.map(type => <div className="bj-ref-type-item" key={type}>
+            <span>{type}</span>
+            <button type="button" className="bj-ref-type-remove" disabled={busy || loading || !!loadError} title={`Remove ${type}`} aria-label={`Remove ${type}`} onClick={() => mutate(type, true)}>×</button>
+          </div>)}
+          {!types.length && !loading && !loadError && <small>No Ref Types yet.</small>}
+        </div>
+        <div className="bj-ref-type-row">
+          <input aria-label="New Ref Type" value={name} maxLength={50} placeholder="New Ref Type" onChange={e => { setName(e.target.value.toUpperCase()); setError(''); }} disabled={busy} />
+          <button type="button" className="bj-btn-primary bj-ref-type-submit" disabled={busy || loading || !!loadError || !code || code === '-' || code.length > 50 || duplicate} onClick={() => mutate(code)}>Add</button>
+        </div>
+        {duplicate && <small className="bj-ref-type-error">Ref Type already exists.</small>}
+        {error && <small role="alert" className="bj-ref-type-error">{error}</small>}
+        <small>Removing a type does not change existing jobs.</small>
+      </div>}
+    </div>
+  );
+};
+
 // ── JobForm component ─────────────────────────────────────────────
-const JobForm = ({ form, onChange, projects = [], clients = [], workflows = [] }) => {
+const JobForm = ({ form, onChange, projects = [], clients = [], workflows = [], refCatalog, manageRefTypes = false }) => {
   const langOptions = ['Tamil', 'English', 'Hindi', 'Malayalam'];
   const isPresetLang = !form.language || langOptions.includes(form.language);
   const [customLangActive, setCustomLangActive] = useState(!isPresetLang && form.language !== '');
@@ -331,14 +383,7 @@ const JobForm = ({ form, onChange, projects = [], clients = [], workflows = [] }
             ))}
           </select>
         </div>
-        <div className="bj-form-group">
-          <label>Reference Type</label>
-          <select value={form.refType || ''}
-            onChange={e => onChange('refType', e.target.value)}>
-            <option value="">Select...</option>
-            {REF_TYPES.map(r => <option key={r} value={r}>{r}</option>)}
-          </select>
-        </div>
+        <RefTypeField value={form.refType} onChange={v => onChange('refType', v)} catalog={refCatalog} manage={manageRefTypes} />
         <div className="bj-form-group">
           <label>Status</label>
           <select value={form.status || ''}
@@ -415,7 +460,7 @@ const JobForm = ({ form, onChange, projects = [], clients = [], workflows = [] }
 };
 
 // ── Add Job Modal ─────────────────────────────────────────────────
-const AddJobModal = ({ onClose, onAdd, projects, clients, workflows }) => {
+const AddJobModal = ({ onClose, onAdd, projects, clients, workflows, refCatalog }) => {
   const [form, setForm] = useState({ ...EMPTY_FORM });
   const [saving, setSaving] = useState(false);
   const change = (k, v) => setForm(p => ({ ...p, [k]: v }));
@@ -439,7 +484,7 @@ const AddJobModal = ({ onClose, onAdd, projects, clients, workflows }) => {
   return (
     <Modal onClose={onClose} wide>
       <h2 className="bj-modal-title">Add New Job</h2>
-      <JobForm form={form} onChange={change} projects={projects} clients={clients} workflows={workflows} />
+      <JobForm form={form} onChange={change} projects={projects} clients={clients} workflows={workflows} refCatalog={refCatalog} manageRefTypes />
       <div className="bj-modal-actions">
         <button className="bj-btn-cancel" onClick={onClose}>Cancel</button>
         <button className="bj-btn-primary" onClick={handleCreate}
@@ -452,7 +497,7 @@ const AddJobModal = ({ onClose, onAdd, projects, clients, workflows }) => {
 };
 
 // ── Edit Job Modal ────────────────────────────────────────────────
-const EditJobModal = ({ job, onClose, onUpdate, projects, clients, workflows }) => {
+const EditJobModal = ({ job, onClose, onUpdate, projects, clients, workflows, refCatalog }) => {
   const [form, setForm] = useState({
     project: job.project,
     projectId: job.projectId,
@@ -500,7 +545,7 @@ const EditJobModal = ({ job, onClose, onUpdate, projects, clients, workflows }) 
   return (
     <Modal onClose={onClose} wide>
       <h2 className="bj-modal-title">Edit Job</h2>
-      <JobForm form={form} onChange={change} projects={projects} clients={clients} workflows={workflows} />
+      <JobForm form={form} onChange={change} projects={projects} clients={clients} workflows={workflows} refCatalog={refCatalog} />
       <div className="bj-modal-actions">
         <button className="bj-btn-cancel" onClick={onClose}>Cancel</button>
         <button className="bj-btn-primary" onClick={handleUpdate}
@@ -670,14 +715,14 @@ const BULK_EDIT_FIELDS = [
   { key: 'receiveDate', label: 'Receive Date', type: 'date' },
   { key: 'pdfType', label: 'PDF Input Type', type: 'select', options: PDF_TYPES },
   { key: 'complexity', label: 'Complexity', type: 'select', options: COMPLEXITY_OPTIONS.map(c => c.label) },
-  { key: 'refType', label: 'Reference Type', type: 'select', options: REF_TYPES },
+  { key: 'refType', label: 'Reference Type', type: 'select' },
   { key: 'status', label: 'Status', type: 'select', options: STATUS_OPTIONS },
   { key: 'fileStatus', label: 'File Status', type: 'select', options: FILE_STATUS_OPTIONS },
   { key: 'uploadDate', label: 'Upload Date', type: 'date' },
   { key: 'billing', label: 'Billing Status', type: 'select', options: BILLING_STATUS_OPTIONS },
 ];
 
-const BulkEditModal = ({ selectedIds, selectedCount, onClose, onDone }) => {
+const BulkEditModal = ({ selectedIds, selectedCount, onClose, onDone, refCatalog }) => {
   // Track which fields are enabled (checked) and their values
   const [fields, setFields] = useState(() =>
     Object.fromEntries(BULK_EDIT_FIELDS.map(f => [f.key, { enabled: false, value: '' }]))
@@ -756,12 +801,12 @@ const BulkEditModal = ({ selectedIds, selectedCount, onClose, onDone }) => {
                 {f.type === 'select' ? (
                   <select
                     value={value}
-                    disabled={!enabled}
+                    disabled={!enabled || (f.key === 'refType' && (refCatalog.loading || !!refCatalog.error))}
                     onChange={e => setValue(f.key, e.target.value)}
                     className={f.key === 'complexity' ? getComplexityClass(value) : ''}
                   >
                     <option value="">-- Select --</option>
-                    {f.options.map(o => (
+                    {(f.key === 'refType' ? referenceTypeOptions(refCatalog.types, value, true) : f.options).map(o => (
                       <option key={o} value={o}
                         className={f.key === 'complexity' ? getComplexityClass(o) : ''}>
                         {o}
@@ -776,6 +821,7 @@ const BulkEditModal = ({ selectedIds, selectedCount, onClose, onDone }) => {
                     onChange={e => setValue(f.key, e.target.value)}
                   />
                 )}
+                {f.key === 'refType' && refCatalog.error && <small className="bj-ref-type-error">Could not load Ref Types. <button type="button" onClick={refCatalog.refresh}>Retry</button></small>}
               </div>
             </div>
           );
@@ -1252,6 +1298,7 @@ const BulkImportModal = ({ onClose, onBulkAdd, projects, clients = [], workflows
 // MAIN COMPONENT
 // ═════════════════════════════════════════════════════════════════
 const BooksJobs = () => {
+  const refCatalog = useJobReferenceTypes();
   const [jobs, setJobs] = useState([]);
   const [projects, setProjects] = useState([]);
   const [clients, setClients] = useState([]);
@@ -2150,11 +2197,11 @@ const BooksJobs = () => {
 
       {/* ── Modals ── */}
       {modal?.type === 'add' && (
-        <AddJobModal onClose={close} onAdd={handleAdd}
+        <AddJobModal onClose={close} onAdd={handleAdd} refCatalog={refCatalog}
           projects={projects} clients={clients} workflows={workflows} />
       )}
       {modal?.type === 'edit' && (
-        <EditJobModal job={modal.job} onClose={close}
+        <EditJobModal job={modal.job} onClose={close} refCatalog={refCatalog}
           onUpdate={handleUpdate} projects={projects} clients={clients} workflows={workflows} />
       )}
       {modal?.type === 'delete' && (
@@ -2186,6 +2233,7 @@ const BooksJobs = () => {
       )}
       {showBulkEdit && (
         <BulkEditModal
+          refCatalog={refCatalog}
           selectedIds={Array.from(selectedIds)}
           selectedCount={selectedIds.size}
           onClose={() => setShowBulkEdit(false)}

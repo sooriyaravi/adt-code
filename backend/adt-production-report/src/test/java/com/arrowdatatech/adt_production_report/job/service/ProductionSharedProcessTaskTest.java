@@ -57,7 +57,7 @@ class ProductionSharedProcessTaskTest {
         ActivityLogService audit=mock(ActivityLogService.class);
         job.getProject().setId(UUID.randomUUID());
         when(projectRepository.findById(job.getProject().getId())).thenReturn(Optional.of(job.getProject()));
-        taskService=new TaskService(tasks,links,employees,projectRepository,processes,jobs,users,audit,
+        taskService=new TaskService(tasks,links,employees,projectRepository,processes,jobs,users,audit,logs,
                 notifications);
         service=new ProductionAllocationService(jobs,tasks,links,employees,processes,users,logs,jobService,drafts,groups,audit,mock(jakarta.persistence.EntityManager.class),taskService);
         for(UUID e:people) {
@@ -170,6 +170,29 @@ class ProductionSharedProcessTaskTest {
         taskService.updateTask(task.getId(),request);
         verify(employees,never()).deleteByTaskId(task.getId());
         assertEquals(Set.copyOf(before),assignmentRows.keySet());
+    }
+    @Test void pendingBulkCreatedTaskCanReplaceAWithBAndCWithoutNewTask() {
+        UUID stage=stages.get(0);
+        List<UUID> before=reconcile(stage,List.of(people.get(0)),Map.of(),Set.of());
+        Task task=assignmentRows.get(before.get(0)).getTask();
+        UUID batch=UUID.randomUUID();task.setBulkTaskGroupId(batch);
+        when(tasks.lockActiveTask(task.getId())).thenReturn(Optional.of(task.getId()));
+        var request=originalRequest(people.subList(1,3),List.of(stage));request.setTaskTitle(task.getTaskTitle());
+        taskService.updateTask(task.getId(),request);
+        assertEquals(1,activeTasks());assertEquals(batch,task.getBulkTaskGroupId());
+        assertEquals(Set.copyOf(people.subList(1,3)),new HashSet<>(employees.findByTaskId(task.getId()).stream().map(a->a.getUser().getId()).toList()));
+        assertFalse(assignmentRows.containsKey(before.get(0)));
+        verify(notifications).withdraw(people.get(0),task.getId());
+    }
+    @Test void timerHistoryBlocksOrdinaryEmployeeReplacement() {
+        UUID stage=stages.get(0);
+        List<UUID> before=reconcile(stage,List.of(people.get(0)),Map.of(),Set.of());
+        Task task=assignmentRows.get(before.get(0)).getTask();
+        when(tasks.lockActiveTask(task.getId())).thenReturn(Optional.of(task.getId()));
+        when(logs.existsByTaskIdAndUserId(task.getId(),people.get(0))).thenReturn(true);
+        var request=originalRequest(people.subList(1,3),List.of(stage));request.setTaskTitle(task.getTaskTitle());
+        assertThrows(BadRequestException.class,()->taskService.updateTask(task.getId(),request));
+        assertTrue(assignmentRows.containsKey(before.get(0)));assertEquals(1,activeTasks());
     }
     @Test void incompleteGroupCreatesNoTasks() {
         UUID id=ReflectionTestUtils.invokeMethod(service,"applyGroup",job,change(people,stages,null),Set.of());

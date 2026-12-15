@@ -34,21 +34,39 @@ public class ProductionGroupStore {
     }
     private static String encode(List<UUID> ids) {return ids.stream().map(UUID::toString).collect(Collectors.joining(","));}
     List<Group> list(UUID jobId) {
-        return jdbc.query("""
+        var records=jdbc.query("""
             SELECT g.id,array_to_string(g.employee_ids,',') AS employees,array_to_string(g.process_ids,',') AS processes,g.materialized
             FROM production_work_groups g JOIN production_work_drafts d ON d.id=g.id WHERE d.job_id=?
-            """,(rs,n)->new Group(rs.getObject("id",UUID.class),parse(rs.getString("employees")),parse(rs.getString("processes")),List.of(),rs.getBoolean("materialized")),jobId)
-            .stream().map(g->{
-                var members=jdbc.query("""
-                    SELECT m.assignment_id,a.production_pdf_name FROM production_work_group_members m
-                    JOIN task_employee_assignments a ON a.id=m.assignment_id
-                    WHERE m.group_id=? ORDER BY m.assignment_id
-                    """,(rs,n)->new ScopeMember(rs.getObject(1,UUID.class),rs.getString(2)),g.id());
-                return withPublishedScope(g,members);
-            }).toList();
+            """,(rs,n)->new Group(rs.getObject("id",UUID.class),parse(rs.getString("employees")),parse(rs.getString("processes")),List.of(),rs.getBoolean("materialized")),jobId);
+        if(records.isEmpty())return List.of();
+        Map<UUID,List<ScopeMember>> members=new HashMap<>();
+        jdbc.query("""
+            SELECT m.group_id,m.assignment_id,a.production_pdf_name FROM production_work_group_members m
+            JOIN task_employee_assignments a ON a.id=m.assignment_id
+            JOIN production_work_drafts d ON d.id=m.group_id WHERE d.job_id=? ORDER BY m.assignment_id
+            """,(org.springframework.jdbc.core.RowCallbackHandler)rs->members.computeIfAbsent(rs.getObject(1,UUID.class),k->new ArrayList<>()).add(new ScopeMember(rs.getObject(2,UUID.class),rs.getString(3))),jobId);
+        return records.stream().map(g->withPublishedScope(g,members.getOrDefault(g.id(),List.of()))).toList();
     }
     Group require(UUID jobId, UUID id) {
-        return list(jobId).stream().filter(g->g.id().equals(id)).findFirst().orElseThrow(()->new BadRequestException("Work group no longer exists. Reload the details."));
+        var records=jdbc.query("""
+            SELECT g.id,array_to_string(g.employee_ids,',') AS employees,array_to_string(g.process_ids,',') AS processes,g.materialized
+            FROM production_work_groups g JOIN production_work_drafts d ON d.id=g.id WHERE d.job_id=? AND g.id=?
+            """,(rs,n)->new Group(rs.getObject("id",UUID.class),parse(rs.getString("employees")),parse(rs.getString("processes")),List.of(),rs.getBoolean("materialized")),jobId,id);
+        if(records.isEmpty())throw new BadRequestException("Work group no longer exists. Reload the details.");
+        var members=jdbc.query("""
+            SELECT m.assignment_id,a.production_pdf_name FROM production_work_group_members m
+            JOIN task_employee_assignments a ON a.id=m.assignment_id WHERE m.group_id=? ORDER BY m.assignment_id
+            """,(rs,n)->new ScopeMember(rs.getObject(1,UUID.class),rs.getString(2)),id);
+        return withPublishedScope(records.get(0),members);
+    }
+    record TaskLocation(UUID jobId,UUID recordId) {}
+    List<TaskLocation> taskLocations(UUID taskId) {
+        return jdbc.query("""
+            SELECT DISTINCT d.job_id,g.id FROM production_work_group_members m
+            JOIN task_employee_assignments a ON a.id=m.assignment_id
+            JOIN production_work_groups g ON g.id=m.group_id
+            JOIN production_work_drafts d ON d.id=g.id WHERE a.task_id=?
+            """,(rs,n)->new TaskLocation(rs.getObject(1,UUID.class),rs.getObject(2,UUID.class)),taskId);
     }
     boolean isGroup(UUID id) {return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM production_work_groups WHERE id=?)",Boolean.class,id));}
     boolean isMember(UUID id) {return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM production_work_group_members WHERE assignment_id=?)",Boolean.class,id));}

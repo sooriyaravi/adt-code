@@ -281,6 +281,38 @@ public class ProductionDraftStore {
             """,newKey,jobId,oldKey,jobId,newKey);
     }
 
+    /** Check under the existing per-job transaction lock. A receipt exists only after commit. */
+    boolean bulkOperationRecorded(UUID jobId,UUID operationId,UUID actor,String type,String digest) {
+        if(operationId==null)return false;
+        var receipts=jdbc.query("SELECT operation_type,request_digest,actor_id FROM production_bulk_operations WHERE job_id=? AND operation_id=?",
+            (rs,n)->new BulkReceipt(rs.getString(1),rs.getString(2),rs.getObject(3,UUID.class)),jobId,operationId);
+        if(receipts.isEmpty())return false;
+        var receipt=receipts.get(0);
+        if(!java.util.Objects.equals(receipt.actor(),actor)||!receipt.type().equals(type)||!receipt.digest().equals(digest))
+            throw new BadRequestException("This operation ID has already been used for a different request.");
+        return true;
+    }
+    private record BulkReceipt(String type,String digest,UUID actor) {}
+    String bulkRequestDigest(Object request) {
+        try {
+            com.fasterxml.jackson.databind.JsonNode tree=objectMapper.valueToTree(request);
+            // Field masks are sets, not ordered lists. Normalize before hashing.
+            if(tree.isObject()&&tree.has("fields")&&tree.get("fields").isArray()) {
+                var fields=new java.util.TreeSet<String>();tree.get("fields").forEach(n->fields.add(n.asText()));
+                var array=objectMapper.createArrayNode();fields.forEach(array::add);
+                ((com.fasterxml.jackson.databind.node.ObjectNode)tree).set("fields",array);
+            }
+            var digest=java.security.MessageDigest.getInstance("SHA-256").digest(objectMapper.writeValueAsBytes(tree));
+            return java.util.HexFormat.of().formatHex(digest);
+        }catch(Exception e){throw new BadRequestException("Unable to verify the bulk request.");}
+    }
+    void recordBulkOperation(UUID jobId,UUID operationId,UUID actor,String type,String digest) {
+        if(operationId!=null) jdbc.update("INSERT INTO production_bulk_operations(job_id,operation_id,actor_id,operation_type,request_digest) VALUES (?,?,?,?,?)",jobId,operationId,actor,type,digest);
+    }
+    boolean bulkOperationCommitted(UUID jobId,UUID operationId,UUID actor) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM production_bulk_operations WHERE job_id=? AND operation_id=? AND actor_id=?)",Boolean.class,jobId,operationId,actor));
+    }
+
     public void lockJob(UUID jobId) {
         // Serialize Production draft writers without locking the job row before a Workwise task lock.
         jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", (rs,n) -> 1, "production-work:" + jobId);

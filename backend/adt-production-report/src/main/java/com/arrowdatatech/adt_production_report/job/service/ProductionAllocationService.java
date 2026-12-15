@@ -339,11 +339,32 @@ public class ProductionAllocationService {
             throw new BadRequestException("Enter a valid value for every selected field.");
     }
 
+    @Transactional(readOnly=true)
+    public List<com.arrowdatatech.adt_production_report.task.dto.TaskResponse> bulkEditContext(UUID jobId,List<ProductionBulkTaskEdit.RecordSelection> selection) {
+        if(selection==null||selection.isEmpty()||selection.size()>1000) throw new BadRequestException("Select 1 to 1000 records.");
+        var live=liveWorkDetails(jobId).stream().collect(java.util.stream.Collectors.toMap(ProductionWorkDetailResponse::getAssignmentId,r->r));
+        var ids=new LinkedHashSet<UUID>();
+        for(var selected:selection) {
+            if(selected==null||selected.recordId()==null||selected.taskIds()==null||selected.taskIds().isEmpty()) throw new BadRequestException("Invalid selection.");
+            var row=live.get(selected.recordId());
+            if(row==null||!linkedTaskBelongsTo(row,selected.taskIds().get(0))||!new HashSet<>(linkedEditTaskIds(row,selected.taskIds().get(0))).equals(new HashSet<>(selected.taskIds()))) throw new BadRequestException("Task linkage changed. Refresh Work Details.");
+            for(UUID id:selected.taskIds()) if(!ids.add(id)) throw new BadRequestException("A task is shared by multiple selections.");
+        }
+        return ids.stream().map(taskService::getTaskById).toList();
+    }
+
     /** One transaction for the entire selection. Reconcile processes without copying another file's scope. */
     @Transactional
     public List<ProductionWorkDetailResponse> bulkEditLinkedTasks(UUID jobId, ProductionBulkTaskEdit edit) {
+        return bulkEditLinkedTasks(jobId,edit,null);
+    }
+    @Transactional
+    public List<ProductionWorkDetailResponse> bulkEditLinkedTasks(UUID jobId, ProductionBulkTaskEdit edit,UUID operationId) {
         validateBulkTaskEdit(edit);
         drafts.lockJob(jobId);
+        UUID actor=operationId==null?null:SecurityUtils.getCurrentUserId();
+        String digest=operationId==null?null:drafts.bulkRequestDigest(edit);
+        if(operationId!=null&&drafts.bulkOperationRecorded(jobId,operationId,actor,"EDIT",digest))return getWorkDetails(jobId);
         var selectedIds=new HashSet<UUID>();
         var allTasks=new TreeSet<UUID>();
         for(var selected:edit.records()) {
@@ -357,22 +378,14 @@ public class ProductionAllocationService {
         entityManager.clear();
         var live=liveWorkDetails(jobId).stream().collect(java.util.stream.Collectors.toMap(ProductionWorkDetailResponse::getAssignmentId,r->r));
         var f=edit.fields();
-        UUID bulkGroupId=null;
         for(var selected:edit.records()) {
             var row=live.get(selected.recordId());
             if(row==null||!linkedTaskBelongsTo(row,selected.taskIds().get(0))||row.isMultiJob()||row.isGroupConflict()||row.isHandoverProtected()
                 ||(!row.isGrouped()&&row.isSharedAssignment())||drafts.pending(jobId,selected.recordId())!=null
                 ||!new HashSet<>(linkedEditTaskIds(row,selected.taskIds().get(0))).equals(new HashSet<>(selected.taskIds())))
                 throw new BadRequestException("A selected record has changed or has protected/shared allocations. Refresh and review the allocation.");
-            if(row.getBulkTaskGroupId()==null) throw new BadRequestException("Only bulk-created records can use Bulk Edit Task.");
-            if(bulkGroupId==null) bulkGroupId=row.getBulkTaskGroupId();
-            if(!bulkGroupId.equals(row.getBulkTaskGroupId())) throw new BadRequestException("Select records from one Bulk Task group.");
-            for(UUID id:selected.taskIds()) {
-                var memberTask=tasks.findById(id).orElseThrow();
-                if(!bulkGroupId.equals(memberTask.getBulkTaskGroupId())) throw new BadRequestException("Task group membership changed. Reload Work Details.");
-            }
-            if(f.contains("processIds")&&!row.isGrouped())
-                throw new BadRequestException("Process changes require a grouped Work Details record.");
+            if(f.contains("processIds")&&!row.isGrouped()&&edit.processIds().size()!=1)
+                throw new BadRequestException("Legacy records support one process. Select a single process or update grouped records separately.");
             if((f.contains("employeeIds")||f.contains("processIds")||f.contains("status"))&&row.isTaskUpdateProtected())
                 throw new BadRequestException("Employee, process and status changes require unstarted records. Use the existing reassignment workflow for recorded work.");
             // Group edits propagate shared fields. Reject inconsistent legacy scopes rather than
@@ -406,20 +419,21 @@ public class ProductionAllocationService {
             }
         }
         for(var selected:edit.records()) {
-            if(f.contains("processIds")) {
-                reconcileBulkProcesses(jobId,live.get(selected.recordId()),selected.taskIds(),edit,bulkGroupId);
+            if(f.contains("processIds")&&live.get(selected.recordId()).isGrouped()) {
+                reconcileBulkProcesses(jobId,live.get(selected.recordId()),selected.taskIds(),edit,live.get(selected.recordId()).getBulkTaskGroupId());
                 continue;
             }
             for(UUID id:selected.taskIds()) {
                 var task=tasks.findById(id).orElseThrow();
                 var request=bulkTaskRequest(task,employees.findByTaskId(id),links.findByTaskId(id),edit);
+                if(f.contains("processIds"))request.setProcessIds(edit.processIds());
                 if(f.contains("description")) {
                     var row=live.get(selected.recordId());
                     var identity=taskDescription(drafts.pdfNames(jobId).get(selected.recordId()),row.getChapterArticleBatch(),drafts.sourceLinks(jobId).containsKey(selected.recordId()));
                     request.setDescription(bulkDescription(identity==null?task.getChapterArticleBatch():identity,edit.description()));
                 }
                 // Shared allocation fields propagate through the existing grouped edit path.
-                updateLinkedTaskInternal(jobId,selected.recordId(),id,new ProductionLinkedTaskEdit(request,true),bulkGroupId);
+                updateLinkedTaskInternal(jobId,selected.recordId(),id,new ProductionLinkedTaskEdit(request,true),null,false,live.get(selected.recordId()));
                 if(f.contains("status")) {
                     var current=tasks.findById(id).orElseThrow();
                     for(var member:employees.findByTaskId(id)) applyStatus(current,member,normalizeStatus(edit.status()));
@@ -428,6 +442,7 @@ public class ProductionAllocationService {
                 }
             }
         }
+        drafts.recordBulkOperation(jobId,operationId,actor,"EDIT",digest);
         return getWorkDetails(jobId);
     }
 
@@ -500,7 +515,7 @@ public class ProductionAllocationService {
                 var process=processes.findById(processId).orElseThrow();
                 User creator=request.getAssignedBy()==null?null:users.findById(request.getAssignedBy()).orElseThrow(()->new BadRequestException("Task creator no longer exists."));
                 var created=taskService.createTaskRecord(request,jobs.findById(jobId).orElseThrow().getProject(),process,creator,"PENDING");
-                created.setBulkTaskGroupId(bulkGroupId);tasks.save(created);id=created.getId();
+                id=created.getId();
             }
             finalTaskIds.add(id);
             entityManager.flush();entityManager.clear();
@@ -555,13 +570,45 @@ public class ProductionAllocationService {
         return trim(text.isEmpty()?prefix:prefix+"\n"+text,2000);
     }
 
+    public record ProcessSetEditContext(UUID jobId, UUID recordId, List<UUID> taskIds, List<UUID> processIds, String descriptionIdentity) {}
+    public record TaskEditContext(UUID jobId,UUID recordId,boolean shared,boolean handoverAvailable,ProcessSetEditContext processSet) {}
+
+    @Transactional(readOnly=true)
+    public TaskEditContext taskEditContext(UUID taskId,boolean canManage) {
+        var locations=groups.taskLocations(taskId);
+        if(locations.isEmpty()) return new TaskEditContext(null,null,false,false,null);
+        if(locations.size()!=1) return new TaskEditContext(null,null,true,false,null);
+        var location=locations.get(0);
+        var row=linkedEditRow(location.jobId(),location.recordId(),taskId);
+        boolean shared=row.getLinkedTasks().size()>1;
+        boolean clean=canManage&&!row.isGroupConflict()&&!row.isMultiJob()&&drafts.pending(location.jobId(),location.recordId())==null;
+        ProcessSetEditContext processSet=null;
+        if(clean&&row.isGrouped()&&!row.isHandoverProtected()&&!row.isTaskUpdateProtected()) {
+            var group=groups.require(location.jobId(),location.recordId());
+            String identity=taskDescription(drafts.pdfNames(location.jobId()).get(location.recordId()),row.getChapterArticleBatch(),drafts.sourceLinks(location.jobId()).containsKey(location.recordId()));
+            processSet=new ProcessSetEditContext(location.jobId(),location.recordId(),linkedEditTaskIds(row,taskId),group.processes(),identity);
+        }
+        return new TaskEditContext(location.jobId(),location.recordId(),shared,clean&&!shared,processSet);
+    }
+
+    /** Route Task Management edits of grouped production tasks through the same reconciliation engine. */
+    @Transactional
+    public com.arrowdatatech.adt_production_report.task.dto.TaskResponse updateFromTaskManagement(UUID taskId,CreateTaskRequest request,boolean confirmShared,boolean canManage) {
+        var locations=groups.taskLocations(taskId);
+        if(locations.isEmpty()) return taskService.updateTask(taskId,request,true);
+        if(locations.size()!=1) throw new BadRequestException("This task belongs to multiple Work Details records. Review the shared allocation.");
+        var location=locations.get(0);
+        updateLinkedTaskInternal(location.jobId(),location.recordId(),taskId,new ProductionLinkedTaskEdit(request,confirmShared&&canManage),null,false,null);
+        return taskService.getTaskById(taskId);
+    }
+
     /** Standard task edit, with atomic reconciliation of the Work Details row. */
     @Transactional
     public List<ProductionWorkDetailResponse> updateLinkedTask(UUID jobId, UUID recordId, UUID taskId, ProductionLinkedTaskEdit edit) {
-        return updateLinkedTaskInternal(jobId,recordId,taskId,edit,null);
+        return updateLinkedTaskInternal(jobId,recordId,taskId,edit,null,true,null);
     }
 
-    private List<ProductionWorkDetailResponse> updateLinkedTaskInternal(UUID jobId, UUID recordId, UUID taskId, ProductionLinkedTaskEdit edit, UUID bulkGroupId) {
+    private List<ProductionWorkDetailResponse> updateLinkedTaskInternal(UUID jobId, UUID recordId, UUID taskId, ProductionLinkedTaskEdit edit, UUID bulkGroupId, boolean returnRows,ProductionWorkDetailResponse prevalidatedRow) {
         if(edit==null || edit.task()==null) throw new BadRequestException("Task details are required.");
         var request=edit.task();
         if(trim(request.getTaskTitle(),300)==null) throw new BadRequestException("Enter a task title.");
@@ -572,7 +619,7 @@ public class ProductionAllocationService {
         if(request.getAssignedPages()!=null && request.getAssignedPages()<1 || request.getTotalPages()!=null && request.getTotalPages()<1)
             throw new BadRequestException("Page counts must be positive.");
         var processIds=selection(request.getProcessIds(),null);
-        if(processIds.isEmpty()) throw new BadRequestException("Select a process.");
+        if(processIds.size()!=1) throw new BadRequestException("A single-task update requires one process. Reload the Edit Task form to change the linked record’s process set.");
         // Task Management stores one primary process on an existing task.
         UUID processId=processIds.get(0);
         var desiredEmployees=request.getEmployeeAssignments();
@@ -581,13 +628,14 @@ public class ProductionAllocationService {
         List<UUID> employeeIds=selection(desiredEmployees.stream().map(CreateTaskRequest.EmployeeAssignment::getUserId).toList(),null);
         if(employeeIds.size()!=desiredEmployees.size()||employeeIds.size()>200) throw new BadRequestException("Invalid employee selection.");
         drafts.lockJob(jobId);
-        var row=linkedEditRow(jobId,recordId,taskId);
-        if(!Objects.equals(row.getBulkTaskGroupId(),bulkGroupId)) throw new BadRequestException("Use Bulk Edit Task for this record.");
+        // Bulk callers already locked every selected task and validated the immutable linkage
+        // under the job lock. Process-set changes use the separate reconciliation path.
+        var row=prevalidatedRow==null?linkedEditRow(jobId,recordId,taskId):prevalidatedRow;
         var taskIds=linkedEditTaskIds(row,taskId);
-        for(UUID id:taskIds) tasks.lockActiveTask(id).orElseThrow(()->new BadRequestException("A linked task no longer exists."));
+        if(prevalidatedRow==null)for(UUID id:taskIds) tasks.lockActiveTask(id).orElseThrow(()->new BadRequestException("A linked task no longer exists."));
         if(taskIds.stream().anyMatch(employees::existsByTaskIdAndTransferredTrue)) throw new BadRequestException("Use Reassign Task to transfer a handover allocation. Ordinary task edits are protected.");
         entityManager.clear();
-        row=linkedEditRow(jobId,recordId,taskId);
+        if(prevalidatedRow==null)row=linkedEditRow(jobId,recordId,taskId);
         if(!taskIds.equals(linkedEditTaskIds(row,taskId))) throw new BadRequestException("Task linkage changed. Reload Work Details.");
         var task=tasks.findById(taskId).orElseThrow(()->new BadRequestException("Task no longer available."));
         var previous=employees.findByTaskId(taskId);
@@ -713,7 +761,7 @@ public class ProductionAllocationService {
             drafts.moveWorkNote(jobId,ProductionDraftStore.noteKey(row),"task:"+taskId+":"+employeeIds.get(0));
         }
         entityManager.flush(); entityManager.clear();
-        return getWorkDetails(jobId);
+        return returnRows?getWorkDetails(jobId):List.of();
     }
 
     private ProductionWorkDetailResponse linkedEditRow(UUID jobId,UUID recordId,UUID taskId) {
@@ -775,8 +823,15 @@ public class ProductionAllocationService {
     /** Create a batch atomically and persist the same identity on every generated process task. */
     @Transactional
     public List<ProductionWorkDetailResponse> bulkCreateTasks(UUID jobId,List<ProductionWorkChange> allocations) {
+        return bulkCreateTasks(jobId,allocations,null);
+    }
+    @Transactional
+    public List<ProductionWorkDetailResponse> bulkCreateTasks(UUID jobId,List<ProductionWorkChange> allocations,UUID operationId) {
         if(allocations==null||allocations.isEmpty()||allocations.size()>1000) throw new BadRequestException("Select 1 to 1000 records.");
         drafts.lockJob(jobId);
+        UUID actor=operationId==null?null:SecurityUtils.getCurrentUserId();
+        String digest=operationId==null?null:drafts.bulkRequestDigest(allocations);
+        if(operationId!=null&&drafts.bulkOperationRecorded(jobId,operationId,actor,"CREATE",digest))return getWorkDetails(jobId);
         var existing=liveWorkDetails(jobId).stream().collect(java.util.stream.Collectors.toMap(ProductionWorkDetailResponse::getAssignmentId,row->row));
         var selected=new HashSet<UUID>();
         var first=allocations.get(0);
@@ -790,20 +845,40 @@ public class ProductionAllocationService {
                 ||!Objects.equals(c.taskCreatorId(),first.taskCreatorId())||!Objects.equals(c.status(),first.status())||!Objects.equals(c.taskOptions(),first.taskOptions()))
                 throw new BadRequestException("All bulk records must use the same task details.");
         }
+        var job=jobs.findById(jobId).orElseThrow(()->new BadRequestException("Job not found."));
+        var names=drafts.pdfNames(jobId);
+        var sourceLinks=drafts.sourceLinks(jobId);
+        var sources=drafts.sourceFiles(jobId).stream().collect(java.util.stream.Collectors.toMap(ProductionSourceFile::id,x->x));
+        for(var c:allocations) {
+            validatePreparedScope(existing.get(c.assignmentId()),c,names.get(c.assignmentId()));
+            var opt=c.taskOptions();
+            if(opt.estimateHours()!=null&&(opt.estimateHours().signum()<0||opt.estimateHours().compareTo(new java.math.BigDecimal("9999.99"))>0))
+                throw new BadRequestException("Estimate hours must be between 0 and 9999.99.");
+            var link=sourceLinks.get(c.assignmentId());
+            requireTaskReady(job,c,link==null?null:sources.get(link.sourceFileId()));
+        }
+        persist(jobId,allocations,false,false);
+        var result=persist(jobId,allocations,true);
+        var published=result.stream().collect(java.util.stream.Collectors.toMap(ProductionWorkDetailResponse::getAssignmentId,r->r));
         UUID groupId=UUID.randomUUID();
         for(var c:allocations) {
-            var result=createTasksWithAllocation(jobId,c.assignmentId(),c);
-            var row=result.stream().filter(x->c.assignmentId().equals(x.getAssignmentId())||Objects.equals(c.clientKey(),x.getClientKey())&&c.clientKey()!=null).findFirst()
-                .orElseThrow(()->new BadRequestException("Created record could not be verified."));
-            if(!row.isTaskCreated()||row.getLinkedTasks()==null||row.getLinkedTasks().isEmpty()) throw new BadRequestException("Created tasks could not be verified.");
+            var row=published.get(c.assignmentId());
+            if(row==null||!row.isTaskCreated()||row.getLinkedTasks()==null||row.getLinkedTasks().isEmpty())
+                throw new BadRequestException("Created tasks could not be verified.");
             for(var linked:row.getLinkedTasks()) {
                 var task=tasks.findById(linked.id()).orElseThrow();
                 if(task.getBulkTaskGroupId()!=null) throw new BadRequestException("Task already belongs to a bulk group.");
                 task.setBulkTaskGroupId(groupId);tasks.save(task);
             }
-            entityManager.flush();entityManager.clear();
         }
+        entityManager.flush();entityManager.clear();
+        drafts.recordBulkOperation(jobId,operationId,actor,"CREATE",digest);
         return getWorkDetails(jobId);
+    }
+
+    @Transactional(readOnly=true)
+    public Map<String,String> bulkOperationStatus(UUID jobId,UUID operationId) {
+        return Map.of("status",drafts.bulkOperationCommitted(jobId,operationId,SecurityUtils.getCurrentUserId())?"COMPLETED":"UNKNOWN");
     }
 
     /** Allocate a previously prepared row and publish it in the same transaction. */
@@ -816,12 +891,7 @@ public class ProductionAllocationService {
         var row=liveWorkDetails(jobId).stream().filter(r->recordId.equals(r.getAssignmentId())).findFirst()
                 .orElseThrow(()->new BadRequestException("Work Details record no longer exists."));
         if(row.isTaskCreated()) return getWorkDetails(jobId); // retry must never overwrite an already-created task
-        if(!Objects.equals(row.getChapterArticleBatch(),change.chapterArticleBatch())
-                || !Objects.equals(row.getDraftStartPage(),change.startPage()) || !Objects.equals(row.getDraftEndPage(),change.endPage())
-                || !Objects.equals(row.getDraftStartPageLabel(),change.startPageLabel()) || !Objects.equals(row.getDraftEndPageLabel(),change.endPageLabel())
-                || !Objects.equals(Objects.toString(row.getIsbn(),""),Objects.toString(change.isbn(),""))
-                || !Objects.equals(normalizePdfName(drafts.pdfNames(jobId).get(recordId)),normalizePdfName(change.pdfName())))
-            throw new BadRequestException("Prepared file details changed. Reload Work Details before assigning tasks.");
+        validatePreparedScope(row,change,drafts.pdfNames(jobId).get(recordId));
         if(change.taskOptions()!=null) {
             var opt=change.taskOptions();
             if(opt.estimateHours()!=null && (opt.estimateHours().signum()<0||opt.estimateHours().compareTo(new java.math.BigDecimal("9999.99"))>0)) throw new BadRequestException("Estimate hours must be between 0 and 9999.99.");
@@ -833,6 +903,15 @@ public class ProductionAllocationService {
         return createTasks(jobId,recordId);
     }
 
+    private void validatePreparedScope(ProductionWorkDetailResponse row,ProductionWorkChange change,String savedName) {
+        if(!Objects.equals(row.getChapterArticleBatch(),change.chapterArticleBatch())
+                || !Objects.equals(row.getDraftStartPage(),change.startPage()) || !Objects.equals(row.getDraftEndPage(),change.endPage())
+                || !Objects.equals(row.getDraftStartPageLabel(),change.startPageLabel()) || !Objects.equals(row.getDraftEndPageLabel(),change.endPageLabel())
+                || !Objects.equals(Objects.toString(row.getIsbn(),""),Objects.toString(change.isbn(),""))
+                || !Objects.equals(normalizePdfName(savedName),normalizePdfName(change.pdfName())))
+            throw new BadRequestException("Prepared file details changed. Reload Work Details before assigning tasks.");
+    }
+
     @Transactional
     public List<ProductionWorkDetailResponse> createTasks(UUID jobId, UUID recordId) {
         drafts.lockJob(jobId);
@@ -840,7 +919,6 @@ public class ProductionAllocationService {
         var row=liveWorkDetails(jobId).stream().filter(r->recordId.equals(r.getAssignmentId())).findFirst()
                 .orElseThrow(()->new BadRequestException("Work Details record no longer exists."));
         var pending=drafts.pending(jobId,recordId);
-        if(row.getBulkTaskGroupId()!=null && pending!=null) throw new BadRequestException("Use Bulk Edit Task for this record.");
         if (row.isTaskCreated() && pending==null) return getWorkDetails(jobId); // idempotent retry
         if (row.isGroupConflict() || row.isMultiJob()) throw new BadRequestException("Review the existing tasks before sending this record.");
         ProductionWorkChange c;
@@ -885,6 +963,9 @@ public class ProductionAllocationService {
     }
 
     private List<ProductionWorkDetailResponse> persist(UUID jobId, List<ProductionWorkChange> changes, boolean publish) {
+        return persist(jobId,changes,publish,true);
+    }
+    private List<ProductionWorkDetailResponse> persist(UUID jobId, List<ProductionWorkChange> changes, boolean publish, boolean returnRows) {
         Job job = jobs.findById(jobId).orElseThrow(() -> new BadRequestException("Job not found."));
         if (changes == null || changes.isEmpty() || changes.size() > 1000)
             throw new BadRequestException("Select 1 to 1000 changes to save.");
@@ -915,10 +996,6 @@ public class ProductionAllocationService {
         job = jobs.findById(jobId).orElseThrow(() -> new BadRequestException("Job not found."));
         Map<UUID,ProductionWorkDetailResponse> current = new HashMap<>();
         liveWorkDetails(jobId).forEach(r->current.put(r.getAssignmentId(),r));
-        for(var c:changes) {
-            var base=current.get(c.assignmentId());
-            if(base!=null&&base.getBulkTaskGroupId()!=null&&!c.delete()) throw new BadRequestException("Use Bulk Edit Task for bulk-created records.");
-        }
         Map<UUID,String> correlation = new HashMap<>();
         var pdfNames = new HashMap<>(drafts.pdfNames(jobId));
         var sourceLinks=drafts.sourceLinks(jobId);
@@ -1043,6 +1120,7 @@ public class ProductionAllocationService {
         if (actor != null) activityLogService.log(actor, "UPDATE", "job", job.getId(), job.getJobIdCode(), null);
         entityManager.flush();
         entityManager.clear();
+        if(!returnRows)return List.of();
         List<ProductionWorkDetailResponse> result = getWorkDetails(jobId);
         result.forEach(r -> r.setClientKey(correlation.get(r.getAssignmentId())));
         return result;
@@ -1063,7 +1141,6 @@ public class ProductionAllocationService {
     void removeLocal(UUID jobId, ProductionWorkDetailResponse base) {
         if(base==null) throw new BadRequestException("Select a saved Work Details record.");
         if(base.isHandoverProtected()) throw new BadRequestException("A record with handover history cannot be removed from Work Details.");
-        if(base.getBulkTaskGroupId()!=null) throw new BadRequestException("Bulk-created tasks must remain linked to Work Details while they exist. Remove the linked tasks first if deletion is intended.");
         UUID id=base.getAssignmentId();
         drafts.deleteWorkNote(jobId,ProductionDraftStore.noteKey(base));
         drafts.clearPending(jobId,id);
@@ -1213,9 +1290,13 @@ public class ProductionAllocationService {
             if(oldPairs.put(ProductionGroupStore.pair(a.getUser().getId(),a.getTask().getProcess().getId()),id)!=null)throw new BadRequestException("Duplicate linked allocation. Review Tasks.");
         }
         if(existing!=null) {
-            var d=drafts.list(jobId).stream().filter(r->r.getAssignmentId().equals(existing.id())).findFirst().orElseThrow();
-            var members=jobService.getProductionWorkDetails(jobId).stream().filter(r->oldIds.contains(r.getAssignmentId())).toList();
-            if(ProductionGroupStore.conflict(d,existing,members))throw new BadRequestException("This split has changed in Tasks. Its combined allocation is protected; reload and review the linked tasks.");
+            if(oldIds.isEmpty()) {
+                if(existing.materialized()||existing.scopeConflict())throw new BadRequestException("This split has conflicting published allocation data. Reload and review the linked tasks.");
+            } else {
+                var d=drafts.list(jobId).stream().filter(r->r.getAssignmentId().equals(existing.id())).findFirst().orElseThrow();
+                var members=jobService.getProductionWorkDetails(jobId).stream().filter(r->oldIds.contains(r.getAssignmentId())).toList();
+                if(ProductionGroupStore.conflict(d,existing,members))throw new BadRequestException("This split has changed in Tasks. Its combined allocation is protected; reload and review the linked tasks.");
+            }
         }
         boolean protectedGroup=oldIds.stream().map(this::find).anyMatch(a->!"Pending".equalsIgnoreCase(a.getStatus()) || (a.getPagesCompleted()!=null&&a.getPagesCompleted()>0) || logs.existsByTaskIdAndUserId(a.getTask().getId(),a.getUser().getId()));
         if(protectedGroup&&(c.delete()||!c.statusOnly()||existing==null))throw new BadRequestException("Combined allocation has work history. Only status can be changed.");

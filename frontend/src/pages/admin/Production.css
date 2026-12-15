@@ -1842,8 +1842,8 @@
 .prod-work-duration-tooltip {
   position:fixed; z-index:20000; transform:translate(-50%,-100%); pointer-events:none;
   display:inline-flex; align-items:center; gap:6px; white-space:nowrap;
-  background:#fff; color:#111; border:1px solid #d1d5db; border-radius:5px;
-  padding:5px 9px; font-size:12px; font-weight:500; font-variant-numeric:tabular-nums;
+  background:#FF3B5C; color:#111827; border:1px solid #FF3B5C; border-radius:5px;
+  padding:7px 12px; font-size:18px; line-height:24px; font-weight:700; font-variant-numeric:tabular-nums;
   box-shadow:0 2px 8px rgba(0,0,0,.12);
 }
 .prod-work-duration-tooltip.below { transform:translate(-50%,0); }
@@ -1887,4 +1887,32 @@
   width: 58px;
   max-width: 100%;
   padding-inline: 2px;
+}
+
+/* Work Details: compact headings and icon-only individual save. */
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table > thead > tr > th.prod-work-stacked-heading {
+  text-align:center; vertical-align:middle; line-height:1.15;
+}
+.prod-work-table .btn-save-row.prod-work-save-icon-only {
+  width:36px; padding:2px; font-size:16px;
+}
+/* Shared live selection total for Bulk Task and Bulk Edit Task. */
+.prod-work-source-toolbar .prod-bulk-selected-pages {
+  display:inline-flex; align-items:center; gap:8px; padding:4px 9px;
+  border:1px solid #cbd5e1; border-radius:5px; background:#fff;
+  color:#334155; white-space:nowrap; font-size:11px; font-weight:600;
+}
+.prod-bulk-selected-pages strong {
+  color:#FF3B5C; font-size:16px; font-weight:700; font-variant-numeric:tabular-nums;
+}
+
+/* Compact Work Details Edit / Save / Delete columns only. */
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table > :is(thead,tbody) > tr > .prod-work-compact-action {
+  box-sizing:border-box; width:42px; min-width:42px; max-width:42px; padding:2px 1px; text-align:center; white-space:nowrap;
+}
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table > thead > tr > th.prod-work-compact-action {
+  font-size:10px; letter-spacing:0;
+}
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table td.prod-work-compact-action > :is(.tm-action-btn,.btn-save-row,.prod-work-icon) {
+  box-sizing:border-box; width:26px; min-width:0; max-width:26px; padding-inline:1px; margin-inline:0;
 }

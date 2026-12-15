@@ -25,6 +25,8 @@ import java.util.UUID;
 public class TaskController {
 
     private final TaskService taskService;
+    private final com.arrowdatatech.adt_production_report.job.service.ProductionAllocationService productionAllocationService;
+    private final com.arrowdatatech.adt_production_report.job.service.WorkDetailsAccess workDetailsAccess;
 
     // GET /tasks/search - Filtered search with pagination
     // Used by: Task Management admin page table
@@ -98,10 +100,17 @@ public class TaskController {
     @PreAuthorize("hasAnyRole('Admin','Manager','Team Leader') or hasAuthority('tasks.update')")
     public ResponseEntity<ApiResponse<TaskResponse>> updateTask(
             @PathVariable UUID id,
-            @RequestBody CreateTaskRequest request) {
-        TaskResponse updated = taskService.updateTask(id, request);
+            @RequestBody CreateTaskRequest request,
+            @RequestParam(defaultValue="false") boolean confirmSharedChanges) {
+        TaskResponse updated = productionAllocationService.updateFromTaskManagement(id,request,confirmSharedChanges,workDetailsAccess.canManage());
         return ResponseEntity.ok(
                 ApiResponse.success("Task updated", updated));
+    }
+
+    @GetMapping("/{id}/edit-context")
+    @PreAuthorize("hasAnyRole('Admin','Manager','Team Leader') or hasAuthority('tasks.update')")
+    public ResponseEntity<ApiResponse<com.arrowdatatech.adt_production_report.job.service.ProductionAllocationService.TaskEditContext>> editContext(@PathVariable UUID id) {
+        return ResponseEntity.ok(ApiResponse.success("Task edit context",productionAllocationService.taskEditContext(id,workDetailsAccess.canManage())));
     }
 
     // PATCH /tasks/{id}/status - Status update only

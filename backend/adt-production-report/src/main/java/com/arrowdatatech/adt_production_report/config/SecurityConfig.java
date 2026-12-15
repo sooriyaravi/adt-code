@@ -72,7 +72,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/activity-logs/**").hasAnyAuthority("ROLE_Admin", "ROLE_Manager", "ROLE_Team Leader", "activity_logs.view")
                 .requestMatchers("/api/tasks/my-tasks", "/api/tasks/server-path/**").authenticated()
                 // Scoped controller guards enforce current Production / Work Details grants.
-                .requestMatchers(HttpMethod.GET, "/api/jobs/production/search").authenticated()
+                .requestMatchers(HttpMethod.GET, "/api/jobs/production/search", "/api/jobs/reference-types").authenticated()
                 .requestMatchers("/api/jobs/production/work-details/**", "/api/jobs/*/production/work-details", "/api/jobs/*/production/work-details/**").authenticated()
                 .requestMatchers("/api/tasks/**", "/api/jobs/**", "/api/reports/**").hasAnyAuthority("ROLE_Admin", "ROLE_Manager", "ROLE_Team Leader", "tasks.create", "tasks.update", "tasks.delete", "jobs.create", "jobs.update", "jobs.delete", "reports.view", "developer_reports.view")
                 .requestMatchers("/api/chat/admin/**").hasAnyAuthority("ROLE_Admin", "chat_monitor.view", "chat_monitor.delete")

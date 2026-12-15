@@ -74,15 +74,28 @@ public class JobController {
         @PostMapping("/{id}/production/work-details/bulk-create-task")
         @PreAuthorize("@workDetailsAccess.canManage()")
         public ResponseEntity<ApiResponse<List<ProductionWorkDetailResponse>>> bulkCreateProductionTasks(
-                        @PathVariable UUID id, @RequestBody List<ProductionWorkChange> allocations) {
-                return ResponseEntity.ok(ApiResponse.success("Bulk tasks created",productionAllocationService.bulkCreateTasks(id,allocations)));
+                        @PathVariable UUID id, @RequestBody List<ProductionWorkChange> allocations,@RequestParam(required=false) UUID operationId) {
+                return ResponseEntity.ok(ApiResponse.success("Bulk tasks created",productionAllocationService.bulkCreateTasks(id,allocations,operationId)));
+        }
+
+        @PostMapping("/{id}/production/work-details/bulk-edit-context")
+        @PreAuthorize("@workDetailsAccess.canManage() and (hasAnyRole('Admin','Manager','Team Leader') or hasAuthority('tasks.update'))")
+        public ResponseEntity<ApiResponse<List<com.arrowdatatech.adt_production_report.task.dto.TaskResponse>>> bulkEditContext(
+                        @PathVariable UUID id,@RequestBody List<ProductionBulkTaskEdit.RecordSelection> records) {
+                return ResponseEntity.ok(ApiResponse.success("Task edit context",productionAllocationService.bulkEditContext(id,records)));
         }
 
         @PutMapping("/{id}/production/work-details/bulk-task-edit")
         @PreAuthorize("@workDetailsAccess.canManage() and (hasAnyRole('Admin','Manager','Team Leader') or hasAuthority('tasks.update'))")
         public ResponseEntity<ApiResponse<List<ProductionWorkDetailResponse>>> bulkEditProductionTasks(
-                        @PathVariable UUID id, @RequestBody ProductionBulkTaskEdit edit) {
-                return ResponseEntity.ok(ApiResponse.success("Linked tasks updated",productionAllocationService.bulkEditLinkedTasks(id,edit)));
+                        @PathVariable UUID id, @RequestBody ProductionBulkTaskEdit edit,@RequestParam(required=false) UUID operationId) {
+                return ResponseEntity.ok(ApiResponse.success("Linked tasks updated",productionAllocationService.bulkEditLinkedTasks(id,edit,operationId)));
+        }
+
+        @GetMapping("/{id}/production/work-details/bulk-operations/{operationId}")
+        @PreAuthorize("@workDetailsAccess.canManage()")
+        public ResponseEntity<ApiResponse<java.util.Map<String,String>>> bulkOperationStatus(@PathVariable UUID id,@PathVariable UUID operationId) {
+                return ResponseEntity.ok(ApiResponse.success("Bulk operation status",productionAllocationService.bulkOperationStatus(id,operationId)));
         }
 
         @PutMapping("/{id}/production/work-details/{recordId}/tasks/{taskId}")

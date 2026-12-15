@@ -1640,3 +1640,19 @@
     grid-row: 3;
   }
 }
+
+/* Shared Ref Type catalog: management is displayed only inside Add Job. */
+.bj-ref-type-row { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
+.bj-ref-type-row > select, .bj-ref-type-row > input { flex: 1; min-width: 0; width: 0; }
+.bj-ref-type-add { flex: 0 0 40px; border: 1px solid #e2e8f0; border-radius: 6px; background: #fff; color: #2d3748; font-size: 1.35rem; font-weight: 700; cursor: pointer; }
+.bj-ref-type-add:hover { border-color: #7c3aed; color: #7c3aed; }
+.bj-ref-type-panel { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; font-size: .8rem; }
+.bj-ref-type-list { max-height: 165px; overflow-y: auto; }
+.bj-ref-type-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 0; border-bottom: 1px solid #edf2f7; }
+.bj-ref-type-item > span { overflow-wrap: anywhere; min-width: 0; }
+.bj-ref-type-remove { border: 0; background: transparent; color: #dc2626; font-size: 1.2rem; cursor: pointer; flex: 0 0 24px; }
+.bj-ref-type-panel input { padding: 8px; font-size: .8rem; }
+.bj-ref-type-submit { padding: 7px 10px; white-space: nowrap; }
+.bj-ref-type-panel button:disabled, .bj-ref-type-add:disabled { cursor: not-allowed; opacity: .5; }
+.bj-ref-type-error { color: #b91c1c; font-size: .76rem; overflow-wrap: anywhere; }
+.bj-ref-type-error button { border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer; }

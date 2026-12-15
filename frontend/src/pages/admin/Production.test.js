@@ -1044,7 +1044,8 @@ test('classified imported and ordinary sections reuse the existing active split 
   expect(bulkLinkedTaskRowIssue({...row,taskUpdateProtected:true})).toBe('');
   for(const field of ['pendingTaskChanges','groupConflict','handoverProtected','multiJob','sharedAssignment']) expect(bulkLinkedTaskRowIssue({...row,[field]:true})).not.toBe('');
   expect(bulkLinkedTaskRowIssue({...row,taskCreated:false})).not.toBe('');
-  expect(bulkLinkedTaskRowIssue({...row,bulkTaskGroupId:null})).not.toBe('');
+  expect(bulkLinkedTaskRowIssue({...row,bulkTaskGroupId:null})).toBe('');
+  expect(bulkLinkedTaskRowIssue({...row,bulkTaskGroupId:'another-group'})).toBe('');
 });
 test('duration hover uses padded hours minutes seconds, without wrapping at 24 hours',()=>{
   expect(workDurationDisplay(9348)).toBe('02:35:48');

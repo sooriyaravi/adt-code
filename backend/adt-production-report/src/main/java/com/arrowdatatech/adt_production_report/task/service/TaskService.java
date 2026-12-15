@@ -47,6 +47,7 @@ public class TaskService {
     private final JobRepository jobRepository;
     private final UserRepository userRepository;
     private final ActivityLogService activityLogService;
+    private final com.arrowdatatech.adt_production_report.workwise.repository.TimeLogRepository timeLogs;
     private final com.arrowdatatech.adt_production_report.notification.service.TaskAssignmentNotificationService assignmentNotifications;
 
     /** Called only when an employee receives a genuinely new allocation. */
@@ -246,7 +247,7 @@ public class TaskService {
         return updateTask(id, request, preserveAssignmentIds, null);
     }
 
-    /** Only the validated production bulk workflow may pass a group identity. */
+    /** Bulk identity is historical metadata, never an editing restriction. */
     @Transactional
     public TaskResponse updateTask(UUID id, CreateTaskRequest request, boolean preserveAssignmentIds, UUID bulkGroupId) {
 
@@ -255,8 +256,6 @@ public class TaskService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Task", "id", id));
 
-        if (!java.util.Objects.equals(task.getBulkTaskGroupId(), bulkGroupId))
-            throw new BadRequestException("Bulk-created tasks must be edited through Bulk Edit Task in Work Details.");
 
         if(taskEmployeeRepository.existsByTaskIdAndTransferredTrue(id)) throw new BadRequestException("This task has handover history. Ordinary edits are protected; use Reassign Task.");
 
@@ -264,7 +263,10 @@ public class TaskService {
         List<TaskEmployeeAssignment> previous = taskEmployeeRepository.findByTaskId(id);
         java.util.Set<UUID> previousEmployeeIds = previous.stream().filter(a -> a.getUser() != null)
                 .map(a -> a.getUser().getId()).collect(Collectors.toSet());
-        boolean hasTrackedHistory = previous.stream().anyMatch(a -> a.getCompletedPageRange() != null || a.getCompletedDate() != null);
+        if(request.getEmployeeAssignments()!=null&&(request.getEmployeeAssignments().isEmpty()||request.getEmployeeAssignments().stream().anyMatch(e->e==null||e.getUserId()==null)||request.getEmployeeAssignments().stream().map(CreateTaskRequest.EmployeeAssignment::getUserId).distinct().count()!=request.getEmployeeAssignments().size()))
+            throw new BadRequestException("Select distinct valid employees.");
+        if(request.getProcessIds()!=null&&request.getProcessIds().size()>1)throw new BadRequestException("An existing task has one process. Use Bulk Edit to change a record's process set.");
+        boolean hasTrackedHistory = previous.stream().anyMatch(a -> hasWorkHistory(id,a));
         if (hasTrackedHistory) {
             boolean processChanged = request.getProcessIds() != null && !request.getProcessIds().isEmpty()
                     && !java.util.Objects.equals(request.getProcessIds().get(0), task.getProcess().getId());
@@ -272,17 +274,17 @@ public class TaskService {
             boolean jobsChanged = request.getJobAssignments() != null && !request.getJobAssignments().stream()
                     .map(CreateTaskRequest.JobAssignment::getJobId).collect(Collectors.toSet()).equals(taskJobRepository.findByTaskId(id).stream()
                             .filter(j -> j.getJob() != null).map(j -> j.getJob().getId()).collect(Collectors.toSet()));
-            boolean employeesChanged = request.getEmployeeAssignments() != null && previous.stream()
-                    .filter(a -> a.getCompletedPageRange() != null || a.getCompletedDate() != null)
+            boolean employeesChanged = request.getEmployeeAssignments() != null && (request.getEmployeeAssignments().size()!=previous.size() || previous.stream()
                     .anyMatch(a -> request.getEmployeeAssignments().stream().noneMatch(e -> a.getUser() != null
                             && java.util.Objects.equals(e.getUserId(), a.getUser().getId())
-                            && java.util.Objects.equals(e.getAssignedPages(), a.getAssignedPages())));
-            if (processChanged || projectChanged || jobsChanged || employeesChanged
+                            && java.util.Objects.equals(e.getAssignedPages(), a.getAssignedPages()))));
+            boolean statusChanged = request.getStatus()!=null && !java.util.Objects.equals(request.getStatus(),task.getStatus());
+            if (statusChanged || processChanged || projectChanged || jobsChanged || employeesChanged
                     || !java.util.Objects.equals(emptyToNull(request.getAssignedPagesStr()), emptyToNull(task.getAssignedPagesStr()))
                     || !java.util.Objects.equals(request.getAssignedPages(), task.getAssignedPages())
                     || !java.util.Objects.equals(request.getTotalPages(), task.getTotalPages())
                     || !java.util.Objects.equals(emptyToNull(request.getChapterArticleBatch()), emptyToNull(task.getChapterArticleBatch()))) {
-                throw new BadRequestException("This task contains recorded completion history. Add a new allocation instead of changing its recorded work.");
+                throw new BadRequestException("This task contains recorded work. Use Reassign Task to transfer unfinished work without changing its history.");
             }
         }
 
@@ -347,41 +349,26 @@ public class TaskService {
         }
 
         if (request.getEmployeeAssignments() != null) {
-            boolean preserveDetails = preserveAssignmentIds || taskEmployeeRepository.hasProductionGroupMembers(id)
-                    || previous.stream().anyMatch(a -> a.getCompletedPageRange() != null
-                    || a.getCompletedDate() != null || a.getProductionRemarks() != null
-                    || a.getProductionIsbn() != null || a.getProductionPdfName() != null);
-            if (!preserveDetails) taskEmployeeRepository.deleteByTaskId(id);
-            else {
-                previous.stream().filter(a -> a.getUser() == null || request.getEmployeeAssignments().stream()
-                        .noneMatch(e -> java.util.Objects.equals(e.getUserId(), a.getUser().getId())))
-                        .forEach(a -> {
-                            task.getEmployeeAssignments().remove(a);
-                            taskEmployeeRepository.delete(a);
-                        });
-                taskEmployeeRepository.flush();
-            }
+            for(UUID oldUser:previousEmployeeIds) if(request.getEmployeeAssignments().stream().noneMatch(e->oldUser.equals(e.getUserId()))) assignmentNotifications.withdraw(oldUser,id);
+            // Retain assignment IDs for employees kept in the update, regardless of creation mode.
+            previous.stream().filter(a -> a.getUser() == null || request.getEmployeeAssignments().stream()
+                    .noneMatch(e -> java.util.Objects.equals(e.getUserId(), a.getUser().getId())))
+                    .forEach(a -> { task.getEmployeeAssignments().remove(a); taskEmployeeRepository.delete(a); });
+            taskEmployeeRepository.flush();
             for (CreateTaskRequest.EmployeeAssignment ea : request.getEmployeeAssignments()) {
-                if (preserveDetails) {
-                    TaskEmployeeAssignment existing = previous.stream().filter(a -> a.getUser() != null
-                            && java.util.Objects.equals(a.getUser().getId(), ea.getUserId())).findFirst().orElse(null);
-                    if (existing != null) {
-                        existing.setAssignedPages(ea.getAssignedPages());
-                        taskEmployeeRepository.save(existing);
-                        continue;
-                    }
+                TaskEmployeeAssignment existing = previous.stream().filter(a -> a.getUser() != null
+                        && java.util.Objects.equals(a.getUser().getId(), ea.getUserId())).findFirst().orElse(null);
+                if (existing != null) {
+                    existing.setAssignedPages(ea.getAssignedPages());
+                    taskEmployeeRepository.save(existing);
+                    continue;
                 }
                 User user = userRepository
                         .findByIdWithProfile(ea.getUserId())
                         .orElseThrow(() -> new ResourceNotFoundException(
                                 "User", "id", ea.getUserId()));
-                TaskEmployeeAssignment tea = TaskEmployeeAssignment.builder()
-                        .task(task)
-                        .user(user)
-                        .assignedPages(ea.getAssignedPages())
-                        .status("Pending")
-                        .updatedAt(OffsetDateTime.now())
-                        .build();
+                if(!Boolean.TRUE.equals(user.getIsActive()))throw new BadRequestException("Select active employees.");
+                TaskEmployeeAssignment tea = newPendingAssignment(task,user,ea.getAssignedPages());
                 taskEmployeeRepository.save(tea);
                 if (!previousEmployeeIds.contains(user.getId())) notifyNewAssignment(tea, notificationJobCodes(task));
             }
@@ -389,6 +376,12 @@ public class TaskService {
 
         logAction("UPDATE", task);
         return toResponse(taskRepository.findById(id).orElseThrow());
+    }
+
+    private boolean hasWorkHistory(UUID taskId,TaskEmployeeAssignment assignment) {
+        return assignment.getCompletedPageRange()!=null || assignment.getCompletedDate()!=null || assignment.isTransferred()
+            || (assignment.getPagesCompleted()!=null && assignment.getPagesCompleted()>0)
+            || (assignment.getUser()!=null && timeLogs.existsByTaskIdAndUserId(taskId,assignment.getUser().getId()));
     }
 
     // ─────────────────────────────────────────────
