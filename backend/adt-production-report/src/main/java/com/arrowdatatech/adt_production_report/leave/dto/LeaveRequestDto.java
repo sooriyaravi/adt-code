@@ -22,6 +22,7 @@ public class LeaveRequestDto {
     private String     reason;
     private String     status;
     private String     adminNote;
+    private String     recordSource;
     private OffsetDateTime appliedAt;
     private OffsetDateTime reviewedAt;
 }

@@ -629,8 +629,21 @@ public class WorkwiseService {
                                         userId, workingSeconds, pagesThisSession,
                                         totalPagesNow, timeLogStatus);
 
+                        StopTaskResponse.ValidationTarget validationTarget = null;
+                        if ("FINISH".equals(timeLogStatus) && tea != null && !tea.isTransferred()
+                                        && timeLog.getTask() != null && timeLog.getJob() != null
+                                        && timeLog.getProcess() != null && timeLog.getProcess().getName() != null
+                                        && timeLog.getProcess().getName().toLowerCase(java.util.Locale.ROOT).contains("valid")) {
+                                // The timer stores the first linked job; avoid guessing any other file/job.
+                                var linkedJobs = taskJobRepository.findByTaskId(timeLog.getTask().getId());
+                                if (linkedJobs.stream().anyMatch(link -> link.getJob() != null && link.getJob().getId().equals(timeLog.getJob().getId()))) {
+                                        validationTarget = new StopTaskResponse.ValidationTarget(timeLog.getJob().getId(),
+                                                timeLog.getJob().getJobIdCode(), timeLog.getTask().getId(), tea.getId());
+                                }
+                        }
                         return StopTaskResponse.builder()
                                         .timeLog(toTimeLogResponse(timeLog))
+                                        .validationTarget(validationTarget)
                                         .taskCompleted(taskFullyCompleted)
                                         .nextTask(nextTask)
                                         .message(buildStopMessage(timeLogStatus,

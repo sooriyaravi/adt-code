@@ -10,5 +10,6 @@ import java.util.UUID;
 @Repository
 public interface LeaveTypeRepository extends JpaRepository<LeaveType, UUID> {
     List<LeaveType> findByIsActiveTrueOrderByNameAsc();
+    java.util.Optional<LeaveType> findByCode(String code);
     boolean existsByCodeAndIsActiveTrue(String code);
 }

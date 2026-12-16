@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import './BooksJobs.css';
 import { apiCall, getCurrentUser } from '../../utils/api';
 import MultiSelectDropdown from '../../components/MultiSelectDropdown';
-import { referenceTypeOptions, useJobReferenceTypes } from '../../utils/jobReferenceTypes';
+import { referenceTypeOptions, referenceTypeStyle, useJobReferenceTypes } from '../../utils/jobReferenceTypes';
 
 
 // ── Constants ─────────────────────────────────────────────────────
@@ -181,19 +181,22 @@ const Modal = ({ onClose, children, wide, xl }) => (
 const RefTypeField = ({ value, onChange, catalog, manage }) => {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
+  const [color, setColor] = useState('#0f766e');
+  const [editing, setEditing] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const { types, loading, error: loadError, refresh, update } = catalog;
+  const { types, colors, loading, error: loadError, refresh, update } = catalog;
   const code = name.trim().toUpperCase();
-  const duplicate = types.includes(code);
+  const duplicate = types.includes(code) && code !== editing;
+  const reset = () => { setName(''); setColor('#0f766e'); setEditing(null); setError(''); };
   const mutate = async (target, remove = false) => {
     if (busy) return;
     if (remove && !window.confirm(`Remove ${target} from the Ref Type list? Existing jobs will not change.`)) return;
     setBusy(true); setError('');
     try {
-      await update(target, remove);
-      if (remove) { if (value === target) onChange(''); }
-      else { onChange(target); setName(''); }
+      await update(target, remove, color, !!editing && !remove);
+      if (remove) { if (value === target) onChange(''); if (editing === target) reset(); }
+      else { if (!editing) onChange(target); reset(); }
     } catch (e) { setError(e.message); await refresh(); }
     finally { setBusy(false); }
   };
@@ -201,25 +204,34 @@ const RefTypeField = ({ value, onChange, catalog, manage }) => {
     <div className="bj-form-group">
       <label>Reference Type</label>
       <div className="bj-ref-type-row">
-        <select value={value || ''} onChange={e => onChange(e.target.value)} disabled={busy || !!loadError || loading}>
+        <select value={value || ''} style={referenceTypeStyle(colors, value)} onChange={e => onChange(e.target.value)} disabled={busy || !!loadError || loading}>
           <option value="">Select...</option>
           {referenceTypeOptions(types, value, true).map(r => <option key={r} value={r}>{r}</option>)}
         </select>
-        {manage && <button type="button" className="bj-ref-type-add" title="Manage Ref Type" aria-label="Manage Ref Type" aria-expanded={open} disabled={busy} onClick={() => { setOpen(!open); setError(''); }}>+</button>}
+        {manage && <button type="button" className="bj-ref-type-add" title="Manage Ref Type" aria-label="Manage Ref Type" aria-expanded={open} disabled={busy} onClick={() => { setOpen(!open); reset(); }}>+</button>}
       </div>
       {loadError && <div className="bj-ref-type-error">Could not load Ref Types. <button type="button" onClick={refresh}>Retry</button></div>}
       {manage && open && <div className="bj-ref-type-panel">
         <strong>Manage Ref Type</strong>
         <div className="bj-ref-type-list">
-          {types.map(type => <div className="bj-ref-type-item" key={type}>
-            <span>{type}</span>
-            <button type="button" className="bj-ref-type-remove" disabled={busy || loading || !!loadError} title={`Remove ${type}`} aria-label={`Remove ${type}`} onClick={() => mutate(type, true)}>×</button>
-          </div>)}
-          {!types.length && !loading && !loadError && <small>No Ref Types yet.</small>}
+          <table className="bj-ref-type-manage-table"><thead><tr>{['S.No', 'Ref Type', 'Colour', 'Edit', 'Delete'].map(h => <th key={h}>{h}</th>)}</tr></thead><tbody>
+            {types.map((type, i) => <tr key={type}>
+              <td>{i + 1}</td><td><span className="ref-tag" style={referenceTypeStyle(colors, type)}>{type}</span></td>
+              <td><span className="bj-ref-type-swatch" style={{backgroundColor: colors[type] || '#f1f5f9'}} title={colors[type] || 'No colour set'} /> <span className="bj-ref-type-hex">{colors[type] || '—'}</span></td>
+              <td><button type="button" className="bj-ref-type-icon" disabled={busy || loading || !!loadError} title={`Edit colour for ${type}`} aria-label={`Edit colour for ${type}`} onClick={() => { setEditing(type); setName(type); setColor(colors[type] || '#0f766e'); setError(''); }}>✏️</button></td>
+              <td><button type="button" className="bj-ref-type-icon" disabled={busy || loading || !!loadError} title={`Remove ${type}`} aria-label={`Remove ${type}`} onClick={() => mutate(type, true)}>🗑️</button></td>
+            </tr>)}
+            {!types.length && !loading && !loadError && <tr><td colSpan={5}>No Ref Types yet.</td></tr>}
+          </tbody></table>
         </div>
-        <div className="bj-ref-type-row">
-          <input aria-label="New Ref Type" value={name} maxLength={50} placeholder="New Ref Type" onChange={e => { setName(e.target.value.toUpperCase()); setError(''); }} disabled={busy} />
-          <button type="button" className="bj-btn-primary bj-ref-type-submit" disabled={busy || loading || !!loadError || !code || code === '-' || code.length > 50 || duplicate} onClick={() => mutate(code)}>Add</button>
+        <strong>{editing ? 'Edit Ref Type Colour' : 'Add New Ref Type'}</strong>
+        <div className="bj-ref-type-form">
+          <div><label>Ref Type</label><input aria-label="Ref Type name" value={name} maxLength={50} placeholder="New Ref Type" onChange={e => { setName(e.target.value.toUpperCase()); setError(''); }} disabled={busy || !!editing} /></div>
+          <div><label>Colour</label><input className="bj-ref-type-color-picker" aria-label="Ref Type colour" type="color" value={color} onChange={e => setColor(e.target.value)} disabled={busy} /></div>
+        </div>
+        <div className="bj-ref-type-actions">
+          {editing && <button type="button" className="bj-btn-cancel" disabled={busy} onClick={reset}>Cancel</button>}
+          <button type="button" className="bj-btn-primary bj-ref-type-submit" disabled={busy || loading || !!loadError || !code || code === '-' || code.length > 50 || duplicate} onClick={() => mutate(code)}>{editing ? 'Save' : '+ Add Ref Type'}</button>
         </div>
         {duplicate && <small className="bj-ref-type-error">Ref Type already exists.</small>}
         {error && <small role="alert" className="bj-ref-type-error">{error}</small>}
@@ -804,6 +816,7 @@ const BulkEditModal = ({ selectedIds, selectedCount, onClose, onDone, refCatalog
                     disabled={!enabled || (f.key === 'refType' && (refCatalog.loading || !!refCatalog.error))}
                     onChange={e => setValue(f.key, e.target.value)}
                     className={f.key === 'complexity' ? getComplexityClass(value) : ''}
+                    style={f.key === 'refType' ? referenceTypeStyle(refCatalog.colors, value) : undefined}
                   >
                     <option value="">-- Select --</option>
                     {(f.key === 'refType' ? referenceTypeOptions(refCatalog.types, value, true) : f.options).map(o => (
@@ -2088,7 +2101,7 @@ const BooksJobs = () => {
                     <th>Page</th>
                     <th>PDF Type</th>
                     <th>Complexity</th>
-                    <th>Ref Type</th>
+                    <th className="bj-ref-type-heading">Ref Type</th>
                     <th>Status</th>
                     <th>File Status</th>
                     <th>Upload Date</th>
@@ -2157,7 +2170,7 @@ const BooksJobs = () => {
                       <td><ComplexityBadge value={job.complexity} /></td>
                       <td className="td-ref">
                         {job.refType
-                          ? <span className="ref-tag">{job.refType}</span>
+                          ? <span className="ref-tag" style={referenceTypeStyle(refCatalog.colors, job.refType)}>{job.refType}</span>
                           : <span className="cell-dash">-</span>}
                       </td>
                       <td>

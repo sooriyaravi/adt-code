@@ -53,6 +53,9 @@ public class LeaveRequest {
     @Builder.Default
     private String status = "Pending";
 
+    @Column(name = "record_source", length = 10)
+    private String recordSource;
+
     @Column(name = "admin_note", columnDefinition = "TEXT")
     private String adminNote;
 

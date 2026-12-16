@@ -65,6 +65,9 @@ public class ProjectTargetDetailResponse {
     // Incomplete Jobs (Total for project regardless of date)
     private Integer actualIncompleteBooks;
     private Integer actualIncompletePages;
+    // Current open-job workload, separate from uploaded target achievement.
+    private Integer workCompletedPages;
+    private Integer workRemainingPages;
 
     // Worked Employees (kept for compatibility, not rendered in UI)
     private List<WorkedEmployeeResponse> workedEmployees;
@@ -94,6 +97,8 @@ public class ProjectTargetDetailResponse {
         private String batch;
         private String titleName;
         private Integer pageCount;
+        private Integer workCompletedPages;
+        private Integer workRemainingPages;
         private String complexity;
         private String status;
         private String fileStatus;

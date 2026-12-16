@@ -18,6 +18,8 @@ public class UpdateProductionRequest {
     @JsonProperty("qcStatus")
     private String qcStatus;
 
+    private Boolean uploadConfirmed;
+
     @JsonProperty("endDate")
     private LocalDate endDate;
 

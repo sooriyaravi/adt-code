@@ -2,7 +2,8 @@ import React, {
   useState, useEffect, useCallback, useRef
 } from 'react';
 import './EmpWorkwise.css';
-import { apiCall } from '../../utils/api';
+import { apiCall, getCurrentUser, getRolePrefix } from '../../utils/api';
+import { useNavigate } from 'react-router-dom';
 import { workwiseTaskLabel } from '../../utils/workwiseTaskLabel';
 
 // ── Constants ─────────────────────────────────────────────────────
@@ -76,6 +77,7 @@ const ReadOnly = ({ label, icon, value, placeholder = '—' }) => (
 
 // ═════════════════════════════════════════════════════════════════
 export default function EmpWorkwise() {
+  const navigate = useNavigate();
 
   // ── Timer state ──────────────────────────────────────────────
   const [status, setStatus] = useState('stopped');
@@ -552,6 +554,15 @@ export default function EmpWorkwise() {
       setAutoProject(''); setAutoProcess(''); setAutoJob('');
       setAutoProjectId(null); setAutoProcessId(null); setAutoJobId(null);
 
+      // Navigate only after a successful Valid completion with an authoritative target.
+      const target = result.validationTarget;
+      const user = getCurrentUser();
+      if (target?.jobId && target.jobCode && target.taskId && target.assignmentId &&
+          (user?.roles?.includes('Admin') || user?.permissions?.includes('production.view'))) {
+        const query = new URLSearchParams({validationJob:target.jobId,jobCode:target.jobCode,task:target.taskId,assignment:target.assignmentId});
+        navigate(`/workwise/${getRolePrefix(user.roles)}/production?${query}`);
+        return;
+      }
       // Refresh data — both employee log and task list update
       await Promise.all([loadLogs(0), loadTasks()]);
 

@@ -47,6 +47,9 @@ public class ProjectTargetResponse {
     // Incomplete Jobs (Total for project regardless of date)
     private Integer actualIncompleteBooks;
     private Integer actualIncompletePages;
+    // Current open-job workload, separate from uploaded target achievement.
+    private Integer workCompletedPages;
+    private Integer workRemainingPages;
 
     // Billing Cycle dates
     private java.time.LocalDate billingCycleStartDate;

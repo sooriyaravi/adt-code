@@ -59,7 +59,7 @@ const EmpLeave = () => {
         apiCall("/leave/my-requests"),
         apiCall(`/leave/my-balance?year=${new Date().getFullYear()}`),
       ]);
-      setLeaveTypes(types || []);
+      setLeaveTypes((types || []).filter(t => t.code !== "UL"));
       setApprovers((users || []).map(u => ({
         id: u.id, fullName: u.fullName || u.email
       })));
@@ -255,14 +255,14 @@ const EmpLeave = () => {
                       </tr>
                     ) : requests.map(r => (
                       <tr key={r.id}>
-                        <td>{r.leaveTypeName}</td>
+                        <td className={r.leaveTypeCode === "UL" ? "el-uninformed-type" : undefined}>{r.leaveTypeName}</td>
                         <td>{fmtDate(r.startDate)}</td>
                         <td>{fmtDate(r.endDate)}</td>
                         <td>{r.days?.toString()}</td>
                         <td>{r.reason || "-"}</td>
                         <td>
-                          <span className={`el-badge ${statusClass(r.status)}`}>
-                            {r.status}
+                          <span className={`el-badge ${r.leaveTypeCode === "UL" ? "el-badge--rejected" : statusClass(r.status)}`}>
+                            {r.leaveTypeCode === "UL" ? (r.recordSource === "MIXED" ? "Auto / Manual" : r.recordSource === "MANUAL" ? "Manual Recorded" : "Auto Recorded") : r.status}
                           </span>
                         </td>
                         <td>{fmtDate(r.appliedAt)}</td>

@@ -58,6 +58,10 @@ public class ProductionWorkDetailResponse {
     private String assignedPagesStr;
     private Integer assignedPages;
     private Integer pagesCompleted;
+    @lombok.Setter private Integer remainingPages;
+    @lombok.Setter private String progressColor;
+    @lombok.Setter private String liveStatus;
+    @lombok.Setter private boolean validationRequired;
     @lombok.Setter private String status;
     private LocalDate assignedDate;
     @lombok.Setter private OffsetDateTime assignedAt;

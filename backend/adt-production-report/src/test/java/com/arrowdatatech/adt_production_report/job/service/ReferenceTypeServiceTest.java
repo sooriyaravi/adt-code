@@ -13,6 +13,18 @@ class ReferenceTypeServiceTest {
             assertThrows(BadRequestException.class, () -> ReferenceTypeService.normalize(invalid));
         }
     }
+    @Test void validatesColour() {
+        assertEquals("#ABCDEF", ReferenceTypeService.normalizeColor("#abcdef"));
+        for (String invalid : new String[]{null, "", "red", "#123", "#abcdef00", "#xxxxxx"}) {
+            assertThrows(BadRequestException.class, () -> ReferenceTypeService.normalizeColor(invalid));
+        }
+    }
+    @Test void updatingColourDoesNotModifyJobs() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.update(anyString(), eq("#123456"), eq("CH-REF"))).thenReturn(1);
+        new ReferenceTypeService(jdbc).updateColor("ch-ref", "#123456");
+        verify(jdbc).update(eq("UPDATE job_reference_types SET color = ? WHERE code = ? AND active"), eq("#123456"), eq("CH-REF"));
+    }
     @Test void duplicateActiveTypeRejected() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         when(jdbc.update(anyString(), eq("CUSTOM"))).thenReturn(0);

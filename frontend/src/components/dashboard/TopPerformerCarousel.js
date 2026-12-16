@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { API_BASE } from '../../utils/api';
 import './TopPerformerCarousel.css';
@@ -15,8 +15,7 @@ const resolveMediaUrl = (url, fallback = '') => {
 };
 
 const TopPerformerCarousel = ({ settings, performers = [], onPhotoClick }) => {
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [photoError, setPhotoError] = useState(false);
+  const [navigation, setNavigation] = useState({ index: 0, previous: null, direction: 1 });
 
   const slides = useMemo(() => {
     if (Array.isArray(settings?.entries) && settings.entries.length > 0) {
@@ -67,36 +66,83 @@ const TopPerformerCarousel = ({ settings, performers = [], onPhotoClick }) => {
 
   const totalSlides = slides.length;
   const hasMultiple = totalSlides > 1;
-  const activeSlide = slides[activeIndex] || slides[0];
+  const activeIndex = navigation.index < totalSlides ? navigation.index : 0;
+  const activeSlide = slides[activeIndex];
+  const outgoingSlide = navigation.previous === null ? null : slides[navigation.previous];
+  const transitioning = Boolean(outgoingSlide && navigation.previous !== activeIndex);
+
+  // Reset a transition safely when Settings adds or removes performer cards.
+  useEffect(() => {
+    setNavigation(current => ({ ...current, index: current.index < totalSlides ? current.index : 0, previous: null }));
+  }, [totalSlides]);
+
+  const move = useCallback(step => {
+    if (totalSlides < 2) return;
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    setNavigation(current => {
+      if (current.previous !== null) return current;
+      const index = current.index < totalSlides ? current.index : 0;
+      return {
+        index: (index + step + totalSlides) % totalSlides,
+        previous: reducedMotion ? null : index,
+        direction: step < 0 ? -1 : 1,
+      };
+    });
+  }, [totalSlides]);
+
+  const finishTransition = useCallback(() => {
+    setNavigation(current => current.previous === null ? current : { ...current, previous: null });
+  }, []);
 
   useEffect(() => {
-    if (activeIndex >= totalSlides) {
-      setActiveIndex(0);
-    }
-  }, [activeIndex, totalSlides]);
+    if (!transitioning) return undefined;
+    // Animation-end normally settles the transition; this is a safety net.
+    const timer = setTimeout(finishTransition, 1100);
+    return () => clearTimeout(timer);
+  }, [transitioning, finishTransition]);
 
   useEffect(() => {
-    if (!hasMultiple) return undefined;
-    const timer = setInterval(() => {
-      setActiveIndex(index => (index + 1) % totalSlides);
-    }, 10000);
-    return () => clearInterval(timer);
-  }, [hasMultiple, totalSlides]);
-
-  useEffect(() => {
-    setPhotoError(false);
-  }, [activeSlide?.id, activeSlide?.photoUrl]);
+    if (!hasMultiple || !settings?.enableTopPerformerBanner || transitioning) return undefined;
+    const timer = setTimeout(() => move(1), 10000);
+    return () => clearTimeout(timer);
+  }, [hasMultiple, settings?.enableTopPerformerBanner, transitioning, activeIndex, move]);
 
   if (!settings?.enableTopPerformerBanner || !activeSlide) return null;
 
-  const goToPrevious = () => {
-    setActiveIndex(index => (index - 1 + totalSlides) % totalSlides);
-  };
+  return (
+    <div className={`top-performer-card-viewport${transitioning ? ' is-coverflow' : ''}${hasMultiple ? ' has-multiple' : ''}`}
+      style={{ '--performer-direction': navigation.direction }}
+      role="region" aria-label="Top performers">
+      <div className="top-performer-track" aria-live="off">
+        {transitioning && (
+          <PerformerCard key={navigation.previous} slide={outgoingSlide} index={navigation.previous}
+            total={totalSlides} motion="performer-outgoing" onPhotoClick={onPhotoClick} />
+        )}
+        <PerformerCard key={activeIndex} slide={activeSlide} index={activeIndex} total={totalSlides}
+          motion={transitioning ? 'performer-incoming' : ''} onPhotoClick={onPhotoClick}
+          onAnimationEnd={finishTransition} />
+      </div>
+      {hasMultiple && (
+        <>
+          <button type="button" className="top-performer-nav top-performer-nav-left"
+            onClick={() => move(-1)} disabled={transitioning} aria-label="Previous top performer" title="Previous">
+            <ArrowLeft size={18} />
+          </button>
+          <button type="button" className="top-performer-nav top-performer-nav-right"
+            onClick={() => move(1)} disabled={transitioning} aria-label="Next top performer" title="Next">
+            <ArrowRight size={18} />
+          </button>
+        </>
+      )}
+    </div>
+  );
+};
 
-  const goToNext = () => {
-    setActiveIndex(index => (index + 1) % totalSlides);
-  };
-
+const PerformerCard = ({ slide: activeSlide, index: activeIndex, total: totalSlides, motion, onPhotoClick, onAnimationEnd }) => {
+  const [photoError, setPhotoError] = useState(false);
+  const hasMultiple = totalSlides > 1;
+  const outgoing = motion === 'performer-outgoing';
+  useEffect(() => { setPhotoError(false); }, [activeSlide.id, activeSlide.photoUrl]);
   const photoSrc = resolveMediaUrl(activeSlide.photoUrl);
   const gifSrc = activeSlide.gifUrl
     ? (activeSlide.gifUrl.startsWith('http') || activeSlide.gifUrl.startsWith('data:') || activeSlide.gifUrl.startsWith('/static')
@@ -105,8 +151,12 @@ const TopPerformerCarousel = ({ settings, performers = [], onPhotoClick }) => {
     : '';
 
   return (
-    <div className="top-performer-card">
-      <div className="top-performer-header">
+    <div className={`top-performer-card top-performer-slide ${motion}`} aria-hidden={outgoing ? true : undefined}
+      onAnimationEnd={event => {
+        if (event.target === event.currentTarget && motion === 'performer-incoming' && event.animationName === 'adt-performer-coverflow-incoming') onAnimationEnd?.();
+      }}>
+      <div className="top-performer-motion">
+      <div className="top-performer-header top-performer-centered-header">
         <div className="top-performer-tag">
           <span className="trophy-icon" aria-hidden="true">🏆</span>
           <span className="top-performer-tag-text">
@@ -123,17 +173,7 @@ const TopPerformerCarousel = ({ settings, performers = [], onPhotoClick }) => {
       </div>
 
       <div className="top-performer-body top-performer-carousel-body">
-        {hasMultiple && (
-          <button
-            type="button"
-            className="top-performer-nav top-performer-nav-left"
-            onClick={goToPrevious}
-            aria-label="Previous top performer"
-            title="Previous"
-          >
-            <ArrowLeft size={18} />
-          </button>
-        )}
+
 
         <div className="top-performer-profile-panel">
           <div className="top-performer-avatar-wrapper">
@@ -143,7 +183,7 @@ const TopPerformerCarousel = ({ settings, performers = [], onPhotoClick }) => {
                 alt={activeSlide.name}
                 className="top-performer-avatar"
                 onError={() => setPhotoError(true)}
-                onClick={() => onPhotoClick?.(photoSrc)}
+                onClick={outgoing ? undefined : () => onPhotoClick?.(photoSrc)}
               />
             ) : (
               <div className="top-performer-avatar top-performer-avatar--emoji" role="img" aria-label="Default employee profile">
@@ -174,33 +214,10 @@ const TopPerformerCarousel = ({ settings, performers = [], onPhotoClick }) => {
           </div>
         )}
 
-        {hasMultiple && (
-          <button
-            type="button"
-            className="top-performer-nav top-performer-nav-right"
-            onClick={goToNext}
-            aria-label="Next top performer"
-            title="Next"
-          >
-            <ArrowRight size={18} />
-          </button>
-        )}
+
       </div>
-    </div>
+    </div></div>
   );
 };
 
 export default TopPerformerCarousel;
-
-
-
-
-
-
-
-
-
-
-
-
-

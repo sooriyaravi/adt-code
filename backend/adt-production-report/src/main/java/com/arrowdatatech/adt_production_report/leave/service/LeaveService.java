@@ -39,6 +39,7 @@ public class LeaveService {
     private final UserRepository         userRepo;
     private final AttendanceEmployeeRepository attendanceEmployeeRepo;
     private final AttendanceRecordRepository   attendanceRecordRepo;
+    private final UninformedLeaveService uninformedLeave;
 
     // ─────────────────────────────────────────────
     // LEAVE TYPES
@@ -62,6 +63,8 @@ public class LeaveService {
             throw new BadRequestException(
                     "Leave type code '" + req.getCode() + "' already exists.");
 
+        if (UninformedLeaveService.CODE.equalsIgnoreCase(req.getCode().trim()))
+            throw new BadRequestException("Uninformed Leave is a reserved system leave type.");
         LeaveType lt = LeaveType.builder()
                 .code(req.getCode().toUpperCase().trim())
                 .name(req.getName().trim())
@@ -82,6 +85,8 @@ public class LeaveService {
         LeaveType lt = leaveTypeRepo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "LeaveType", "id", id));
+        if (UninformedLeaveService.isType(lt))
+            throw new BadRequestException("Uninformed Leave is managed by the system.");
         if (req.getName() != null && !req.getName().isBlank())
             lt.setName(req.getName().trim());
         if (req.getDescription() != null)
@@ -101,6 +106,8 @@ public class LeaveService {
         LeaveType lt = leaveTypeRepo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "LeaveType", "id", id));
+        if (UninformedLeaveService.isType(lt))
+            throw new BadRequestException("Uninformed Leave is managed by the system.");
         lt.setIsActive(false);
         lt.setUpdatedAt(OffsetDateTime.now());
         leaveTypeRepo.save(lt);
@@ -191,6 +198,7 @@ public class LeaveService {
 
     @Transactional
     public LeaveRequestDto createRequest(CreateLeaveRequestRequest req) {
+        uninformedLeave.lock();
 
         if (req.getUserId() == null)
             throw new BadRequestException("User is required.");
@@ -208,6 +216,9 @@ public class LeaveService {
         LeaveType lt = leaveTypeRepo.findById(req.getLeaveTypeId())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "LeaveType", "id", req.getLeaveTypeId()));
+
+        if (UninformedLeaveService.isType(lt))
+            return toRequestDto(uninformedLeave.manual(user, lt, req, null));
 
         User approver = null;
         if (req.getApproverId() != null) {
@@ -251,6 +262,7 @@ public class LeaveService {
                 (short) req.getStartDate().getYear(), days, true);
 
         if ("Approved".equals(status)) {
+            uninformedLeave.removeApprovedOverlap(lr);
             updateAttendanceForApprovedLeave(lr);
         }
 
@@ -262,11 +274,63 @@ public class LeaveService {
     @Transactional
     public LeaveRequestDto updateRequest(UUID id,
                                          CreateLeaveRequestRequest req) {
+        uninformedLeave.lock();
         LeaveRequest lr = leaveRequestRepo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "LeaveRequest", "id", id));
 
         String prevStatus = lr.getStatus();
+        boolean wasUninformed = UninformedLeaveService.isType(lr.getLeaveType());
+        LeaveType selectedType = req.getLeaveTypeId() == null ? lr.getLeaveType() : leaveTypeRepo.findById(req.getLeaveTypeId())
+                .orElseThrow(() -> new ResourceNotFoundException("LeaveType", "id", req.getLeaveTypeId()));
+        if (wasUninformed || UninformedLeaveService.isType(selectedType)) {
+            UninformedLeaveService.requireAdmin();
+            if (req.getUserId() != null && !lr.getUser().getId().equals(req.getUserId()))
+                throw new BadRequestException("Cannot change the employee on an existing Uninformed Leave record.");
+            if (req.getStartDate() == null) req.setStartDate(lr.getStartDate());
+            if (req.getEndDate() == null) req.setEndDate(lr.getEndDate());
+            if (UninformedLeaveService.isType(selectedType)) {
+                if (!wasUninformed) throw new BadRequestException("Resolve the existing regular request before recording Uninformed Leave.");
+                return toRequestDto(uninformedLeave.manual(lr.getUser(), selectedType, req, lr));
+            }
+            // Conversion to ordinary leave, including an admin-approved late request.
+            if (req.getEndDate().isBefore(req.getStartDate())) throw new BadRequestException("Invalid date range.");
+            if (leaveRequestRepo.hasOverlap(lr.getUser().getId(), req.getStartDate(), req.getEndDate()))
+                throw new BadRequestException("A regular leave request already overlaps this range. Review it instead.");
+            String newStatus = req.getStatus() == null ? "Approved" : req.getStatus();
+            if (!List.of("Approved", "Pending").contains(newStatus))
+                throw new BadRequestException("Convert to an Approved or Pending regular leave request.");
+            if (req.getStartDate().isBefore(lr.getStartDate()) || req.getEndDate().isAfter(lr.getEndDate()))
+                throw new BadRequestException("Conversion dates must be within the recorded absence period.");
+            // A pending or partial conversion creates a regular request alongside the existing record.
+            // Approval removes only the covered dates, splitting the absence when necessary.
+            User reviewer = userRepo.findById(SecurityUtils.getCurrentUserId()).orElseThrow();
+            boolean whole = "Approved".equals(newStatus) && req.getStartDate().equals(lr.getStartDate())
+                    && req.getEndDate().equals(lr.getEndDate());
+            LeaveRequest converted = whole ? lr : LeaveRequest.builder().user(lr.getUser()).leaveType(selectedType).build();
+            converted.setRecordSource(null); converted.setLeaveType(selectedType);
+            converted.setStartDate(req.getStartDate()); converted.setEndDate(req.getEndDate());
+            converted.setDays(BigDecimal.valueOf(ChronoUnit.DAYS.between(req.getStartDate(), req.getEndDate()) + 1));
+            converted.setReason(req.getReason()); converted.setAdminNote(req.getAdminNote());
+            converted.setStatus(newStatus); converted.setUpdatedAt(OffsetDateTime.now());
+            converted.setApprover(reviewer);
+            if ("Approved".equals(newStatus)) {
+                converted.setReviewedBy(reviewer); converted.setReviewedAt(OffsetDateTime.now());
+            } else {
+                converted.setReviewedBy(null); converted.setReviewedAt(null);
+            }
+            converted = leaveRequestRepo.saveAndFlush(converted);
+            short year = (short) converted.getStartDate().getYear();
+            if ("Approved".equals(newStatus)) {
+                uninformedLeave.removeApprovedOverlap(converted);
+                updateBalanceUsed(converted.getUser(), selectedType, year, converted.getDays(), true);
+                updateAttendanceForApprovedLeave(converted);
+            } else {
+                updateBalancePending(converted.getUser(), selectedType, year, converted.getDays(), true);
+            }
+            return toRequestDto(converted);
+        }
+        if ("Approved".equals(prevStatus) || "Pending".equals(prevStatus)) uninformedLeave.deferForReview(lr);
 
         if (req.getLeaveTypeId() != null) {
             LeaveType lt = leaveTypeRepo.findById(req.getLeaveTypeId())
@@ -292,6 +356,7 @@ public class LeaveService {
 
         lr.setUpdatedAt(OffsetDateTime.now());
         lr = leaveRequestRepo.save(lr);
+        if ("Approved".equals(lr.getStatus())) uninformedLeave.removeApprovedOverlap(lr);
         syncAttendanceOnStatusChange(lr, prevStatus, lr.getStatus());
         return toRequestDto(lr);
     }
@@ -299,10 +364,13 @@ public class LeaveService {
     // Admin review (Approve / Reject)
     @Transactional
     public LeaveRequestDto reviewRequest(UUID id, ReviewLeaveRequest req) {
+        uninformedLeave.lock();
         LeaveRequest lr = leaveRequestRepo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "LeaveRequest", "id", id));
 
+        if (UninformedLeaveService.isType(lr.getLeaveType()))
+            throw new BadRequestException("Uninformed Leave is already recorded. An Admin can edit or delete it.");
         UUID reviewerId = SecurityUtils.getCurrentUserId();
         if (lr.getUser() != null && lr.getUser().getId().equals(reviewerId) && !SecurityUtils.hasRole("Admin")) {
             throw new BadRequestException("You cannot approve your own leave request.");
@@ -328,6 +396,8 @@ public class LeaveService {
 
         leaveRequestRepo.save(lr);
 
+        if ("Approved".equals(lr.getStatus())) uninformedLeave.removeApprovedOverlap(lr);
+        else uninformedLeave.deferForReview(lr);
         syncAttendanceOnStatusChange(lr, prevStatus, lr.getStatus());
 
         // Adjust balance
@@ -353,9 +423,17 @@ public class LeaveService {
 
     @Transactional
     public void deleteRequest(UUID id) {
+        uninformedLeave.lock();
         LeaveRequest lr = leaveRequestRepo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "LeaveRequest", "id", id));
+        if (UninformedLeaveService.isType(lr.getLeaveType())) {
+            UninformedLeaveService.requireAdmin();
+            uninformedLeave.suppress(lr);
+            leaveRequestRepo.delete(lr);
+            return;
+        }
+        uninformedLeave.deferForReview(lr);
         // Reverse pending balance
         if ("Pending".equals(lr.getStatus())) {
             short year = (short) lr.getStartDate().getYear();
@@ -383,12 +461,18 @@ public class LeaveService {
     @Transactional
     public LeaveRequestDto applyLeave(UUID userId,
                                       CreateLeaveRequestRequest req) {
+        if (req.getLeaveTypeId() != null && leaveTypeRepo.findById(req.getLeaveTypeId())
+                .map(UninformedLeaveService::isType).orElse(false))
+            throw new BadRequestException("Employees cannot apply for Uninformed Leave.");
         req.setUserId(userId);
+        req.setStatus("Pending");
+        req.setAdminNote(null);
         return createRequest(req);
     }
 
     @Transactional
     public LeaveRequestDto cancelMyLeave(UUID userId, UUID requestId) {
+        uninformedLeave.lock();
         LeaveRequest lr = leaveRequestRepo.findById(requestId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "LeaveRequest", "id", requestId));
@@ -399,6 +483,7 @@ public class LeaveService {
             throw new BadRequestException(
                     "Only pending requests can be cancelled.");
         lr.setStatus("Cancelled");
+        uninformedLeave.deferForReview(lr);
         lr.setUpdatedAt(OffsetDateTime.now());
         leaveRequestRepo.save(lr);
 
@@ -441,6 +526,7 @@ public class LeaveService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "LeaveType", "id", leaveTypeId));
 
+        if (UninformedLeaveService.isType(lt)) throw new BadRequestException("Uninformed Leave has no leave balance.");
         LeaveBalance lb = leaveBalanceRepo
                 .findByUserIdAndLeaveTypeIdAndYear(
                         userId, leaveTypeId, (short) year)
@@ -545,6 +631,7 @@ public class LeaveService {
                 .reason(r.getReason())
                 .status(r.getStatus())
                 .adminNote(r.getAdminNote())
+                .recordSource(r.getRecordSource())
                 .appliedAt(r.getAppliedAt())
                 .reviewedAt(r.getReviewedAt())
                 .build();
@@ -614,6 +701,8 @@ public class LeaveService {
                                 attendanceRecordRepo.save(record);
                             } else if ("A".equals(record.getStatus())) {
                                 record.setStatus("");
+                                record.setMarkedBy(null);
+                                record.setDurationBased(record.getCheckInTime() != null);
                                 record.setUpdatedAt(OffsetDateTime.now());
                                 attendanceRecordRepo.save(record);
                             }

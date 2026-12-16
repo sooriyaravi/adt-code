@@ -5,6 +5,7 @@ import com.arrowdatatech.adt_production_report.common.response.ApiResponse;
 import com.arrowdatatech.adt_production_report.job.dto.*;
 import com.arrowdatatech.adt_production_report.job.service.JobService;
 import com.arrowdatatech.adt_production_report.job.service.ProductionAllocationService;
+import com.arrowdatatech.adt_production_report.job.service.ProductionValidationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -25,6 +26,7 @@ public class JobController {
         private final JobService jobService;
         private final com.arrowdatatech.adt_production_report.job.service.WorkDetailsAccess workDetailsAccess;
         private final com.arrowdatatech.adt_production_report.job.service.ProductionAllocationService productionAllocationService;
+        private final ProductionValidationService validation;
 
         @GetMapping("/{id}/production/work-details/{recordId}/note")
         @PreAuthorize("@workDetailsAccess.canView()")
@@ -337,6 +339,25 @@ public class JobController {
                         @PathVariable UUID id, @RequestBody java.util.Map<String,String> input) {
                 return ResponseEntity.ok(ApiResponse.success("File Status saved",
                         jobService.updateWorkDetailsFileStatus(id,input.get("qcStatus"))));
+        }
+
+        @GetMapping("/{id}/production/validation-checklist")
+        @PreAuthorize("@workDetailsAccess.canView()")
+        public ResponseEntity<ApiResponse<com.arrowdatatech.adt_production_report.job.service.ProductionValidationService.View>> getValidation(@PathVariable UUID id) {
+                return ResponseEntity.ok(ApiResponse.success("Checklist retrieved",validation.view(id)));
+        }
+
+        @PutMapping("/{id}/production/validation-checklist")
+        @PreAuthorize("@workDetailsAccess.canView()")
+        public ResponseEntity<ApiResponse<com.arrowdatatech.adt_production_report.job.service.ProductionValidationService.View>> saveValidation(@PathVariable UUID id,@RequestBody com.arrowdatatech.adt_production_report.job.service.ProductionValidationService.Change change) {
+                return ResponseEntity.ok(ApiResponse.success("Checklist saved",validation.save(id,change)));
+        }
+
+        @PutMapping("/{id}/production/qc-final-status")
+        @PreAuthorize("@workDetailsAccess.canView()")
+        public ResponseEntity<ApiResponse<JobResponse>> updateQcFinal(@PathVariable UUID id,@RequestBody com.arrowdatatech.adt_production_report.job.service.ProductionValidationService.StatusChange change) {
+                if(!validation.canChangeStatus(id,change.status())) throw new org.springframework.security.access.AccessDeniedException("QC status access required.");
+                return ResponseEntity.ok(ApiResponse.success("QC/Final Status saved",jobService.updateWorkDetailsFileStatus(id,change.status(),change.confirmed())));
         }
 
         // PUT /jobs/{id}/production

@@ -331,7 +331,9 @@
 }
 
 .td-ref {
-  max-width: 120px;
+  max-width: none;
+  white-space: nowrap;
+  width: 1%;
 }
 
 /* Processes cell styles */
@@ -1656,3 +1658,23 @@
 .bj-ref-type-panel button:disabled, .bj-ref-type-add:disabled { cursor: not-allowed; opacity: .5; }
 .bj-ref-type-error { color: #b91c1c; font-size: .76rem; overflow-wrap: anywhere; }
 .bj-ref-type-error button { border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer; }
+
+/* Ref Type catalog: use the same native colour swatch geometry as Manage Prefix. */
+.bj-ref-type-heading { width:1%; white-space:nowrap; }
+.bj-table .td-ref .ref-tag { max-width:none; overflow:visible; white-space:nowrap; border:1px solid transparent; }
+.bj-ref-type-list { max-height:220px; overflow:auto; }
+.bj-ref-type-manage-table { border-collapse:collapse; width:100%; font-size:12px; text-align:center; }
+.bj-ref-type-manage-table th { background:#f8fafc; color:#475569; font-weight:700; position:sticky; top:0; }
+.bj-ref-type-manage-table th, .bj-ref-type-manage-table td { padding:6px; border:1px solid #e2e8f0; white-space:nowrap; }
+.bj-ref-type-manage-table .ref-tag { border:1px solid transparent; }
+.bj-ref-type-swatch { display:inline-block; width:16px; height:16px; border:1px solid #cbd5e1; border-radius:3px; vertical-align:middle; }
+.bj-ref-type-hex { font-size:10px; }
+.bj-ref-type-icon { border:0; background:transparent; padding:4px; cursor:pointer; }
+.bj-ref-type-form { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px; align-items:end; }
+.bj-ref-type-form label { display:block; margin-bottom:5px; }
+.bj-ref-type-form input.bj-ref-type-color-picker[type="color"] { display:block; box-sizing:border-box; width:36px; min-width:36px; max-width:36px; height:34px; padding:3px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; cursor:pointer; }
+.bj-ref-type-color-picker::-webkit-color-swatch-wrapper { padding:0; }
+.bj-ref-type-color-picker::-webkit-color-swatch { border:0; border-radius:3px; }
+.bj-ref-type-color-picker::-moz-color-swatch { border:0; border-radius:3px; }
+.bj-ref-type-color-picker:focus-visible { outline:2px solid #6366f1; outline-offset:2px; }
+.bj-ref-type-actions { display:flex; gap:6px; justify-content:flex-end; }

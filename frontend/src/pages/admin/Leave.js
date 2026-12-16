@@ -29,7 +29,8 @@ const Modal = ({ onClose, children }) => (
 );
 
 // ══ TAB 1 — LEAVE REQUESTS ═══════════════════════════════════════
-const LeaveRequests = ({ leaveTypes, employees, hasPermission }) => {
+const LeaveRequests = ({ leaveTypes, employees, hasPermission, isAdmin }) => {
+  const editableTypes = leaveTypes.filter(t => isAdmin || t.code !== "UL");
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filterEmployee, setFilterEmployee] = useState("");
@@ -228,20 +229,21 @@ const LeaveRequests = ({ leaveTypes, employees, hasPermission }) => {
                 </tr>
               ) : requests.map(r => {
                 const isPending = r.status === "Pending";
+                const isUninformed = r.leaveTypeCode === "UL";
                 return (
                   <tr key={r.id} className={`lv-row${isPending ? " lv-row--pending" : ""}`}>
                     <td className="col-left">
                       {isPending && <span className="lv-pulse-dot" title="Pending Action" />}
                       {r.employeeName}
                     </td>
-                    <td>{r.leaveTypeName}</td>
+                    <td className={isUninformed ? "lv-uninformed-type" : undefined}>{r.leaveTypeName}</td>
                     <td>{r.startDate}</td>
                     <td>{r.endDate}</td>
                     <td>{r.days?.toString()}</td>
                     <td className="lv-reason">{r.reason || "-"}</td>
                     <td>
-                      <span className={`lv-badge ${statusClass(r.status)}`}>
-                        {r.status}
+                      <span className={`lv-badge ${isUninformed ? "lv-badge--rejected" : statusClass(r.status)}`}>
+                        {isUninformed ? (r.recordSource === "MIXED" ? "Auto / Manual" : r.recordSource === "MANUAL" ? "Manual Recorded" : "Auto Recorded") : r.status}
                       </span>
                     </td>
                     <td>
@@ -260,11 +262,11 @@ const LeaveRequests = ({ leaveTypes, employees, hasPermission }) => {
                             </button>
                           </>
                         )}
-                        {hasPermission('leaves.update') && (
+                        {hasPermission('leaves.update') && (!isUninformed || isAdmin) && (
                           <button className="lv-action-btn"
                             onClick={() => openEdit(r)} title="Edit">✏️</button>
                         )}
-                        {hasPermission('leaves.delete') && (
+                        {hasPermission('leaves.delete') && (!isUninformed || isAdmin) && (
                           <button className="lv-action-btn"
                             onClick={() => { setSelected(r); setShowDel(true); }}
                             title="Delete">🗑️</button>
@@ -283,7 +285,7 @@ const LeaveRequests = ({ leaveTypes, employees, hasPermission }) => {
         <Modal onClose={() => setShowAdd(false)}>
           <h2 className="lv-modal-title">Add Leave Request</h2>
           <LeaveRequestForm form={form} set={set} errors={errors}
-            leaveTypes={leaveTypes} employees={employees} />
+            leaveTypes={editableTypes} employees={employees} />
           <div className="lv-modal-actions">
             <button className="lv-btn-cancel"
               onClick={() => setShowAdd(false)}>Cancel</button>
@@ -299,7 +301,7 @@ const LeaveRequests = ({ leaveTypes, employees, hasPermission }) => {
         <Modal onClose={() => setShowEdit(false)}>
           <h2 className="lv-modal-title">Edit Leave Request</h2>
           <LeaveRequestForm form={form} set={set} errors={errors}
-            leaveTypes={leaveTypes} employees={employees} showStatus />
+            leaveTypes={editableTypes} employees={employees} showStatus lockEmployee={selected?.leaveTypeCode === "UL"} />
           <div className="lv-modal-actions">
             <button className="lv-btn-cancel"
               onClick={() => setShowEdit(false)}>Cancel</button>
@@ -335,7 +337,21 @@ const LeaveRequests = ({ leaveTypes, employees, hasPermission }) => {
 };
 
 function LeaveRequestForm({ form, set, errors, leaveTypes,
-  employees, showStatus }) {
+  employees, showStatus, lockEmployee }) {
+  const isUninformed = leaveTypes.some(t => t.id === form.leaveTypeId && t.code === "UL");
+  const [workingDays, setWorkingDays] = useState(null);
+  const [previewError, setPreviewError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setWorkingDays(null); setPreviewError(false);
+    if (isUninformed && form.startDate && form.endDate && form.startDate <= form.endDate) {
+      const query = new URLSearchParams({ start: form.startDate, end: form.endDate });
+      apiCall(`/leave/uninformed/working-days?${query}`).then(days => {
+        if (active) setWorkingDays(days);
+      }).catch(() => { if (active) setPreviewError(true); });
+    }
+    return () => { active = false; };
+  }, [isUninformed, form.startDate, form.endDate]);
   return (
     <div className="lv-form-body">
       <div className="lv-form-row">
@@ -347,6 +363,7 @@ function LeaveRequestForm({ form, set, errors, leaveTypes,
             className={`lv-form-select${errors.userId ? " lv-input--error" : ""
               }`}
             value={form.userId}
+            disabled={lockEmployee}
             onChange={e => set("userId", e.target.value)}>
             <option value="">-- Select Employee --</option>
             {employees.map(e => (
@@ -406,10 +423,11 @@ function LeaveRequestForm({ form, set, errors, leaveTypes,
       </div>
       {form.startDate && form.endDate && (
         <p style={{ fontSize: "0.82rem", color: "#6366f1", margin: "0 0 8px" }}>
-          📅 {calcDays(form.startDate, form.endDate)} day(s)
+          {isUninformed ? (previewError ? "Working days will be validated on save." : workingDays === null ? "Calculating working days…" : `Total Working Days: ${workingDays}`) : `📅 ${calcDays(form.startDate, form.endDate)} day(s)`}
         </p>
       )}
-      <div className="lv-form-group">
+      {isUninformed && <p className="lv-form-hint">Recorded immediately. Past, current and future working days are allowed; dates with attendance or work evidence, Sundays and mandatory holidays are excluded.</p>}
+      {!isUninformed && <div className="lv-form-group">
         <label className="lv-form-label">Approver</label>
         <select className="lv-form-select"
           value={form.approverId}
@@ -419,7 +437,7 @@ function LeaveRequestForm({ form, set, errors, leaveTypes,
             <option key={e.id} value={e.id}>{e.fullName}</option>
           ))}
         </select>
-      </div>
+      </div>}
       <div className="lv-form-group">
         <label className="lv-form-label">Reason</label>
         <textarea className="lv-form-textarea" rows={3}
@@ -429,7 +447,7 @@ function LeaveRequestForm({ form, set, errors, leaveTypes,
       </div>
       {showStatus && (
         <>
-          <div className="lv-form-group">
+          {!isUninformed && <div className="lv-form-group">
             <label className="lv-form-label">Status</label>
             <select className="lv-form-select"
               value={form.status}
@@ -438,7 +456,7 @@ function LeaveRequestForm({ form, set, errors, leaveTypes,
                 <option key={s}>{s}</option>
               ))}
             </select>
-          </div>
+          </div>}
           <div className="lv-form-group">
             <label className="lv-form-label">Admin Note</label>
             <textarea className="lv-form-textarea" rows={2}
@@ -605,7 +623,7 @@ const LeaveTypes = ({ hasPermission }) => {
                     </span>
                   </td>
                   <td>
-                    {hasPermission('leaves.manage_types') && (
+                    {hasPermission('leaves.manage_types') && t.code !== 'UL' && (
                       <div className="lv-actions">
                         <button className="lv-action-btn"
                           onClick={() => openEdit(t)} title="Edit">✏️</button>
@@ -1186,7 +1204,7 @@ const Leave = () => {
 
       <div className="lv-content">
         {activeTab === "requests" && (
-          <LeaveRequests leaveTypes={leaveTypes} employees={employees} hasPermission={hasPermission} />
+          <LeaveRequests leaveTypes={leaveTypes} employees={employees} hasPermission={hasPermission} isAdmin={roles.includes("Admin")} />
         )}
         {activeTab === "types" && <LeaveTypes hasPermission={hasPermission} />}
         {activeTab === "policies" && <Policies hasPermission={hasPermission} />}

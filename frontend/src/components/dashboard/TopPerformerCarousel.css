@@ -208,50 +208,31 @@
   border: 1px solid rgba(254, 243, 199, 0.35);
 }
 
-.top-performer-nav {
-  position: absolute !important;
-  top: 50% !important;
-  z-index: 10 !important;
-  width: 32px !important;
-  height: 32px !important;
-  padding: 0 !important;
-  border: none !important;
-  border-radius: 50% !important;
-  background: transparent !important;
-  color: #ffffff !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  cursor: pointer !important;
-  transform: translateY(-50%) !important;
-  opacity: 0 !important;
-  pointer-events: none !important;
-  visibility: hidden !important;
-  transition: opacity 0.25s ease, visibility 0.25s ease, color 0.2s ease, transform 0.2s ease !important;
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6)) !important;
+.top-performer-card-viewport > .top-performer-nav {
+  position: absolute;
+  top: 50%;
+  z-index: 5;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid rgba(255,255,255,.35);
+  border-radius: 50%;
+  background: rgba(15,23,42,.45);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transform: translateY(-50%);
+  opacity: 1;
+  visibility: visible;
+  transition: background .2s ease, color .2s ease;
 }
-
-.top-performer-card:hover .top-performer-nav,
-.top-performer-carousel-body:hover .top-performer-nav,
-.top-performer-nav:focus-visible {
-  opacity: 1 !important;
-  pointer-events: auto !important;
-  visibility: visible !important;
-}
-
-.top-performer-nav:hover {
-  background: transparent !important;
-  color: #38bdf8 !important;
-  transform: translateY(-50%) scale(1.25) !important;
-}
-
-.top-performer-nav-left {
-  left: -28px !important;
-}
-
-.top-performer-nav-right {
-  right: -28px !important;
-}
+.top-performer-card-viewport > .top-performer-nav-left { left: 8px; }
+.top-performer-card-viewport > .top-performer-nav-right { right: 8px; }
+.top-performer-card-viewport > .top-performer-nav:not(:disabled):hover { background: #1e3a8a; color: #67e8f9; }
+.top-performer-card-viewport > .top-performer-nav:focus-visible { outline: 2px solid #67e8f9; outline-offset: 2px; }
+.top-performer-card-viewport > .top-performer-nav:disabled { cursor: default; opacity: .65; }
 
 @keyframes top-performer-pill-shine {
 
@@ -318,4 +299,47 @@
     right: 4px;
   }
 
+}
+/* Center the award heading independently of the slide counter. */
+.top-performer-card .top-performer-centered-header {position:relative;justify-content:center;align-items:center;min-width:0;}
+.top-performer-centered-header .top-performer-slide-count {position:absolute;right:0;top:50%;transform:translateY(-65%);}
+.top-performer-centered-header:has(.top-performer-slide-count) .top-performer-tag {max-width:calc(100% - 90px);}
+/* A stationary navigation viewport with a simultaneous 3D coverflow transition. */
+.top-performer-card-viewport { flex:1; min-width:0; position:relative; align-self:stretch; }
+.top-performer-track { display:grid; grid-template-columns:minmax(0, 1fr); min-width:0; }
+.top-performer-card-viewport.is-coverflow .top-performer-track { overflow:hidden; border-radius:16px; }
+.top-performer-track > .top-performer-card.top-performer-slide {
+  grid-area:1 / 1;
+  width:100%; min-width:0;
+  box-sizing:border-box;
+  overflow:hidden;
+}
+.top-performer-card-viewport.has-multiple .top-performer-slide { padding-inline:36px; }
+.top-performer-motion { width:100%; min-width:0; }
+/* Put perspective directly on each card so the clipped track cannot flatten the rotation. */
+.top-performer-slide.performer-outgoing,
+.top-performer-slide.performer-incoming {
+  pointer-events: none;
+  transform-origin: center center;
+  backface-visibility: hidden;
+  will-change: transform, opacity;
+}
+.top-performer-slide.performer-outgoing {
+  z-index: 1;
+  animation: adt-performer-coverflow-outgoing 850ms cubic-bezier(.22,.75,.25,1) both;
+}
+.top-performer-slide.performer-incoming {
+  z-index: 2;
+  animation: adt-performer-coverflow-incoming 850ms cubic-bezier(.22,.75,.25,1) both;
+}
+@keyframes adt-performer-coverflow-outgoing {
+  from { transform: perspective(1000px) translateX(0) rotateY(0deg) scale(1); opacity: 1; }
+  to { transform: perspective(1000px) translateX(calc(-75% * var(--performer-direction))) rotateY(calc(50deg * var(--performer-direction))) scale(.7); opacity: 0; }
+}
+@keyframes adt-performer-coverflow-incoming {
+  from { transform: perspective(1000px) translateX(calc(85% * var(--performer-direction))) rotateY(calc(-50deg * var(--performer-direction))) scale(.7); opacity: .3; }
+  to { transform: perspective(1000px) translateX(0) rotateY(0deg) scale(1); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .top-performer-slide.performer-outgoing, .top-performer-slide.performer-incoming { animation:none; }
 }

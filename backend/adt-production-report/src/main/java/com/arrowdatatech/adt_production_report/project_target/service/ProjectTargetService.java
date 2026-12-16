@@ -2,6 +2,9 @@ package com.arrowdatatech.adt_production_report.project_target.service;
 
 import com.arrowdatatech.adt_production_report.common.exception.ResourceNotFoundException;
 import com.arrowdatatech.adt_production_report.job.entity.Job;
+import com.arrowdatatech.adt_production_report.job.service.JobService;
+import com.arrowdatatech.adt_production_report.job.service.ProductionAllocationService;
+import com.arrowdatatech.adt_production_report.job.dto.ProductionWorkDetailResponse;
 import com.arrowdatatech.adt_production_report.job.repository.JobRepository;
 import com.arrowdatatech.adt_production_report.project.entity.Project;
 import com.arrowdatatech.adt_production_report.project.repository.ProjectRepository;
@@ -35,6 +38,42 @@ public class ProjectTargetService {
     private final JobRepository jobRepository;
     private final UserProjectAssignmentRepository assignmentRepository;
     private final TaskRepository taskRepository;
+    private final JobService jobService;
+    private final ProductionAllocationService allocationService;
+
+    private record WorkSnapshot(String status, Integer completed, Integer remaining) {}
+    private static String normalized(String value) { return Objects.toString(value, "").trim().toLowerCase(Locale.ROOT); }
+    private static String rowStatus(ProductionWorkDetailResponse row) {
+        return row.isTaskCreated() ? normalized(Objects.toString(row.getLiveStatus(), row.getStatus())) : "pending";
+    }
+    private WorkSnapshot snapshot(Job job) {
+        if ("uploaded".equals(normalized(job.getFileStatus()))) return new WorkSnapshot("Uploaded", job.getPageCount(), 0);
+        var rows = allocationService.getTargetWorkDetails(job.getId()).stream().filter(r -> !r.isTransferred()).toList();
+        String status = job.getStatus();
+        if (!rows.isEmpty()) {
+            boolean allPending = rows.stream().allMatch(r -> rowStatus(r).isEmpty() || rowStatus(r).equals("pending"));
+            boolean held = rows.stream().anyMatch(r -> rowStatus(r).contains("hold"));
+            boolean active = rows.stream().anyMatch(r -> Set.of("wip", "in progress", "running").contains(rowStatus(r)));
+            status = allPending ? "Pending" : held && !active ? "Hold" : "WIP";
+        }
+        var slices = rows.stream().map(r -> {
+            Integer start = r.getDraftStartPage(), end = r.getDraftEndPage();
+            Integer pages = r.getAssignedPages();
+            if (start != null && end != null && end >= start && (long)end-start+1<=Integer.MAX_VALUE) pages = end-start+1;
+            // Legacy shared tasks have no reliable file-level range. Multi-job values are unknown.
+            Integer remaining = r.isMultiJob() || (r.isSharedAssignment() && !r.isGrouped()) ? null : r.isTaskCreated() ? r.getRemainingPages() : pages;
+            return new TargetWorkProgress.Slice(Objects.toString(r.getSourceFileId(), null), start, end, pages, remaining);
+        }).toList();
+        var totals = TargetWorkProgress.calculate(job.getPageCount(), slices);
+        return new WorkSnapshot(status, totals.completed(), totals.remaining());
+    }
+    private static Integer totalWork(List<WorkSnapshot> rows, boolean remaining) {
+        var values = rows.stream().map(r -> remaining ? r.remaining() : r.completed()).toList();
+        if (values.stream().anyMatch(Objects::isNull)) return null;
+        long sum=values.stream().mapToLong(Integer::longValue).sum();
+        return sum>Integer.MAX_VALUE ? null : (int)sum;
+    }
+
 
     private LocalDate[] getBillingCycleRange(UUID projectId, int year, int month, ProjectTarget currentTarget) {
         LocalDate startOfMonth = LocalDate.of(year, month, 1);
@@ -95,18 +134,6 @@ public class ProjectTargetService {
                 .filter(j -> j.getProject() != null)
                 .collect(Collectors.groupingBy(j -> j.getProject().getId()));
 
-        // 2. Fetch jobs active/completed in this month (widened by 1 month to handle
-        // custom billing cycles)
-        LocalDate startOfMonth = LocalDate.of(year, month, 1);
-        LocalDate endOfMonth = startOfMonth.with(TemporalAdjusters.lastDayOfMonth());
-        LocalDate queryStart = startOfMonth.minusMonths(1);
-        List<Job> monthJobs = jobRepository.findActiveOrCompletedJobsInDateRange(queryStart, endOfMonth);
-
-        // Group jobs by project ID
-        Map<UUID, List<Job>> jobsByProject = monthJobs.stream()
-                .filter(j -> j.getProject() != null)
-                .collect(Collectors.groupingBy(j -> j.getProject().getId()));
-
         List<ProjectTargetResponse> report = new ArrayList<>();
 
         for (Project project : projectsToDisplay) {
@@ -117,28 +144,21 @@ public class ProjectTargetService {
             LocalDate finalCycleStart = range[0];
             LocalDate finalCycleEnd = range[1];
 
-            List<Job> projectJobs = jobsByProject.getOrDefault(project.getId(), List.of()).stream()
-                    .filter(j -> {
-                        String fileStatusStr = j.getFileStatus() != null ? j.getFileStatus().trim().toLowerCase() : "";
-                        boolean isCompleted = fileStatusStr.equals("uploaded");
-
-                        if (isCompleted) {
-                            LocalDate effectiveEndDate = j.getEndDate() != null ? j.getEndDate() : j.getEndMonth();
-                            LocalDate effectiveUploadDate = j.getUploadDate() != null ? j.getUploadDate()
-                                    : effectiveEndDate;
-
-                            // Rule: uploadDate falls between billing cycle start and end dates
-                            return effectiveUploadDate != null
-                                    && !effectiveUploadDate.isBefore(finalCycleStart)
-                                    && !effectiveUploadDate.isAfter(finalCycleEnd);
-                        } else {
-                            LocalDate receive = j.getReceiveDate();
-                            LocalDate upload = j.getUploadDate();
-                            LocalDate startDay = receive != null ? receive : upload;
-                            return startDay != null && !startDay.isAfter(finalCycleEnd);
-                        }
-                    })
-                    .collect(Collectors.toList());
+            List<Job> incompleteForProject = incompleteJobsByProject.getOrDefault(project.getId(), List.of());
+            Map<UUID, Job> uniqueJobs = new LinkedHashMap<>();
+            jobRepository.findUploadedJobsByProductionDatesInRange(project.getId(), finalCycleStart, finalCycleEnd)
+                    .forEach(j -> uniqueJobs.put(j.getId(), j));
+            incompleteForProject.forEach(j -> uniqueJobs.put(j.getId(), j));
+            List<Job> projectJobs = uniqueJobs.values().stream().filter(j -> {
+                if ("uploaded".equals(normalized(j.getFileStatus()))) {
+                    LocalDate date = j.getUploadDate()!=null ? j.getUploadDate() : j.getEndDate()!=null ? j.getEndDate() : j.getEndMonth();
+                    return date!=null && !date.isBefore(finalCycleStart) && !date.isAfter(finalCycleEnd);
+                }
+                LocalDate date = j.getReceiveDate()!=null ? j.getReceiveDate() : j.getStartMonth();
+                return date==null || !date.isAfter(finalCycleEnd);
+            }).toList();
+            Map<UUID, WorkSnapshot> workload = new HashMap<>();
+            for (Job j : incompleteForProject) workload.put(j.getId(), snapshot(j));
 
             // Initialize actual metrics
             int completedMonth = 0;
@@ -216,24 +236,11 @@ public class ProjectTargetService {
                         }
                     }
                 } else {
-                    // Check if the job was received on or before the billing cycle end date
-                    LocalDate receiveDate = job.getReceiveDate();
-                    LocalDate uploadDate = job.getUploadDate();
-                    LocalDate effectiveStart = receiveDate != null ? receiveDate : uploadDate;
-
-                    if (effectiveStart != null && !effectiveStart.isAfter(finalCycleEnd)) {
-                        String status = job.getStatus() != null ? job.getStatus().trim().toLowerCase() : "";
-                        if (status.contains("pending")) {
-                            pending++;
-                        } else if (status.contains("progress") || status.contains("run")
-                                || status.contains("process")) {
-                            inProgress++;
-                        } else if (status.contains("hold")) {
-                            onHold++;
-                        } else {
-                            other++;
-                        }
-                    }
+                    String status = normalized(workload.get(job.getId()).status());
+                    if (status.contains("pending") || status.isEmpty() || status.equals("yts")) pending++;
+                    else if (status.contains("hold")) onHold++;
+                    else if (status.equals("wip") || status.contains("progress") || status.contains("run") || status.contains("process")) inProgress++;
+                    else other++;
                 }
             }
 
@@ -268,14 +275,15 @@ public class ProjectTargetService {
                     .actualOther(other);
 
             // Incomplete books & pages
-            List<Job> incompleteForProject = incompleteJobsByProject.getOrDefault(project.getId(), List.of());
             int incompleteBooksCount = incompleteForProject.size();
             int incompletePagesCount = incompleteForProject.stream()
                     .mapToInt(j -> j.getPageCount() != null ? j.getPageCount() : 0)
                     .sum();
             
             builder.actualIncompleteBooks(incompleteBooksCount)
-                   .actualIncompletePages(incompletePagesCount);
+                   .actualIncompletePages(incompletePagesCount)
+                   .workCompletedPages(totalWork(new ArrayList<>(workload.values()), false))
+                   .workRemainingPages(totalWork(new ArrayList<>(workload.values()), true));
 
             if (target != null) {
                 builder.targetId(target.getId())
@@ -403,9 +411,6 @@ public class ProjectTargetService {
         // Fetch all incomplete jobs regardless of date
         List<Job> incompleteJobs = jobRepository.findIncompleteJobsByProjectId(projectId);
 
-        // 5. Also fetch all jobs in the billing period for worked-employee tracking
-        List<Job> allProjectJobs = jobRepository.findActiveOrCompletedJobsByProjectInDateRange(
-                projectId, cycleStart, cycleEnd);
 
         // Build job→taskTitle lookup map
         List<Object[]> jobTaskRows = taskRepository.findJobIdToTaskTitleByProjectId(projectId);
@@ -488,6 +493,10 @@ public class ProjectTargetService {
 
         // Include the all-date backlog in the registry only after completed output is calculated.
         qualifiedRegistryJobs.addAll(incompleteJobs);
+        var summaries = jobService.targetEmployeeSummaries(qualifiedRegistryJobs);
+        Map<UUID, WorkSnapshot> detailWork = new HashMap<>();
+        for (Job j : qualifiedRegistryJobs) detailWork.put(j.getId(), snapshot(j));
+        var backlog = incompleteJobs.stream().map(j -> detailWork.get(j.getId())).toList();
 
         // 8. Build JobDetailResponse list from registry jobs
         List<ProjectTargetDetailResponse.JobDetailResponse> jobResponses = qualifiedRegistryJobs.stream()
@@ -508,7 +517,9 @@ public class ProjectTargetService {
                             .titleName(j.getTitleName())
                             .pageCount(j.getPageCount())
                             .complexity(j.getComplexity())
-                            .status(j.getStatus())
+                            .status(detailWork.get(j.getId()).status())
+                            .workCompletedPages(detailWork.get(j.getId()).completed())
+                            .workRemainingPages(detailWork.get(j.getId()).remaining())
                             .fileStatus(j.getFileStatus())
                             .processStatus(j.getProcessStatus())
                             .qcStatus(j.getQcStatus())
@@ -519,8 +530,8 @@ public class ProjectTargetService {
                             .uploadDate(j.getUploadDate())
                             .noOfDays(nDays)
                             .taskName(jobTaskNameMap.get(j.getId()))
-                            .employeeNames(j.getEmployeeNames())
-                            .qcEmployeeNames(j.getQcEmployeeNames())
+                            .employeeNames(String.join(",", summaries.get(j.getId()).employees()))
+                            .qcEmployeeNames(String.join(",", summaries.get(j.getId()).qcEmployees()))
                             .build();
                 })
                 .sorted(Comparator.comparing(
@@ -529,15 +540,8 @@ public class ProjectTargetService {
 
         // 9. Worked employees (kept for DTO compatibility)
         Map<String, Integer> employeeBookCounts = new HashMap<>();
-        for (Job j : allProjectJobs) {
-            if (j.getEmployeeNames() != null && !j.getEmployeeNames().isBlank()) {
-                for (String name : j.getEmployeeNames().split(",")) {
-                    String trimmed = name.trim();
-                    if (!trimmed.isEmpty()) {
-                        employeeBookCounts.put(trimmed, employeeBookCounts.getOrDefault(trimmed, 0) + 1);
-                    }
-                }
-            }
+        for (var summary : summaries.values()) {
+            for (String name : summary.employees()) employeeBookCounts.merge(name, 1, Integer::sum);
         }
         List<ProjectTargetDetailResponse.WorkedEmployeeResponse> workedEmployees = employeeBookCounts.entrySet()
                 .stream()
@@ -572,6 +576,8 @@ public class ProjectTargetService {
                 .actualPagesWeek5(pagesW5)
                 .actualIncompleteBooks(incompleteBooksCount)
                 .actualIncompletePages(incompletePagesCount)
+                .workCompletedPages(totalWork(backlog, false))
+                .workRemainingPages(totalWork(backlog, true))
                 .workedEmployees(workedEmployees)
                 .jobs(jobResponses);
 
@@ -579,8 +585,8 @@ public class ProjectTargetService {
             builder.targetId(target.getId())
                     .year(target.getYear())
                     .month(target.getMonth())
-                    .billingCycleStartDate(target.getBillingCycleStartDate())
-                    .billingCycleEndDate(target.getBillingCycleEndDate())
+                    .billingCycleStartDate(cycleStart)
+                    .billingCycleEndDate(cycleEnd)
                     .monthlyTargetBooks(target.getMonthlyTargetBooks())
                     .weeklyTargetBooks(target.getWeeklyTargetBooks())
                     .week1TargetBooks(target.getWeek1TargetBooks())

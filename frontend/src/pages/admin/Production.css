@@ -1841,13 +1841,13 @@
 /* Portal keeps the End Time hover above the scrollable Work Details table. */
 .prod-work-duration-tooltip {
   position:fixed; z-index:20000; transform:translate(-50%,-100%); pointer-events:none;
-  display:inline-flex; align-items:center; gap:6px; white-space:nowrap;
+  display:inline-flex; align-items:center; gap:4px; white-space:nowrap;
   background:#FF3B5C; color:#111827; border:1px solid #FF3B5C; border-radius:5px;
-  padding:7px 12px; font-size:18px; line-height:24px; font-weight:700; font-variant-numeric:tabular-nums;
+  padding:3px 7px; font-size:15px; line-height:19px; font-weight:700; font-variant-numeric:tabular-nums;
   box-shadow:0 2px 8px rgba(0,0,0,.12);
 }
 .prod-work-duration-tooltip.below { transform:translate(-50%,0); }
-.prod-work-duration-tooltip svg { flex:none; }
+.prod-work-duration-tooltip svg { flex:none; width:16px; height:16px; }
 
 /* Compact two-line page headings in editable and read-only Work Details. */
 .production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table > thead > tr > th.prod-work-page-heading,
@@ -1908,11 +1908,104 @@
 
 /* Compact Work Details Edit / Save / Delete columns only. */
 .production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table > :is(thead,tbody) > tr > .prod-work-compact-action {
-  box-sizing:border-box; width:42px; min-width:42px; max-width:42px; padding:2px 1px; text-align:center; white-space:nowrap;
-}
-.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table > thead > tr > th.prod-work-compact-action {
-  font-size:10px; letter-spacing:0;
+  box-sizing:border-box; width:54px; min-width:54px; max-width:54px; padding:2px 1px; text-align:center; white-space:nowrap;
 }
 .production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table td.prod-work-compact-action > :is(.tm-action-btn,.btn-save-row,.prod-work-icon) {
   box-sizing:border-box; width:26px; min-width:0; max-width:26px; padding-inline:1px; margin-inline:0;
+}
+
+/* Remaining Pages: compact number-only highlights. */
+.prod-remaining-cell { text-align:center; white-space:nowrap; }
+.prod-remaining-badge { display:inline-block; border-radius:4px; padding:3px 8px; font-weight:700; line-height:1.15; min-width:19px; text-align:center; font-variant-numeric:tabular-nums; }
+.prod-remaining-badge.pending {background:#fee2e2;color:#dc2626;}
+.prod-remaining-badge.hold {background:#fef3c7;color:#b45309;}
+.prod-remaining-badge.finish {background:#dcfce7;color:#15803d;}
+.prod-remaining-legend {display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap;font-size:11px;color:#475569;margin:0 0 0 auto;padding:3px 5px 0;line-height:12px;}
+.prod-remaining-legend span {display:inline-flex;align-items:center;gap:4px;white-space:nowrap;}
+.prod-remaining-legend i {width:12px;height:12px;min-width:0;padding:0;border:1px solid currentColor;}
+.prod-checklist-button {display:inline-flex;align-items:center;gap:5px;white-space:nowrap;padding:6px 10px;border:1px solid #0891b2;border-radius:5px;background:#ecfeff;color:#0e7490;font-weight:600;cursor:pointer;}
+.prod-validation-modal.tm-modal {max-width:460px;}
+.prod-qc-confirm.tm-modal {max-width:400px;}
+.prod-validation-content {max-height:55vh;overflow-y:auto;}
+.prod-validation-entry {display:flex;flex-direction:column;gap:7px;padding:10px 0;border-bottom:1px solid #e2e8f0;}
+.prod-validation-entry > strong {overflow-wrap:anywhere;}
+.prod-validation-entry small {color:#64748b;}
+.prod-validation-item {display:flex;align-items:center;gap:8px;font-size:13px;}
+.prod-validation-item input {accent-color:#0891b2;}
+.prod-validation-actions {display:flex;justify-content:flex-end;align-items:center;}
+.prod-validation-approved {font-weight:600;color:#15803d;font-size:12px;}
+
+/* Compact QC-only dialogs; do not change the shared task modal dimensions. */
+.tm-modal.prod-qc-confirm, .tm-modal.prod-validation-modal {
+  height:auto; min-height:0; width:min(380px, calc(100vw - 40px)); max-height:85vh;
+  border-radius:10px;
+}
+.tm-modal.prod-qc-confirm {width:min(330px, calc(100vw - 40px));}
+.tm-modal.prod-qc-confirm .tm-modal-header, .tm-modal.prod-validation-modal .tm-modal-header {padding:10px 14px;}
+.tm-modal.prod-qc-confirm .tm-modal-body, .tm-modal.prod-validation-modal .tm-modal-body {flex:0 1 auto; min-height:0; padding:10px 14px; gap:6px; font-size:13px;}
+.tm-modal.prod-qc-confirm .tm-modal-footer, .tm-modal.prod-validation-modal .tm-modal-footer {padding:8px 14px 10px;}
+.tm-modal.prod-validation-modal .prod-validation-content {max-height:min(48vh,360px);overflow-y:auto;}
+.prod-validation-modal .prod-validation-entry {gap:5px;padding:7px 0;}
+.prod-validation-modal .prod-validation-item {font-size:12px;gap:6px;}
+.prod-checklist-control {display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;white-space:nowrap;}
+.prod-checklist-control .prod-checklist-button {width:28px;height:28px;padding:0;justify-content:center;}
+/* Full-cell status fill and centered legend, immediately above the table. */
+.prod-remaining-legend {justify-content:center;align-self:stretch;margin:0;padding:3px 5px 0;}
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table > tbody > tr > td.prod-remaining-cell {font-weight:700;font-variant-numeric:tabular-nums;}
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table > tbody > tr > td.prod-remaining-pending {background:#fee2e2;color:#dc2626;}
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table > tbody > tr > td.prod-remaining-hold {background:#fef3c7;color:#b45309;}
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table > tbody > tr > td.prod-remaining-finish {background:#dcfce7;color:#15803d;}
+.prod-work-source-toolbar .prod-bulk-selected-pages {background:#e0f2fe;border-color:#7dd3fc;color:#075985;}
+.prod-bulk-selected-pages strong {color:#FF3B5C;}
+.production-table .prod-work-table > tbody > tr.prod-validation-target-row > td {box-shadow:inset 0 2px #0891b2,inset 0 -2px #0891b2;}
+.production-table .prod-work-table > tbody > tr.prod-validation-target-row:focus {outline:none;}
+
+/* Align the legend with the trailing edge of Due Date; retain visibility during scroll. */
+.prod-remaining-legend {justify-content:flex-start;box-sizing:border-box;gap:9px;padding-left:var(--prod-legend-offset, 5px);}
+.prod-remaining-legend > strong {white-space:nowrap;}
+/* Manage Checklist: reuse the same table and form layout as Manage Suffix. */
+.prod-checklist-table-wrap th:nth-child(1) {width:10%;}
+.prod-checklist-table-wrap th:nth-child(2) {width:64%;}
+.prod-checklist-table-wrap th:nth-child(3), .prod-checklist-table-wrap th:nth-child(4) {width:13%;}
+.prod-checklist-table-wrap td:nth-child(2) {text-align:left;padding:8px 12px;line-height:1.45;}
+.prod-manage-checklist-modal .prod-work-meta {margin:0;color:#64748b;}
+.prod-manage-checklist-modal .tm-modal-body {min-height:0;}
+.prod-manage-checklist-modal .prod-checklist-table-wrap {margin-bottom:0;max-height:34vh;}
+/* Validation review only: a roomier content-sized dialog, separate from QC confirmation. */
+.tm-modal.prod-validation-modal.prod-validation-review-modal {width:min(600px,calc(100vw - 40px));max-width:600px;height:auto;min-height:0;max-height:88vh;border-radius:12px;}
+.tm-modal.prod-validation-review-modal .tm-modal-header {padding:16px 20px 14px;}
+.tm-modal.prod-validation-review-modal .prod-validation-content {max-height:none;min-height:0;flex:0 1 auto;overflow-y:auto;padding:16px 20px;gap:14px;}
+.tm-modal.prod-validation-review-modal .tm-modal-footer {padding:12px 20px 14px;}
+.prod-validation-review-modal .prod-validation-entry {display:block;flex:0 0 auto;padding:0;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;background:#fff;}
+.prod-validation-file-header {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:14px;padding:12px 16px;background:#ffe9ef;border-bottom:1px solid #f5a0b5;color:#1e293b;}
+.prod-validation-file-header > div {min-width:0;display:flex;flex-direction:column;gap:4px;}
+.prod-validation-file-header > div:last-child {text-align:right;}
+.prod-validation-file-header span {font-size:11px;font-weight:600;color:#475569;}
+.prod-validation-file-header strong {font-size:14px;line-height:1.4;overflow-wrap:anywhere;}
+.prod-validation-review-body {display:flex;flex-direction:column;gap:12px;padding:14px 16px;}
+.prod-validation-review-meta {display:flex;align-items:flex-start;justify-content:space-between;gap:8px;}
+.prod-validation-review-meta > div {min-width:0;display:flex;flex-direction:column;gap:3px;overflow-wrap:anywhere;}
+.prod-validation-state {font-size:11px;line-height:1.4;font-weight:600;white-space:nowrap;padding:4px 8px;border-radius:4px;}
+.prod-validation-state.approved {background:#dcfce7;color:#15803d;}
+.prod-validation-state.pending {background:#fef3c7;color:#92400e;}
+.prod-validation-notice {margin:0;font-size:12px;color:#64748b;}
+.prod-validation-progress-label {display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#475569;}
+.prod-validation-progress-label strong {color:#0e7490;font-variant-numeric:tabular-nums;}
+.prod-validation-progress {height:6px;border-radius:4px;background:#e2e8f0;overflow:hidden;margin-top:-6px;}
+.prod-validation-progress > span {display:block;height:100%;background:#0891b2;transition:width .18s ease;}
+.prod-validation-items {display:flex;flex-direction:column;gap:7px;}
+.prod-validation-review-modal .prod-validation-item {display:flex;align-items:center;gap:10px;font-size:13px;line-height:1.5;padding:10px 12px;border:1px solid #e2e8f0;border-radius:6px;background:#f8fafc;margin:0;color:#334155;cursor:pointer;}
+.prod-validation-review-modal .prod-validation-item.checked {background:#f0fdfa;border-color:#99e6df;color:#115e59;}
+.prod-validation-review-modal .prod-validation-item input {width:16px;height:16px;margin:0;flex:0 0 16px;accent-color:#0891b2;}
+.prod-validation-review-modal .prod-validation-item:has(input:disabled) {cursor:default;}
+.prod-validation-review-modal .prod-validation-item span {min-width:0;overflow-wrap:anywhere;}
+.prod-validation-review-modal .prod-validation-actions {padding-top:4px;}
+@media(max-width:480px){.tm-modal.prod-validation-review-modal .prod-validation-content {padding:12px;}.prod-validation-file-header {padding:10px 12px;gap:8px;}.prod-validation-review-body {padding:12px;}.prod-validation-file-header strong {font-size:12px;}}
+@media(prefers-reduced-motion:reduce){.prod-validation-progress > span {transition:none;}}
+
+/* Ref Type: let native select intrinsic width include the longest option and arrow. */
+.production-table > thead > tr > .prod-ref-type-heading,
+.production-table > tbody > .prod-main-record > .reftype-col { white-space:nowrap; width:1%; max-width:none; }
+.production-table > tbody > .prod-main-record > .reftype-col > .prod-ref-type-select {
+  width:max-content; min-width:100%; max-width:none; white-space:nowrap; padding-inline:10px 18px;
 }

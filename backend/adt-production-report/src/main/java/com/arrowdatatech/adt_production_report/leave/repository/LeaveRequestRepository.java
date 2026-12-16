@@ -34,10 +34,14 @@ public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, UUID
     // Employee: my requests
     List<LeaveRequest> findByUserIdOrderByAppliedAtDesc(UUID userId);
 
+    List<LeaveRequest> findByUserIdAndLeaveTypeCodeOrderByStartDateAsc(UUID userId, String code);
+    List<LeaveRequest> findByLeaveTypeCode(String code);
+
     // Check overlapping requests for same user
     @Query("""
             SELECT COUNT(r) > 0 FROM LeaveRequest r
             WHERE r.user.id = :userId
+            AND r.leaveType.code <> 'UL'
             AND r.status NOT IN ('Rejected','Cancelled')
             AND r.startDate <= :endDate
             AND r.endDate   >= :startDate

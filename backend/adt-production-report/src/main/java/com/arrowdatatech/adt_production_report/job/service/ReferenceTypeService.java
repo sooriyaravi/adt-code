@@ -37,6 +37,46 @@ public class ReferenceTypeService {
         return list();
     }
 
+    public record Entry(String code, String color, boolean active) {}
+
+    @Transactional(readOnly = true)
+    public List<Entry> catalog() {
+        // Keep retired colours available for historical jobs, not for new selections.
+        return jdbc.query("SELECT code, color, active FROM job_reference_types ORDER BY display_order",
+                (rs, row) -> new Entry(rs.getString("code"), rs.getString("color"), rs.getBoolean("active")));
+    }
+
+    @Transactional
+    public List<Entry> addWithColor(String input, String color) {
+        String code = normalize(input);
+        String validColor = normalizeColor(color);
+        add(code);
+        jdbc.update("UPDATE job_reference_types SET color = ? WHERE code = ?", validColor, code);
+        return catalog();
+    }
+
+    @Transactional
+    public List<Entry> updateColor(String input, String color) {
+        String code = normalize(input);
+        String validColor = normalizeColor(color);
+        int changed = jdbc.update("UPDATE job_reference_types SET color = ? WHERE code = ? AND active", validColor, code);
+        if (changed == 0) throw new BadRequestException("Ref Type not found. Refresh the list and try again.");
+        return catalog();
+    }
+
+    @Transactional
+    public List<Entry> removeFromCatalog(String input) {
+        remove(input);
+        return catalog();
+    }
+
+    static String normalizeColor(String color) {
+        if (color == null || !color.matches("#[0-9A-Fa-f]{6}")) {
+            throw new BadRequestException("Choose a valid Ref Type colour.");
+        }
+        return color.toUpperCase(Locale.ROOT);
+    }
+
     static String normalize(String input) {
         String code = input == null ? "" : input.strip().toUpperCase(Locale.ROOT);
         if (code.isEmpty() || code.equals("-") || code.length() > 50 ||

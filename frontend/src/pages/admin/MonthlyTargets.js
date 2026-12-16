@@ -896,6 +896,8 @@ const MonthlyTargets = () => {
                     <span className="mini-badge badge-hold" title="On Hold Jobs">
                       <PauseCircle size={11} /> {proj.actualOnHold}
                     </span>
+                    <span className="mini-badge badge-progress" title="Current open jobs: work progress, not uploaded target output">Worked: {proj.workCompletedPages ?? '—'}</span>
+                    <span className="mini-badge badge-pending" title="Current open jobs: remaining pages (— if allocation cannot be attributed)">Remaining: {proj.workRemainingPages ?? '—'}</span>
                   </div>
 
                   {canManage && (
@@ -1553,6 +1555,8 @@ const MonthlyTargets = () => {
                             <span>INCOMPLETE PAGE:</span>
                             <strong className="incomplete-metric-count">{selectedProjectDetail.actualIncompletePages || 0}</strong>
                           </span>
+                          <span className="incomplete-metric incomplete-pages-metric" title="Current open jobs, separate from monthly uploaded output">WORK PROGRESS: <strong>{selectedProjectDetail.workCompletedPages ?? '—'}</strong></span>
+                          <span className="incomplete-metric incomplete-pages-metric" title="Current open jobs; — means allocation cannot be attributed">REMAINING PAGES: <strong>{selectedProjectDetail.workRemainingPages ?? '—'}</strong></span>
                         </div>
                       </div>
                       <div className="weekly-stats-list">
@@ -1708,6 +1712,9 @@ const MonthlyTargets = () => {
                                   <th>ISBN</th>
                                   <th>Title / Article</th>
                                   <th>Pages</th>
+                                  <th>Work Progress Pages</th>
+                                  <th>Remaining Pages</th>
+                                  <th>Status</th>
                                   <th>Complexity</th>
                                   <th>Commenced Date</th>
                                   <th>Uploaded Date</th>
@@ -1762,7 +1769,10 @@ const MonthlyTargets = () => {
                                       <td className="job-id-code" style={{ fontWeight: '600' }}>{job.jobIdCode || '—'}</td>
                                       <td className="job-isbn-code">{job.xmlIsbn || '—'}</td>
                                       <td className="job-title" title={job.titleName}>{job.titleName}</td>
-                                      <td className="job-pages">{job.pageCount || '—'}</td>
+                                      <td className="job-pages">{job.pageCount ?? '—'}</td>
+                                      <td className="job-pages">{job.workCompletedPages ?? '—'}</td>
+                                      <td className="job-pages">{job.workRemainingPages ?? '—'}</td>
+                                      <td>{job.status || '—'}</td>
                                       <td>
                                         <span className={`complexity-mini-tag ${(job.complexity || '').toLowerCase().replace(/\s+/g, '-')}`}>
                                           {job.complexity || '—'}
@@ -1782,7 +1792,7 @@ const MonthlyTargets = () => {
                             <p>
                               {selectedWeek !== null
                                 ? `No uploaded jobs with production dates in Week ${selectedWeek} of this billing cycle.`
-                                : "No uploaded jobs with production dates in this billing cycle."}
+                                : "No uploaded or incomplete jobs found."}
                             </p>
                           </div>
                         );

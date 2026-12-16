@@ -54,6 +54,7 @@ public class JobService {
     private final TaskRepository taskRepository;
     private final WorkflowRepository workflowRepository;
     private final ProductionDraftStore productionDraftStore;
+    private final ProductionValidationService productionValidation;
 
     private List<String> toSafeList(List<String> list) {
         return (list == null || list.isEmpty()) ? List.of("__ALL__") : list;
@@ -744,7 +745,9 @@ public class JobService {
     // ─────────────────────────────────────────────
     @Transactional(readOnly = true)
     public List<ProductionWorkDetailResponse> getProductionWorkDetails(UUID id) {
-        findJob(id);
+        Job job = findJob(id);
+        var progress=productionValidation.progress(id);
+        var validation = productionValidation.entries(id).stream().collect(Collectors.toMap(ProductionValidationService.Entry::assignmentId, e -> e));
         return taskJobAssignmentRepository.findAssignmentsByJobIds(List.of(id)).stream()
                 .filter(link -> link != null && link.getTask() != null)
                 .flatMap(link -> {
@@ -758,6 +761,9 @@ public class JobService {
                                 User user = assignment.getUser();
                                 String name = user.getEmployeeProfile() != null
                                         ? user.getEmployeeProfile().getFullName() : user.getUserCode();
+                                var gate=validation.get(assignment.getId());
+                                String liveStatus=gate!=null && !"UPLOADED".equals(job.getQcStatus())?gate.displayStatus():assignment.getStatus();
+                                var remaining=ProductionValidationService.remaining(assignment.getAssignedPages(),multiJob,assignment.getStatus(),progress.getOrDefault(assignment.getId(),new ProductionValidationService.Progress(0,false,false)),gate!=null&&!"UPLOADED".equals(job.getQcStatus()),liveStatus);
                                 return ProductionWorkDetailResponse.builder()
                                         .taskId(task.getId())
                                         .bulkTaskGroupId(task.getBulkTaskGroupId())
@@ -778,6 +784,7 @@ public class JobService {
                                         .assignedPages(assignment.getAssignedPages())
                                         .pagesCompleted(assignment.getPagesCompleted())
                                         .status(assignment.getStatus())
+                                        .liveStatus(liveStatus).remainingPages(remaining.pages()).progressColor(remaining.color()).validationRequired(gate!=null)
                                         .transferred(assignment.isTransferred())
                                         .handoverProtected(assignment.isTransferred() || assignment.getHandoverRange()!=null)
                                         .assignedDate(task.getAssignedDate())
@@ -803,12 +810,19 @@ public class JobService {
     /** Limited Work Details status action; do not expose arbitrary Production updates through this grant. */
     @Transactional
     public JobResponse updateWorkDetailsFileStatus(UUID id, String qcStatus) {
+        return updateWorkDetailsFileStatus(id,qcStatus,null);
+    }
+
+    @Transactional
+    public JobResponse updateWorkDetailsFileStatus(UUID id, String qcStatus, Boolean confirmed) {
         if (qcStatus == null || !java.util.Set.of("FINISH", "WIP", "YTS", "RTU", "UPLOADED", "PENDING", "HOLD", "QUERY", "REVERT").contains(qcStatus)) {
             throw new com.arrowdatatech.adt_production_report.common.exception.BadRequestException("Invalid File Status.");
         }
+        productionValidation.lockStatus(id);
         Job job = findJob(id);
         UpdateProductionRequest request = new UpdateProductionRequest();
         request.setQcStatus(qcStatus);
+        request.setUploadConfirmed(confirmed);
         request.setProcessStatus("UPLOADED".equals(qcStatus) ? "FINISH" : job.getProcessStatus());
         request.setEndDate("UPLOADED".equals(qcStatus) ? job.getEndDate() : null);
         request.setStartMonth(job.getStartMonth());
@@ -818,7 +832,10 @@ public class JobService {
 
     @Transactional
     public JobResponse updateProductionStatus(UUID id, UpdateProductionRequest request) {
+        productionValidation.lockStatus(id);
         Job job = findJob(id);
+        String previousQc=job.getQcStatus();
+        productionValidation.beforeStatus(id,job.getQcStatus(),request.getQcStatus(),request.getUploadConfirmed());
 
         if (request.getProcessStatus() != null) {
             job.setProcessStatus(request.getProcessStatus());
@@ -826,6 +843,7 @@ public class JobService {
         if (request.getQcStatus() != null) {
             job.setQcStatus(request.getQcStatus());
         }
+        if("UPLOADED".equals(previousQc)&&request.getQcStatus()!=null&&!"UPLOADED".equals(request.getQcStatus())) job.setStatus("PENDING");
         // Always copy, since endDate can be set to null or cleared
         job.setEndDate(request.getEndDate());
         // Always copy, since startMonth can be set to null or cleared
@@ -1043,7 +1061,23 @@ public class JobService {
                         "Job", "id", id));
     }
 
-    private record EmployeeSummary(List<String> employees, List<String> qcEmployees) {}
+    public record EmployeeSummary(List<String> employees, List<String> qcEmployees) {}
+
+    /** Same employee derivation used by Production, for read-only reporting. */
+    @Transactional(readOnly = true)
+    public Map<UUID, EmployeeSummary> targetEmployeeSummaries(List<Job> jobs) {
+        if (jobs.isEmpty()) return Map.of();
+        var ids = jobs.stream().map(Job::getId).distinct().toList();
+        var assignments = taskJobAssignmentRepository.findAssignmentsByJobIds(ids).stream()
+                .filter(a -> a != null && a.getJob() != null)
+                .collect(Collectors.groupingBy(a -> a.getJob().getId()));
+        var selections = productionDraftStore.listEmployeeSelections(ids).stream()
+                .collect(Collectors.groupingBy(ProductionDraftStore.EmployeeSelection::jobId));
+        Map<UUID, EmployeeSummary> result = new HashMap<>();
+        for (Job j : jobs) result.put(j.getId(), summarizeProductionEmployees(j,
+                assignments.getOrDefault(j.getId(), List.of()), selections.getOrDefault(j.getId(), List.of())));
+        return result;
+    }
 
     static boolean isQcProductionProcess(String name) {
         return name != null && name.matches("(?i).*(qc|valid|\\bprocess\\b).*");

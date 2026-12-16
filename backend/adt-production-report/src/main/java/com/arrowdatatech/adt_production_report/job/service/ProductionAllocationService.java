@@ -119,6 +119,16 @@ public class ProductionAllocationService {
         }).toList();
     }
 
+    /** Read saved allocations and live Workwise progress, without pending task edits or timer history. */
+    @Transactional(readOnly = true)
+    public List<ProductionWorkDetailResponse> getTargetWorkDetails(UUID jobId) {
+        var sourceLinks = drafts.sourceLinks(jobId);
+        return liveWorkDetails(jobId, false, true).stream().peek(row -> {
+            var link = sourceLinks.get(row.getAssignmentId());
+            if (link != null) row.setSourceFileId(link.sourceFileId());
+        }).toList();
+    }
+
     private ProductionWorkDetailResponse noteRecord(UUID jobId,UUID recordId) {
         return liveWorkDetails(jobId).stream().filter(r->recordId.equals(r.getAssignmentId())).findFirst()
             .orElseThrow(()->new BadRequestException("Work Details record no longer exists. Reload the details."));
@@ -159,7 +169,26 @@ public class ProductionAllocationService {
     }
 
     private List<ProductionWorkDetailResponse> liveWorkDetails(UUID jobId, boolean includeTimerTimes) {
+        return liveWorkDetails(jobId, includeTimerTimes, false);
+    }
+
+    private List<ProductionWorkDetailResponse> liveWorkDetails(UUID jobId, boolean includeTimerTimes, boolean targetReport) {
         List<ProductionWorkDetailResponse> actual = jobService.getProductionWorkDetails(jobId);
+        if (targetReport) {
+            var ids = actual.stream().filter(r -> !r.isTransferred() && !r.isMultiJob()).map(ProductionWorkDetailResponse::getTaskId).filter(Objects::nonNull).distinct().toList();
+            if (!ids.isEmpty()) {
+                Map<ProductionWorkTimerTimes.Key,Object[]> latest = new HashMap<>();
+                for (Object[] log : logs.findProductionSessionTimes(ids, jobId)) {
+                    if (log[2] == null) continue;
+                    var key = new ProductionWorkTimerTimes.Key((UUID)log[0], (UUID)log[1]);
+                    latest.merge(key,log,(a,b)->((OffsetDateTime)b[2]).isAfter((OffsetDateTime)a[2])?b:a);
+                }
+                for (var row : actual) {
+                    var log = latest.get(new ProductionWorkTimerTimes.Key(row.getTaskId(), row.getEmployeeId()));
+                    if (!row.isTransferred() && !row.isMultiJob() && "In Progress".equals(row.getLiveStatus()) && log!=null && "HOLD".equals(log[5])) row.setLiveStatus("Hold");
+                }
+            }
+        }
         if (includeTimerTimes) {
             // Multi-job allocations cannot be reliably attributed to one Work Details record.
             var eligible = actual.stream().filter(r -> !r.isMultiJob() && r.getTaskId()!=null && r.getEmployeeId()!=null).toList();
@@ -214,6 +243,21 @@ public class ProductionAllocationService {
                     .filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(null));
                 Set<String> statuses = new HashSet<>(); members.forEach(m->statuses.add(m.getStatus()));
                 d.setStatus(statuses.size()==1?statuses.iterator().next():"Mixed");
+                var active=members.stream().filter(m->!m.isTransferred()).toList();
+                d.setValidationRequired(active.stream().anyMatch(ProductionWorkDetailResponse::isValidationRequired));
+                var live=active.stream().map(m->Objects.toString(m.getLiveStatus(),m.getStatus())).collect(java.util.stream.Collectors.toSet());
+                d.setLiveStatus(live.size()==1?live.iterator().next():live.equals(Set.of("Pending","Completed"))&&active.stream().anyMatch(m->m.isValidationRequired()&&"Pending".equals(m.getLiveStatus()))?"Pending":"In Progress");
+                if(targetReport && live.contains("Hold") && !live.contains("In Progress") && !live.contains("WIP")) d.setLiveStatus("Hold");
+                if(!active.isEmpty()&&active.stream().allMatch(m->m.getRemainingPages()!=null)) {
+                    int remaining=active.stream().mapToInt(ProductionWorkDetailResponse::getRemainingPages).max().orElse(0);
+                    if(d.isHandoverProtected()) {
+                        // Successors split the unfinished original allocation; count each successor once per task.
+                        remaining=active.stream().collect(java.util.stream.Collectors.groupingBy(ProductionWorkDetailResponse::getTaskId,java.util.stream.Collectors.summingInt(ProductionWorkDetailResponse::getRemainingPages))).values().stream().mapToInt(Integer::intValue).max().orElse(0);
+                        if(d.getDraftStartPage()!=null&&d.getDraftEndPage()!=null)remaining=Math.min(remaining,d.getDraftEndPage()-d.getDraftStartPage()+1);
+                    }
+                    d.setRemainingPages(remaining);
+                }
+                d.setProgressColor(active.stream().allMatch(m->"finish".equals(m.getProgressColor()))?"finish":active.stream().allMatch(m->"pending".equals(m.getProgressColor()))?"pending":"hold");
                 if (includeTimerTimes && g.materialized()) {
                     var combined = ProductionWorkTimerTimes.combine(members.stream().map(m -> m.getWorkwiseStartedAt()==null ? null : new ProductionWorkTimerTimes.Times(m.getWorkwiseStartedAt(),m.getWorkwiseEndedAt(),m.getProcessSeconds())).toList());
                     if (combined!=null) {

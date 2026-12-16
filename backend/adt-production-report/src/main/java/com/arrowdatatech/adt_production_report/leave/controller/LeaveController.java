@@ -5,6 +5,9 @@ import com.arrowdatatech.adt_production_report.common.response.ApiResponse;
 import com.arrowdatatech.adt_production_report.common.util.SecurityUtils;
 import com.arrowdatatech.adt_production_report.leave.dto.*;
 import com.arrowdatatech.adt_production_report.leave.service.LeaveService;
+import com.arrowdatatech.adt_production_report.leave.service.UninformedLeaveService;
+import java.time.LocalDate;
+import org.springframework.format.annotation.DateTimeFormat;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
@@ -23,6 +26,15 @@ import java.util.UUID;
 public class LeaveController {
 
     private final LeaveService leaveService;
+    private final UninformedLeaveService uninformedLeave;
+
+    @GetMapping("/uninformed/working-days")
+    @PreAuthorize("hasRole('Admin')")
+    public ResponseEntity<ApiResponse<Long>> previewUninformedDays(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate start,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end) {
+        return ResponseEntity.ok(ApiResponse.success("Working days", uninformedLeave.preview(start, end)));
+    }
 
     // ── Leave Types ────────────────────────────────────────────
 

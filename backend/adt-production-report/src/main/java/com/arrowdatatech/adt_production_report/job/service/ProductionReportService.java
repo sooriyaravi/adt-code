@@ -198,7 +198,7 @@ public class ProductionReportService {
             if(r.isGroupConflict()&&!r.isPendingTaskChanges())task+=" / Review Tasks";
             rows.add(new Object[]{rows.size()+1,category(r.getChapterArticleBatch()),j.getXmlIsbn(),pdfName(r.getPdfName()),start,end,n,
                 names(selection(r.getEmployeeIds(),r.getEmployeeId()),r.getEmployeeId(),r.getEmployeeName(),r.getEmployeeNames(),employeeNames),
-                names(selection(r.getProcessIds(),r.getProcessId()),r.getProcessId(),r.getProcessName(),r.getProcessNames(),processNames),qcNames(r,employeeNames,processNames),creator,r.getAssignedDate(),r.getDueDate(),workwiseTime(r,r.getWorkwiseStartedAt()),workwiseTime(r,r.getWorkwiseEndedAt()),status(r.getStatus()),task,r.getNote()==null?"":r.getNote().content()});
+                names(selection(r.getProcessIds(),r.getProcessId()),r.getProcessId(),r.getProcessName(),r.getProcessNames(),processNames),qcNames(r,employeeNames,processNames),creator,r.getAssignedDate(),r.getDueDate(),workwiseTime(r,r.getWorkwiseStartedAt()),workwiseTime(r,r.getWorkwiseEndedAt()),status(r.getLiveStatus()==null?r.getStatus():r.getLiveStatus()),task,r.getNote()==null?"":r.getNote().content()});
         }
         return new ReportData(summary,rows,pages,generatedBy,generatedAt);
     }
