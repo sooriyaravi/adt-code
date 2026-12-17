@@ -86,6 +86,8 @@ export const mapTask = (t) => ({
   dueDate: t.dueDate || "",
   pages: t.assignedPagesStr || t.assignedPages?.toString() || "",
   assignedPages: t.assignedPages,
+  remainingPages: t.remainingPages ?? null,
+  progressColor: ["pending", "hold", "finish"].includes(t.progressColor) ? t.progressColor : "pending",
   chapter: t.chapterArticleBatch || "",
   estimateHours: t.estimateHours?.toString() || "0.0",
   description: t.description || "",
@@ -1430,7 +1432,7 @@ export default function TaskManagement() {
   // ── Exports ─────────────────────────────────────────────────
   const handleExportCSV = () => {
     const header = ["Assigned Date", "Client", "Project", "Task Name", "Process", "Job", "Pages", "A.Page", "Employee",
-      "Chapter", "Due Date", "Status", "Task Creator", "Path"];
+      "Chapter", "Due Date", "Remaining Pages", "Status", "Task Creator", "Path"];
     const rows = tasks.map(t => [
       fmtDue(t.date) || "-",
       `"${t.client || "-"}"`,
@@ -1443,6 +1445,7 @@ export default function TaskManagement() {
       `"${t.employees.map(e => e.name).join("; ")}"`,
       `"${t.chapter || "-"}"`,
       fmtDue(t.dueDate) || "-",
+      t.remainingPages ?? "-",
       t.status,
       `"${t.assignedBy || "-"}"`,
       `"${t.serverPath || "-"}"`
@@ -1472,7 +1475,7 @@ export default function TaskManagement() {
       <table><thead><tr>
         <th>Date</th><th>Client</th><th>Project</th><th>Task Name</th><th>Process</th><th>Job</th>
         <th>Pages</th><th>A.Page</th><th>Employee</th><th>Chapter</th>
-        <th>Due Date</th><th>Status</th><th>Creator</th><th>Path</th>
+        <th>Due Date</th><th>Remaining Pages</th><th>Status</th><th>Creator</th><th>Path</th>
       </tr></thead><tbody>
       ${tasks.map(t => `<tr>
         <td>${fmtDue(t.date) || "-"}</td>
@@ -1486,6 +1489,7 @@ export default function TaskManagement() {
         <td>${t.employees.map(e => e.name).join(" | ") || "-"}</td>
         <td>${t.chapter || "-"}</td>
         <td>${fmtDue(t.dueDate) || "-"}</td>
+        <td>${t.remainingPages ?? "-"}</td>
         <td>${t.status}</td>
         <td>${t.assignedBy || "-"}</td>
         <td>${t.serverPath || "-"}</td>
@@ -1712,6 +1716,7 @@ export default function TaskManagement() {
                   <th className="col-employee">Employee Name</th>
                   <th className="col-chapter">Chap / Art / Bat</th>
                   <th className="col-duedate">Due Date</th>
+                  <th className="col-remaining-pages">Remaining Pages</th>
                   <th className="col-status">Status</th>
                   <th className="col-creator">Task Creator</th>
                   <th className="col-path">Server Path</th>
@@ -1721,7 +1726,7 @@ export default function TaskManagement() {
               <tbody>
                 {paginated.length === 0 ? (
                   <tr>
-                    <td colSpan={15} style={{
+                    <td colSpan={16} style={{
                       textAlign: "center", padding: "48px", color: "#a0aec0"
                     }}>
                       No tasks found.
@@ -1774,6 +1779,9 @@ export default function TaskManagement() {
                     </td>
                     <td className="col-duedate">
                       {fmtDue(task.dueDate) || "-"}
+                    </td>
+                    <td className={`col-remaining-pages${task.remainingPages == null ? "" : ` tm-remaining-${task.progressColor}`}`}>
+                      {task.remainingPages ?? "—"}
                     </td>
                     <td className="col-status">
                       <span className={`status-badge ${badgeClass(task.status)}`}>

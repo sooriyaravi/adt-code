@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { API_BASE } from '../../utils/api';
 import './TopPerformerCarousel.css';
 
@@ -78,13 +77,12 @@ const TopPerformerCarousel = ({ settings, performers = [], onPhotoClick }) => {
 
   const move = useCallback(step => {
     if (totalSlides < 2) return;
-    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     setNavigation(current => {
       if (current.previous !== null) return current;
       const index = current.index < totalSlides ? current.index : 0;
       return {
         index: (index + step + totalSlides) % totalSlides,
-        previous: reducedMotion ? null : index,
+        previous: index,
         direction: step < 0 ? -1 : 1,
       };
     });
@@ -111,7 +109,12 @@ const TopPerformerCarousel = ({ settings, performers = [], onPhotoClick }) => {
 
   return (
     <div className={`top-performer-card-viewport${transitioning ? ' is-coverflow' : ''}${hasMultiple ? ' has-multiple' : ''}`}
-      style={{ '--performer-direction': navigation.direction }}
+      style={{
+        '--performer-out-x': navigation.direction > 0 ? '-75%' : '75%',
+        '--performer-out-rotate': navigation.direction > 0 ? '50deg' : '-50deg',
+        '--performer-in-x': navigation.direction > 0 ? '85%' : '-85%',
+        '--performer-in-rotate': navigation.direction > 0 ? '-50deg' : '50deg',
+      }}
       role="region" aria-label="Top performers">
       <div className="top-performer-track" aria-live="off">
         {transitioning && (
@@ -126,11 +129,11 @@ const TopPerformerCarousel = ({ settings, performers = [], onPhotoClick }) => {
         <>
           <button type="button" className="top-performer-nav top-performer-nav-left"
             onClick={() => move(-1)} disabled={transitioning} aria-label="Previous top performer" title="Previous">
-            <ArrowLeft size={18} />
+            <svg width="12" height="16" viewBox="0 0 12 16" aria-hidden="true"><path fill="currentColor" d="M2 8 10 1v14z"/></svg>
           </button>
           <button type="button" className="top-performer-nav top-performer-nav-right"
             onClick={() => move(1)} disabled={transitioning} aria-label="Next top performer" title="Next">
-            <ArrowRight size={18} />
+            <svg width="12" height="16" viewBox="0 0 12 16" aria-hidden="true"><path fill="currentColor" d="M10 8 2 1v14z"/></svg>
           </button>
         </>
       )}
@@ -153,7 +156,7 @@ const PerformerCard = ({ slide: activeSlide, index: activeIndex, total: totalSli
   return (
     <div className={`top-performer-card top-performer-slide ${motion}`} aria-hidden={outgoing ? true : undefined}
       onAnimationEnd={event => {
-        if (event.target === event.currentTarget && motion === 'performer-incoming' && event.animationName === 'adt-performer-coverflow-incoming') onAnimationEnd?.();
+        if (event.target === event.currentTarget && motion === 'performer-incoming' && ['adt-performer-coverflow-incoming', 'adt-performer-fade-incoming'].includes(event.animationName)) onAnimationEnd?.();
       }}>
       <div className="top-performer-motion">
       <div className="top-performer-header top-performer-centered-header">

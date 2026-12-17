@@ -1397,7 +1397,7 @@
 .prod-suffix-tabs .prod-suffix-tab-selected[data-split="BKM"] { background:#f3e8ff; color:#7e22ce; }
 
 /* Source file dropdown: existing split menu and delete action styles. */
-.prod-source-trigger { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:180px; max-width:360px; text-align:left; }
+.prod-source-trigger { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:135px; max-width:270px; text-align:left; }
 .prod-source-trigger > span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .prod-source-option { display:flex; align-items:center; gap:4px; }
 .prod-source-menu .prod-source-choice { display:block; flex:1; min-width:0; width:100%; padding:6px 8px; border:0; border-radius:3px; background:transparent; text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; color:#334155; font:inherit; }
@@ -1715,7 +1715,7 @@
 .prod-work-note-editor:focus { outline:2px solid #94a3b8; outline-offset:1px; }
 .prod-work-note-meta { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px; color:#64748b; }
 
-/* Anchor the blue count badge to the exact End Page column, without widening columns. */
+/* Anchor the blue count badge to the exact Total Pages column, without widening columns. */
 .production-table .prod-work-panel .prod-work-table tfoot .prod-work-count-footer { text-align:center; z-index:2; overflow:visible; }
 .production-table .prod-work-panel .prod-work-table tfoot .prod-work-count-spacer { z-index:1; }
 .prod-work-count-group { position:relative; display:inline-flex; align-items:center; color:#000; vertical-align:middle; }
@@ -1817,7 +1817,7 @@
 .production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table > thead { z-index:5; }
 .production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table > tfoot > tr > td { z-index:3; }
 .production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > tfoot > tr > td:first-child { left:0; z-index:3; }
-.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > tfoot > tr > .prod-work-count-footer { left:var(--prod-freeze-end-page); z-index:4; }
+.production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > tfoot > tr > .prod-work-count-footer { left:var(--prod-freeze-total-page); z-index:4; }
 .production-table .prod-work-panel .prod-work-table-wrap > .prod-work-table[data-freeze="on"] > tfoot > tr > td:last-child { z-index:3; }
 /* Keep the original footer count geometry; higher stacking covers moving text. */
 
@@ -1977,7 +1977,7 @@
 .tm-modal.prod-validation-review-modal .prod-validation-content {max-height:none;min-height:0;flex:0 1 auto;overflow-y:auto;padding:16px 20px;gap:14px;}
 .tm-modal.prod-validation-review-modal .tm-modal-footer {padding:12px 20px 14px;}
 .prod-validation-review-modal .prod-validation-entry {display:block;flex:0 0 auto;padding:0;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;background:#fff;}
-.prod-validation-file-header {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:14px;padding:12px 16px;background:#ffe9ef;border-bottom:1px solid #f5a0b5;color:#1e293b;}
+.prod-validation-file-header {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:14px;padding:12px 16px;background:#e6f9ed;border-bottom:1px solid #86d9a5;color:#1e293b;}
 .prod-validation-file-header > div {min-width:0;display:flex;flex-direction:column;gap:4px;}
 .prod-validation-file-header > div:last-child {text-align:right;}
 .prod-validation-file-header span {font-size:11px;font-weight:600;color:#475569;}
@@ -2009,3 +2009,95 @@
 .production-table > tbody > .prod-main-record > .reftype-col > .prod-ref-type-select {
   width:max-content; min-width:100%; max-width:none; white-space:nowrap; padding-inline:10px 18px;
 }
+
+/* Validation Checklist only: green-to-cyan theme, retaining the Task Notification layout.
+   Preserve existing 600px responsive dialog, spacing and scroll behaviour. */
+.tm-modal.prod-validation-modal.prod-validation-review-modal {
+  background:#d1fae5;
+  color:#000;
+  box-shadow:inset 4px 0 #15803d, inset 0 0 0 1px #86d9a5, 0 8px 25px rgba(0,0,0,.12);
+}
+.prod-validation-review-modal .tm-modal-header {
+  background:transparent;
+  border-bottom-color:#86d9a5;
+  display:grid;
+  grid-template-columns:30px minmax(0,1fr) 30px;
+  align-items:center;
+  gap:0;
+}
+.prod-validation-review-modal .tm-modal-title {
+  grid-column:2;
+  margin:0;
+  min-width:0;
+  text-align:center;
+  text-transform:uppercase;
+  font-weight:800;
+  color:#166534;
+  overflow-wrap:anywhere;
+}
+@supports ((background-clip:text) or (-webkit-background-clip:text)) {
+  .prod-validation-review-modal .tm-modal-title {
+    background-image:linear-gradient(90deg,#16A34A 0%,#0DB4CC 100%);
+    -webkit-background-clip:text;
+    background-clip:text;
+    color:transparent;
+    -webkit-text-fill-color:transparent;
+  }
+}
+@media (forced-colors:active) {
+  .prod-validation-review-modal .tm-modal-title {
+    background-image:none;
+    color:CanvasText;
+    -webkit-text-fill-color:CanvasText;
+  }
+}
+.prod-validation-review-modal .tm-modal-close {grid-column:3;justify-self:end;color:#000;}
+.prod-validation-review-modal .tm-modal-close:hover {background:#e6f9ed;color:#15803d;}
+.prod-validation-review-modal .prod-validation-content::-webkit-scrollbar-thumb {background:#86d9a5;}
+.prod-validation-review-modal .prod-validation-entry {background:#fff;border-color:#86d9a5;}
+.prod-validation-review-modal .prod-validation-file-header {background:#e6f9ed;border-bottom-color:#86d9a5;color:#000;}
+.prod-validation-review-modal .prod-validation-file-header span,
+.prod-validation-review-modal .prod-validation-file-header strong,
+.prod-validation-review-modal .prod-validation-review-meta strong {color:#000;}
+.prod-validation-review-modal .prod-validation-review-meta small,
+.prod-validation-review-modal .prod-validation-notice,
+.prod-validation-review-modal .prod-validation-progress-label {color:#36534a;}
+.prod-validation-review-modal .prod-validation-progress-label strong {color:#166534;}
+.prod-validation-review-modal .prod-validation-progress {background:#e6f9ed;}
+.prod-validation-review-modal .prod-validation-progress > span {background:linear-gradient(90deg,#16A34A,#0DB4CC);}
+.prod-validation-review-modal .prod-validation-item {background:#fff;border-color:#dcece2;color:#000;}
+.prod-validation-review-modal .prod-validation-item.checked {background:#e6f9ed;border-color:#86d9a5;color:#000;}
+.prod-validation-review-modal .prod-validation-item input {accent-color:#15803d;}
+.prod-validation-review-modal .prod-validation-actions .btn-create-task {
+  background-color:#16A34A;
+  background-image:linear-gradient(90deg,#16A34A 0%,#0DB4CC 100%);
+  color:#000;
+  font-weight:700;
+  opacity:1;
+  box-shadow:0 2px 8px rgba(22,163,74,.22);
+}
+.prod-validation-review-modal .prod-validation-actions .btn-create-task:not(:disabled):hover {background-image:linear-gradient(90deg,#16A34A 0%,#0DB4CC 100%);filter:brightness(.94);opacity:1;box-shadow:0 3px 10px rgba(22,163,74,.28);}
+.prod-validation-review-modal .prod-validation-actions .btn-create-task:disabled {background-image:linear-gradient(90deg,#a7e5b9 0%,#8ED9E3 100%);color:#36534a;opacity:1;cursor:not-allowed;filter:none;box-shadow:none;}
+.prod-validation-review-modal .prod-validation-actions .btn-create-task:focus-visible,
+.prod-validation-review-modal .prod-validation-item input:focus-visible,
+.prod-validation-review-modal .tm-modal-close:focus-visible {outline:2px solid #1e3a5f;outline-offset:2px;}
+
+/* Final checklist and totals legend share the existing footer alignment. */
+.prod-work-count-tail .prod-remaining-legend { flex:0 0 auto; justify-content:flex-start; flex-wrap:nowrap; margin:0; padding:0 0 0 5px; gap:9px; font-size:13px; line-height:16px; font-weight:500; }
+.prod-checklist-control > span { flex-shrink:0; white-space:nowrap; font-size:13px; font-weight:800; text-transform:uppercase; color:inherit; }
+.prod-checklist-control .prod-checklist-button { background:#eef2f7; border-color:#64748b; color:#263449; }
+.prod-checklist-control .prod-checklist-button:hover { background:#dce4ee; color:#111827; }
+
+/* Job-level Google Drive: icon only in the Work Details toolbar. */
+.prod-work-source-toolbar .prod-drive-link-icon { flex:0 0 30px; width:30px; height:30px; padding:3px; display:inline-flex; align-items:center; justify-content:center; border:1px solid #cbd5e1; border-radius:5px; background:#fff; box-sizing:border-box; cursor:pointer; text-decoration:none; }
+.prod-work-source-toolbar .prod-drive-link-icon:hover:not(:disabled) { background:#f0fdf4; border-color:#34a853; }
+.prod-drive-link-icon:focus-visible { outline:2px solid #15803d; outline-offset:2px; }
+.prod-drive-load-error { font-size:11px; color:#b91c1c; }
+.tm-modal.prod-drive-link-modal { height:auto; min-height:0; width:min(440px,calc(100vw - 32px)); max-height:85vh; border-radius:10px; }
+.prod-drive-link-modal .tm-modal-body { padding:12px 16px; gap:8px; flex:0 1 auto; min-height:0; }
+.prod-drive-link-modal form { display:flex; flex-direction:column; min-height:0; }
+.prod-drive-link-modal .tm-modal-footer { padding:10px 16px; flex-wrap:wrap; }
+.prod-drive-link-modal .prod-drive-job { display:flex; align-items:center; gap:8px; font-size:13px; color:#166534; }
+.prod-drive-link-modal label { font-size:12px; font-weight:700; }
+.prod-drive-link-modal .prod-drive-open-saved { font-size:12px; color:#166534; text-decoration:underline; align-self:flex-start; }
+.prod-drive-link-modal .prod-drive-remove { color:#b91c1c; margin-right:auto; }

@@ -56,14 +56,11 @@ public class ProjectTargetService {
             boolean active = rows.stream().anyMatch(r -> Set.of("wip", "in progress", "running").contains(rowStatus(r)));
             status = allPending ? "Pending" : held && !active ? "Hold" : "WIP";
         }
-        var slices = rows.stream().map(r -> {
-            Integer start = r.getDraftStartPage(), end = r.getDraftEndPage();
-            Integer pages = r.getAssignedPages();
-            if (start != null && end != null && end >= start && (long)end-start+1<=Integer.MAX_VALUE) pages = end-start+1;
-            // Legacy shared tasks have no reliable file-level range. Multi-job values are unknown.
-            Integer remaining = r.isMultiJob() || (r.isSharedAssignment() && !r.isGrouped()) ? null : r.isTaskCreated() ? r.getRemainingPages() : pages;
-            return new TargetWorkProgress.Slice(Objects.toString(r.getSourceFileId(), null), start, end, pages, remaining);
-        }).toList();
+        var slices = rows.stream().map(r -> TargetWorkProgress.slice(
+                Objects.toString(r.getSourceFileId(), null), r.getDraftStartPage(), r.getDraftEndPage(),
+                r.getAssignedPagesStr(), r.getAssignedPages(), r.getRemainingPages(), r.isTaskCreated(),
+                r.isMultiJob() || (r.isSharedAssignment() && !r.isGrouped()), job.getPageCount()))
+                .filter(Objects::nonNull).toList();
         var totals = TargetWorkProgress.calculate(job.getPageCount(), slices);
         return new WorkSnapshot(status, totals.completed(), totals.remaining());
     }

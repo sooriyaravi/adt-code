@@ -896,8 +896,8 @@ const MonthlyTargets = () => {
                     <span className="mini-badge badge-hold" title="On Hold Jobs">
                       <PauseCircle size={11} /> {proj.actualOnHold}
                     </span>
-                    <span className="mini-badge badge-progress" title="Current open jobs: work progress, not uploaded target output">Worked: {proj.workCompletedPages ?? '—'}</span>
-                    <span className="mini-badge badge-pending" title="Current open jobs: remaining pages (— if allocation cannot be attributed)">Remaining: {proj.workRemainingPages ?? '—'}</span>
+                    <span className="mini-badge badge-progress" title="Current open jobs: work progress, not uploaded target output">Work Progress: {proj.workCompletedPages ?? '—'}</span>
+                    <span className="mini-badge badge-pending" title="Current open jobs: remaining pages (— if allocation cannot be attributed)">Remaining Pages: {proj.workRemainingPages ?? '—'}</span>
                   </div>
 
                   {canManage && (
@@ -1555,7 +1555,7 @@ const MonthlyTargets = () => {
                             <span>INCOMPLETE PAGE:</span>
                             <strong className="incomplete-metric-count">{selectedProjectDetail.actualIncompletePages || 0}</strong>
                           </span>
-                          <span className="incomplete-metric incomplete-pages-metric" title="Current open jobs, separate from monthly uploaded output">WORK PROGRESS: <strong>{selectedProjectDetail.workCompletedPages ?? '—'}</strong></span>
+                          <span className="incomplete-metric incomplete-pages-metric" title="Current open jobs, separate from monthly uploaded output">WORK PROGRESS (PAGES): <strong>{selectedProjectDetail.workCompletedPages ?? '—'}</strong></span>
                           <span className="incomplete-metric incomplete-pages-metric" title="Current open jobs; — means allocation cannot be attributed">REMAINING PAGES: <strong>{selectedProjectDetail.workRemainingPages ?? '—'}</strong></span>
                         </div>
                       </div>

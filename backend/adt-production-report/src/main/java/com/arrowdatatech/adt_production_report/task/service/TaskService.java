@@ -6,6 +6,7 @@ import com.arrowdatatech.adt_production_report.common.exception.ResourceNotFound
 import com.arrowdatatech.adt_production_report.common.util.SecurityUtils;
 import com.arrowdatatech.adt_production_report.job.entity.Job;
 import com.arrowdatatech.adt_production_report.job.repository.JobRepository;
+import com.arrowdatatech.adt_production_report.job.service.ProductionValidationService;
 import com.arrowdatatech.adt_production_report.process.entity.Process;
 import com.arrowdatatech.adt_production_report.process.repository.ProcessRepository;
 import com.arrowdatatech.adt_production_report.project.entity.Project;
@@ -47,6 +48,7 @@ public class TaskService {
     private final JobRepository jobRepository;
     private final UserRepository userRepository;
     private final ActivityLogService activityLogService;
+    private final ProductionValidationService productionValidation;
     private final com.arrowdatatech.adt_production_report.workwise.repository.TimeLogRepository timeLogs;
     private final com.arrowdatatech.adt_production_report.notification.service.TaskAssignmentNotificationService assignmentNotifications;
 
@@ -511,6 +513,34 @@ public class TaskService {
         }
     }
 
+    private ProductionValidationService.Remaining remainingForTask(Task task, List<TaskResponse.JobInfo> jobs,
+                                                                  List<TaskEmployeeAssignment> assignments) {
+        var active = assignments.stream().filter(a -> a != null && a.getUser() != null && !a.isTransferred()).toList();
+        if (active.isEmpty()) {
+            boolean pending = "Pending".equalsIgnoreCase(task.getStatus()) || "YTS".equalsIgnoreCase(task.getStatus());
+            return new ProductionValidationService.Remaining(pending && assignments.isEmpty() ? task.getAssignedPages() : null, "pending");
+        }
+        boolean valid = task.getProcess() != null && task.getProcess().getName() != null
+                && task.getProcess().getName().toLowerCase(java.util.Locale.ROOT).contains("valid");
+        // A legacy Valid task spanning several jobs does not have one unambiguous checklist gate.
+        if (valid && jobs.size() > 1) return new ProductionValidationService.Remaining(null, "pending");
+        java.util.Map<UUID, ProductionValidationService.Entry> gates = java.util.Map.of();
+        if (valid && jobs.size() == 1 && !"UPLOADED".equals(productionValidation.status(jobs.get(0).getJobId()))) {
+            gates = productionValidation.entries(jobs.get(0).getJobId()).stream()
+                    .collect(Collectors.toMap(ProductionValidationService.Entry::assignmentId, e -> e));
+        }
+        var progress = productionValidation.progressForTask(task.getId());
+        var remaining = new java.util.ArrayList<ProductionValidationService.Remaining>();
+        for (var a : active) {
+            var gate = gates.get(a.getId());
+            var evidence = progress.getOrDefault(a.getId(), new ProductionValidationService.Progress(0, false, false));
+            remaining.add(ProductionValidationService.remaining(a.getAssignedPages(), false, a.getStatus(), evidence,
+                    gate != null, gate == null ? a.getStatus() : gate.displayStatus()));
+        }
+        boolean handover = assignments.stream().anyMatch(a -> a != null && (a.isTransferred() || a.getHandoverRange() != null));
+        return ProductionValidationService.taskRemaining(remaining, handover, task.getAssignedPages());
+    }
+
     private TaskResponse toResponse(Task task) {
         List<TaskResponse.JobInfo> jobs = taskJobRepository
                 .findByTaskId(task.getId())
@@ -526,9 +556,9 @@ public class TaskService {
                         .build())
                 .collect(Collectors.toList());
 
-        List<TaskResponse.EmployeeInfo> employees = taskEmployeeRepository
-                .findByTaskId(task.getId())
-                .stream()
+        List<TaskEmployeeAssignment> assignments = taskEmployeeRepository.findByTaskId(task.getId());
+        var remaining = remainingForTask(task, jobs, assignments);
+        List<TaskResponse.EmployeeInfo> employees = assignments.stream()
                 .filter(tea -> tea != null && tea.getUser() != null)
                 .map(tea -> {
                     String fullName = tea.getUser().getEmployeeProfile() != null
@@ -590,6 +620,8 @@ public class TaskService {
                 .assignedDate(task.getAssignedDate())
                 .dueDate(task.getDueDate())
                 .assignedPages(task.getAssignedPages())
+                .remainingPages(remaining.pages())
+                .progressColor(remaining.color())
                 .assignedPagesStr(task.getAssignedPagesStr())
                 .complexity(task.getComplexity())
                 .chapterArticleBatch(task.getChapterArticleBatch())

@@ -57,7 +57,7 @@ class ProductionSharedProcessTaskTest {
         ActivityLogService audit=mock(ActivityLogService.class);
         job.getProject().setId(UUID.randomUUID());
         when(projectRepository.findById(job.getProject().getId())).thenReturn(Optional.of(job.getProject()));
-        taskService=new TaskService(tasks,links,employees,projectRepository,processes,jobs,users,audit,logs,
+        taskService=new TaskService(tasks,links,employees,projectRepository,processes,jobs,users,audit,mock(ProductionValidationService.class),logs,
                 notifications);
         service=new ProductionAllocationService(jobs,tasks,links,employees,processes,users,logs,jobService,drafts,groups,audit,mock(jakarta.persistence.EntityManager.class),taskService);
         for(UUID e:people) {

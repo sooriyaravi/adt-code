@@ -212,27 +212,44 @@
   position: absolute;
   top: 50%;
   z-index: 5;
-  width: 30px;
+  width: 20px;
   height: 30px;
   padding: 0;
   border: 1px solid rgba(255,255,255,.35);
-  border-radius: 50%;
-  background: rgba(15,23,42,.45);
+  border-radius: 5px;
+  background: rgba(15,23,42,.72);
   color: #fff;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   transform: translateY(-50%);
-  opacity: 1;
-  visibility: visible;
-  transition: background .2s ease, color .2s ease;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .18s ease, background .2s ease, color .2s ease;
 }
-.top-performer-card-viewport > .top-performer-nav-left { left: 8px; }
-.top-performer-card-viewport > .top-performer-nav-right { right: 8px; }
-.top-performer-card-viewport > .top-performer-nav:not(:disabled):hover { background: #1e3a8a; color: #67e8f9; }
+/* Boxed controls touch the card edges; keep their vertical alignment. */
+.top-performer-card-viewport > .top-performer-nav-left { left: 0; border-radius: 0 5px 5px 0; }
+.top-performer-card-viewport > .top-performer-nav-right { right: 0; border-radius: 5px 0 0 5px; }
+.top-performer-card-viewport > .top-performer-nav:not(:disabled):hover { background: #1e3a8a; color: #fff; }
 .top-performer-card-viewport > .top-performer-nav:focus-visible { outline: 2px solid #67e8f9; outline-offset: 2px; }
-.top-performer-card-viewport > .top-performer-nav:disabled { cursor: default; opacity: .65; }
+/* Keep the controls outside the moving card; reveal on hover or keyboard focus. */
+.top-performer-card-viewport:hover > .top-performer-nav,
+.top-performer-card-viewport:has(> .top-performer-nav:focus-visible) > .top-performer-nav {
+  opacity: 1;
+  pointer-events: auto;
+}
+.top-performer-card-viewport:hover > .top-performer-nav:disabled,
+.top-performer-card-viewport:has(> .top-performer-nav:focus-visible) > .top-performer-nav:disabled {
+  cursor: default;
+  opacity: .65;
+  pointer-events: none;
+}
+/* Touch screens have no hover; retain access to navigation. */
+@media (hover: none) {
+  .top-performer-card-viewport > .top-performer-nav { opacity:1; pointer-events:auto; }
+  .top-performer-card-viewport > .top-performer-nav:disabled { opacity:.65; pointer-events:none; }
+}
 
 @keyframes top-performer-pill-shine {
 
@@ -291,13 +308,6 @@
     max-width: 180px !important;
   }
 
-  .top-performer-nav-left {
-    left: 4px;
-  }
-
-  .top-performer-nav-right {
-    right: 4px;
-  }
 
 }
 /* Center the award heading independently of the slide counter. */
@@ -334,12 +344,18 @@
 }
 @keyframes adt-performer-coverflow-outgoing {
   from { transform: perspective(1000px) translateX(0) rotateY(0deg) scale(1); opacity: 1; }
-  to { transform: perspective(1000px) translateX(calc(-75% * var(--performer-direction))) rotateY(calc(50deg * var(--performer-direction))) scale(.7); opacity: 0; }
+  to { transform: perspective(1000px) translateX(var(--performer-out-x, -75%)) rotateY(var(--performer-out-rotate, 50deg)) scale(.7); opacity: 0; }
 }
 @keyframes adt-performer-coverflow-incoming {
-  from { transform: perspective(1000px) translateX(calc(85% * var(--performer-direction))) rotateY(calc(-50deg * var(--performer-direction))) scale(.7); opacity: .3; }
+  from { transform: perspective(1000px) translateX(var(--performer-in-x, 85%)) rotateY(var(--performer-in-rotate, -50deg)) scale(.7); opacity: .3; }
   to { transform: perspective(1000px) translateX(0) rotateY(0deg) scale(1); opacity: 1; }
 }
+/* Use a gentle opacity-only transition instead of sudden switching when the
+   operating system requests reduced motion. Autoplay uses the same move(). */
+@keyframes adt-performer-fade-outgoing { from { opacity:1; } to { opacity:0; } }
+@keyframes adt-performer-fade-incoming { from { opacity:0; } to { opacity:1; } }
 @media (prefers-reduced-motion: reduce) {
-  .top-performer-slide.performer-outgoing, .top-performer-slide.performer-incoming { animation:none; }
+  .top-performer-slide.performer-outgoing { animation:adt-performer-fade-outgoing 250ms ease both; }
+  .top-performer-slide.performer-incoming { animation:adt-performer-fade-incoming 250ms ease both; }
+  .top-performer-card .top-performer-tag, .top-performer-card .top-performer-tag::after { animation:none; }
 }

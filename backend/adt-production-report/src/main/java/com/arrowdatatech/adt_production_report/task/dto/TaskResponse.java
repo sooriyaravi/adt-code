@@ -25,6 +25,8 @@ public class TaskResponse {
     private LocalDate assignedDate;
     private LocalDate dueDate;
     private Integer assignedPages;
+    private Integer remainingPages;
+    private String progressColor;
     private String assignedPagesStr;
     private String complexity;
     private String chapterArticleBatch;

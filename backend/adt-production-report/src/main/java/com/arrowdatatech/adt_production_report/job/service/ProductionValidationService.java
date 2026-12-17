@@ -100,7 +100,28 @@ public class ProductionValidationService {
             WHERE j.job_id=? GROUP BY a.id
             """,rs->{Map<UUID,Progress> result=new HashMap<>();while(rs.next())result.put(rs.getObject("id",UUID.class),new Progress(rs.getInt("completed"),rs.getBoolean("held"),rs.getBoolean("finished")));return result;},jobId);
     }
+    /** Task-level progress uses the same Workwise evidence as the per-job view. */
+    public Map<UUID,Progress> progressForTask(UUID taskId) {
+        return jdbc.query("""
+            SELECT a.id,COALESCE(sum(l.pages_completed),0) completed,
+                   COALESCE(bool_or(l.status='HOLD'),false) held,
+                   COALESCE(bool_or(l.status='FINISH' AND l.mark_task_completed AND NOT EXISTS
+                     (SELECT 1 FROM time_logs newer WHERE newer.task_id=l.task_id AND newer.user_id=l.user_id AND newer.start_time>l.start_time)),false) finished
+            FROM task_employee_assignments a
+            LEFT JOIN time_logs l ON l.task_id=a.task_id AND l.user_id=a.user_id
+            WHERE a.task_id=? GROUP BY a.id
+            """,rs->{Map<UUID,Progress> result=new HashMap<>();while(rs.next())result.put(rs.getObject("id",UUID.class),new Progress(rs.getInt("completed"),rs.getBoolean("held"),rs.getBoolean("finished")));return result;},taskId);
+    }
     public record Remaining(Integer pages,String color) {}
+    /** Shared reviewers cover the same pages; only handover successors cover disjoint ranges. */
+    public static Remaining taskRemaining(List<Remaining> active, boolean handover, Integer assigned) {
+        if(active.isEmpty()) return new Remaining(null,"pending");
+        String color=active.stream().allMatch(r->"finish".equals(r.color()))?"finish":active.stream().allMatch(r->"pending".equals(r.color()))?"pending":"hold";
+        if(active.stream().anyMatch(r->r.pages()==null)) return new Remaining(null,color);
+        long count=handover?active.stream().mapToLong(Remaining::pages).sum():active.stream().mapToInt(Remaining::pages).max().orElse(0);
+        if(handover&&assigned!=null) count=Math.min(count,Math.max(0,assigned));
+        return new Remaining(count>Integer.MAX_VALUE?null:(int)count,color);
+    }
     public static Remaining remaining(Integer assigned,boolean multiJob,String rawStatus,Progress progress,boolean validationRequired,String liveStatus) {
         boolean finished="Completed".equals(rawStatus)&&progress.finished();
         if(validationRequired) finished=finished&&"Completed".equals(liveStatus);

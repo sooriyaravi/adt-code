@@ -30,4 +30,16 @@ class ProductionValidationRulesTest {
     @Test void validationWaitingIsNotGreen() { assertEquals(new Remaining(50,"hold"),remaining(50,false,"Completed",new Progress(50,false,true),true,"In Progress")); }
     @Test void ambiguousMultiJobDoesNotCopyCombinedCount() { assertNull(remaining(50,true,"In Progress",new Progress(20,true,false),false,"In Progress").pages()); }
     @Test void manualCompletionIsNotWorkwiseCompletion() { assertEquals(new Remaining(50,"pending"),remaining(50,false,"Completed",new Progress(0,false,false),false,"Completed")); }
+    @Test void taskSharedReviewersAreNotDoubleCounted() {
+        assertEquals(new Remaining(30,"hold"),taskRemaining(java.util.List.of(new Remaining(30,"hold"),new Remaining(0,"finish")),false,50));
+    }
+    @Test void taskHandoverSuccessorsSumTheirDisjointRemainingPages() {
+        assertEquals(new Remaining(30,"hold"),taskRemaining(java.util.List.of(new Remaining(20,"hold"),new Remaining(10,"pending")),true,50));
+    }
+    @Test void taskAllApprovedAndFinishedIsGreenZero() {
+        assertEquals(new Remaining(0,"finish"),taskRemaining(java.util.List.of(new Remaining(0,"finish"),new Remaining(0,"finish")),false,50));
+    }
+    @Test void taskUnknownProgressDoesNotInventCount() {
+        assertNull(taskRemaining(java.util.List.of(new Remaining(null,"pending"),new Remaining(0,"finish")),false,50).pages());
+    }
 }

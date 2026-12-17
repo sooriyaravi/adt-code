@@ -1,6 +1,7 @@
 // src/pages/admin/Production.js
 import React, { useState, useEffect, useCallback, useLayoutEffect } from 'react';
 import './Production.css';
+import ProductionDriveLink from './ProductionDriveLink';
 import './TaskManagement.css';
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
@@ -842,17 +843,18 @@ const WorkPageHeading = ({label}) => <>{label.split(' ')[0]}<br/>Pages</>;
 const workStackedHeadings = {'Employee Assigned':['Employee','Assigned'],'QC / VALID Employee':['QC / VALID','Employee'],'Task Creator':['Task','Creator'],'Assigned Date':['Assigned','Date'],'Create Task':['Create','Task']};
 const WorkColumnHeading = ({label}) => isWorkPageHeading(label)?<WorkPageHeading label={label}/>:workStackedHeadings[label]?<>{workStackedHeadings[label][0]}<br/>{workStackedHeadings[label][1]}</>:label;
 const WorkPageFooter = ({counts,bulk=false,readOnly=false}) => <tfoot><tr>
-  <td colSpan={bulk&&!readOnly?6:5} className="prod-work-count-spacer" aria-hidden="true"/>
+  <td colSpan={bulk&&!readOnly?7:6} className="prod-work-count-spacer" aria-hidden="true"/>
   <td className="prod-work-count-footer">
     <div className="prod-work-count-group">
       <span className="prod-work-total-label">TOTAL PAGE COUNT</span>
       <span className="prod-work-total-number" aria-label="Total Page Count">{workCellValue(counts.total)}</span>
       <span className="prod-work-count-tail">
-        <span className="prod-work-count-pair"><span>REMAINING PAGES</span><span className="prod-work-remaining-number" aria-label="Remaining Pages">{workCellValue(counts.remaining)}</span></span>
+        <span className="prod-work-count-pair"><span>TOTAL REMAINING PAGES</span><span className="prod-work-remaining-number" aria-label="Total Remaining Pages">{workCellValue(counts.remaining)}</span></span>
+        <RemainingLegend/>
       </span>
     </div>
   </td>
-  <td colSpan={readOnly?12:16} className="prod-work-count-spacer" aria-hidden="true"/>
+  <td colSpan={readOnly?11:15} className="prod-work-count-spacer" aria-hidden="true"/>
 </tr></tfoot>;
 
 export const mergeAfterSourceDelete = (rows, original, fresh, ids) => {
@@ -1239,8 +1241,8 @@ export const remainingPageDisplay=(row,total)=>{
   return {value:total??null,color:'pending'};
 };
 const RemainingPagesCell=({row,total})=>{const {value,color}=remainingPageDisplay(row,total);return <td className={`prod-work-page-cell prod-remaining-cell${value==null?'':` prod-remaining-${color}`}`}>{value==null?'—':value}</td>;};
-const RemainingLegend=()=> <div className="prod-remaining-legend" aria-label="Remaining Pages colour legend"><strong>Remaining Pages:</strong><span><i className="prod-remaining-badge pending"/>Pending</span><span><i className="prod-remaining-badge hold"/>Hold / WIP</span><span><i className="prod-remaining-badge finish"/>Finish</span></div>;
-const ChecklistButton=({onClick})=><span className="prod-checklist-control"><span>Checklist:</span><button type="button" className="prod-checklist-button" aria-label="Open validation checklist" title="Open validation checklist" onClick={onClick}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2h6v2M8 10l1 1 2-2m2 1h3M8 16l1 1 2-2m2 1h3"/></svg></button></span>;
+const RemainingLegend=()=> <span className="prod-remaining-legend" aria-label="Remaining Pages colour legend"><span><i className="prod-remaining-badge pending"/>Pending</span><span><i className="prod-remaining-badge hold"/>Hold / WIP</span><span><i className="prod-remaining-badge finish"/>Finish</span></span>;
+const ChecklistButton=({onClick})=><span className="prod-checklist-control"><span>FINAL CHECKLIST</span><button type="button" className="prod-checklist-button" aria-label="Open final checklist" title="Open final checklist" onClick={onClick}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path fill="currentColor" stroke="none" d="M5 2h10l4 4v16H5z"/><path stroke="#fff" strokeWidth="1.8" d="m8 10 1.5 1.5 2.5-3m-4 8 1.5 1.5 2.5-3M14 10h2m-2 6h2"/></svg></button></span>;
 const QcUploadConfirm=({onAnswer,onClose})=>createPortal(<div className="modal-overlay" onClick={onClose}><div className="tm-modal prod-qc-confirm" role="alertdialog" aria-modal="true" aria-labelledby="prod-qc-confirm-title" onClick={e=>e.stopPropagation()}><div className="tm-modal-header"><h2 className="tm-modal-title" id="prod-qc-confirm-title">Confirm QC Upload</h2><button type="button" className="tm-modal-close" onClick={onClose} aria-label="Close">✕</button></div><div className="tm-modal-body">Have you completed and verified all checklist items?</div><div className="tm-modal-footer"><button type="button" className="btn-cancel" onClick={()=>onAnswer(false)}>No</button><button type="button" className="btn-create-task" onClick={()=>onAnswer(true)}>Yes</button></div></div></div>,document.body);
 const ManageChecklistModal=({onClose,onSaved})=>{
   const path='/jobs/production/work-details/checklist-template';
@@ -1271,8 +1273,8 @@ const ValidationChecklist=({jobId,jobCode,view,onUpdate,onClose})=>{
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const save=async(entry,mask,approve)=>{if(busy)return;setBusy(true);setError('');try{const next=await apiCall(`/jobs/${jobId}/production/validation-checklist`,'PUT',{assignmentId:entry.assignmentId,checkedMask:mask,approve,templateVersion:view.templateVersion});onUpdate(next);}catch(e){setError(e.message);}finally{setBusy(false);}};
   const total=view.items.length,fullMask=(1<<total)-1;
-  return createPortal(<div className="modal-overlay" onClick={()=>!busy&&onClose()}><div className="tm-modal prod-validation-modal prod-validation-review-modal" role="dialog" aria-modal="true" aria-label="Validation Checklist" onClick={e=>e.stopPropagation()} onKeyDown={e=>{if(e.key==='Escape'&&!busy)onClose();}}>
-    <div className="tm-modal-header"><h2 className="tm-modal-title">Validation Checklist</h2><button type="button" className="tm-modal-close" disabled={busy} aria-label="Close" onClick={onClose}>✕</button></div>
+  return createPortal(<div className="modal-overlay" onClick={()=>!busy&&onClose()}><div className="tm-modal prod-validation-modal prod-validation-review-modal" role="dialog" aria-modal="true" aria-label="Final Validation Checklist" onClick={e=>e.stopPropagation()} onKeyDown={e=>{if(e.key==='Escape'&&!busy)onClose();}}>
+    <div className="tm-modal-header"><h2 className="tm-modal-title">FINAL VALIDATION CHECKLIST</h2><button type="button" className="tm-modal-close" disabled={busy} aria-label="Close" onClick={onClose}>✕</button></div>
     <div className="tm-modal-body prod-validation-content">
       {error&&<p role="alert" className="error-text">{error}</p>}
       {!view.entries.length&&<p>No Valid process assignments for this job.</p>}
@@ -1320,28 +1322,23 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
     if(!head)return;
     const count=head.cells[0]?.classList.contains('prod-bulk-task-select')?9:8;
     const cells=Array.from(head.cells).slice(0,count);
-    const legend=panelRef.current?.querySelector('.prod-remaining-legend');
-    const due=Array.from(head.cells).find(cell=>cell.textContent.replace(/\s+/g,' ').trim().toLowerCase()==='due date');
-    const syncLegend=()=>{if(!legend||!due)return;const bounds=legend.getBoundingClientRect();const content=Array.from(legend.children).reduce((n,c)=>n+c.getBoundingClientRect().width,0)+36;const max=Math.max(0,Math.min(bounds.width,wrap.clientWidth)-content-6);const offset=Math.max(0,Math.min(max,due.getBoundingClientRect().right-bounds.left));legend.style.setProperty('--prod-legend-offset',`${offset}px`);};
     const sync=()=>{
       let left=0;
       cells.forEach((cell,i)=>{
         table.style.setProperty(`--prod-freeze-${i+1}`,`${left}px`);
         left+=cell.getBoundingClientRect().width;
       });
-      table.style.setProperty('--prod-freeze-end-page',`var(--prod-freeze-${count-2})`);
+      table.style.setProperty('--prod-freeze-total-page',`var(--prod-freeze-${count-1})`);
       // On very narrow screens a full freeze would hide the scrollable pane.
       // Restore ordinary horizontal scrolling until there is usable space.
       table.dataset.freeze=wrap.clientWidth>=left+100?'on':'off';
       table.dataset.freezeCount=String(count);
-      syncLegend();
     };
     sync();
     const observer=typeof ResizeObserver==='undefined'?null:new ResizeObserver(sync);
-    observer?.observe(wrap);Array.from(head.cells).forEach(cell=>observer?.observe(cell));if(legend)observer?.observe(legend);
-    wrap.addEventListener('scroll',syncLegend,{passive:true});
+    observer?.observe(wrap);Array.from(head.cells).forEach(cell=>observer?.observe(cell));
     window.addEventListener('resize',sync);
-    return()=>{observer?.disconnect();wrap.removeEventListener('scroll',syncLegend);window.removeEventListener('resize',sync);};
+    return()=>{observer?.disconnect();window.removeEventListener('resize',sync);};
   });
   const [rows, setRows] = useState([]);
   const [original, setOriginal] = useState({});
@@ -1911,8 +1908,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
     {loading?<div className="prod-work-state" role="status"><span className="row-spinner"/> Loading work details...</div>:!canManage?<>
       {error&&<div className="prod-work-state" role="alert"><span className="error-text">{error}</span><button type="button" className="btn-retry" onClick={()=>setRetry(n=>n+1)}>Try Again</button></div>}
       {ready&&<>
-        <div className="prod-work-toolbar prod-work-source-toolbar">{refreshIcon}</div>
-        <RemainingLegend/>
+        <div className="prod-work-toolbar prod-work-source-toolbar"><ProductionDriveLink key={job.id} jobId={job.id} jobCode={job.jobIdCode}/>{refreshIcon}</div>
         <div className="prod-work-table-wrap" ref={recordAreaRef}><table className="prod-work-table prod-work-view-only" aria-label="Work Details (read only)"><thead><tr>{['S.No','File Split','ISBN','File/Article','Start Page','End Page','Total Pages','Employee Assigned','Process','QC / VALID Employee','Task Creator','Assigned Date','Due Date','Complete Time','Remaining Pages','Status','Note'].map(h=>h==='Complete Time'?<th key={h} colSpan={2} scope="colgroup">{h}</th>:<th key={h} rowSpan={2} className={isWorkPageHeading(h)?'prod-work-page-heading':workStackedHeadings[h]?'prod-work-stacked-heading':['Edit','Save','Delete'].includes(h)?'prod-work-compact-action':undefined}>{<WorkColumnHeading label={h}/>}</th>)}</tr><tr className="prod-work-time-subhead"><th scope="col">Start Time</th><th scope="col">End Time</th></tr></thead>
         <tbody>{!rows.length&&<tr><td colSpan={18}>No Work Details records.</td></tr>}{rows.map((r,i)=>{
           const rowEmployee=id=>employeeName(id,r.employeeNames?.[id]||(id===r.employeeId?r.employeeName:''));
@@ -1927,6 +1923,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
     </>:<>
       <div className="prod-work-toolbar prod-work-source-toolbar">
         <strong>Source File :</strong><SourceFileDropdown sources={sources} value={sourceId} disabled={saving||!ready} onSelect={setSourceId} onDelete={f=>{setError('');setSourceDelete({file:f,ids:[f.id]});}} onDeleteAll={()=>{setError('');setSourceDelete({all:true,ids:sources.map(f=>f.id)});}}/>
+        <ProductionDriveLink key={job.id} jobId={job.id} jobCode={job.jobIdCode}/>
         <button type="button" className="prod-bulk-edit-btn prod-source-add-btn" disabled={saving||!ready} onClick={()=>{const empty=activeSource&&!rows.some(r=>r.sourceFileId===activeSource.id);setSourceText(empty?(activeSource.pageCount==null&&/ [0-9]+$/.test(activeSource.filename)?`"${activeSource.filename}"`:activeSource.filename):'');setSourcePages(empty?String(activeSource.pageCount??''):'');setError('');resetPdfSelection();setSourceModal('single');}}>Add File</button>
         <button type="button" className="prod-bulk-edit-btn prod-source-import-btn" disabled={saving||!ready} onClick={()=>{setSourceText('');setSourcePages('');setBulkPrefix('');setBulkSuffix('');setError('');resetPdfSelection();setSourceModal('bulk');}}>Bulk Import</button>
         {bulkTaskMode?<><span className="prod-bulk-task-count" role="status">{selectedBulkRows.length} selected</span>{bulkEditing&&selectedBulkRows.some(r=>r.taskUpdateProtected)&&selectedBulkRows.some(r=>!r.taskUpdateProtected)&&<button type="button" className="prod-bulk-deselect-btn" disabled={saving} title="Keep only unstarted records for employee/process changes" onClick={()=>setBulkTaskKeys(selectedBulkRows.filter(r=>!r.taskUpdateProtected).map(r=>r.key))}>Exclude protected ({selectedBulkRows.filter(r=>r.taskUpdateProtected).length})</button>}<button type="button" className="prod-bulk-deselect-btn" disabled={saving} onClick={closeBulkTaskMode}>{bulkEditing?'Cancel Bulk Edit':'Cancel Bulk Task'}</button><button type="button" className="prod-bulk-edit-btn prod-bulk-task-btn" disabled={bulkTaskBusy||!selectedBulkRows.length} onClick={bulkEditing?openBulkLinkedEdit:openBulkTaskForm}>{bulkEditing?'Edit Tasks':'Create Task'} ({selectedBulkRows.length})</button></>:<><button type="button" className="prod-bulk-edit-btn prod-bulk-task-btn" disabled={bulkTaskBusy||!eligibleBulkRows.length} title={changes.length?'Save unsaved edits first':'Select multiple saved records without linked tasks'} onClick={()=>{setBulkTaskKeys([]);setBulkTaskMode(true);setError('');setMessage('');}}>Bulk Task</button>{canEditProductionLinkedTask(getCurrentUser())&&<button type="button" className="prod-bulk-edit-btn prod-bulk-task-btn" disabled={bulkTaskBusy||!rows.some(r=>!bulkLinkedTaskRowIssue(r))} title={changes.length?'Save unsaved edits first':'Select existing linked tasks to edit'} onClick={()=>{setBulkTaskKeys([]);setBulkTaskMode('edit');setError('');setMessage('');}}>Bulk Edit Task</button>}</>}
@@ -1935,7 +1932,6 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
       </div>
       {coverage&&<div className="prod-work-source-coverage" role="status">{activeSource.filename}: {coverage.covered}{activeSource.pageCount?` / ${activeSource.pageCount}`:''} distinct pages covered{coverage.incomplete?` · ${coverage.incomplete} incomplete range(s)`:''}{coverage.uncovered?` · ${coverage.uncovered} uncovered pages`:''}{coverage.overlap?' · Overlapping ranges: review page entries':''}{coverage.outOfRange?' · Range exceeds source page count':''}</div>}
       {error&&<div className="prod-work-state" role="alert"><span className="error-text">{error}</span>{!ready&&<button type="button" className="btn-retry" onClick={()=>setRetry(n=>n+1)}>Try Again</button>}</div>}
-      <RemainingLegend/>
       <div ref={recordAreaRef} className="prod-work-table-wrap"><table className="prod-work-table" aria-label="Book section assignments"><thead><tr>{bulkTaskMode&&<th rowSpan={2} className="prod-bulk-task-select"><input ref={bulkSelectAllRef} type="checkbox" aria-label="Select all eligible Work Details records" checked={allBulkSelected} disabled={bulkTaskBusy||!eligibleBulkRows.length} onChange={e=>setBulkTaskKeys(e.target.checked?eligibleBulkRows.map(r=>r.key):[])}/></th>}{['S.No','File Split','ISBN','File/Article','Start Page','End Page','Total Pages','Employee Assigned','Process','QC / VALID Employee','Task Creator','Assigned Date','Due Date','Complete Time','Remaining Pages','Status','Create Task','Note','Edit','Save','Delete'].map(h=>h==='Complete Time'?<th key={h} colSpan={2} scope="colgroup">{h}</th>:<th key={h} rowSpan={2} className={isWorkPageHeading(h)?'prod-work-page-heading':workStackedHeadings[h]?'prod-work-stacked-heading':['Edit','Save','Delete'].includes(h)?'prod-work-compact-action':undefined}>{h==='File Split'?<span className="prod-split-range-heading">{h}<button type="button" className="prod-split-range-trigger" title="Assign File Split by record range" aria-label="Assign File Split by record range" aria-haspopup="dialog" disabled={saving||!ready||!rows.length} onClick={()=>setRangeOpen(true)}><svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M3 3h2v5M3 8h4M3 12h4l-4 5h4M10 5h7M10 10h7M10 15h7"/></svg></button></span>:<WorkColumnHeading label={h}/>}</th>)}</tr><tr className="prod-work-time-subhead"><th scope="col">Start Time</th><th scope="col">End Time</th></tr></thead>
         <tbody>{rows.length===0&&<tr><td colSpan={bulkTaskMode?23:22}>Use Add File or Bulk Import to create a Work Details record.</td></tr>}{rows.map((r,i)=>{
           const disabled=saving||!ready;

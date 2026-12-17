@@ -1378,3 +1378,10 @@ input[type="date"].tm-form-input {
   .tm-handover-transfer { grid-template-columns: 1fr; }
   .tm-handover-arrow { transform: rotate(90deg); }
 }
+
+/* Workwise Remaining Pages: same full-cell colours as Production. */
+.tm-table .col-remaining-pages { min-width:115px; width:115px; text-align:center; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.tm-table td.col-remaining-pages { font-weight:700; }
+.tm-table td.tm-remaining-pending { background:#fee2e2; color:#dc2626; }
+.tm-table td.tm-remaining-hold { background:#fef3c7; color:#b45309; }
+.tm-table td.tm-remaining-finish { background:#dcfce7; color:#15803d; }
