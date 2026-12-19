@@ -1,3 +1,4 @@
+import { moveWorkRecord } from './Production';
 import { blankWorkRecord, prepareWorkBoundaries } from './Production';
 import { reconcileWorkSuffixes } from "./Production";
 import { bulkTaskRowIssue, workTaskAllocation, workTaskOptions, runBulkWorkTasks } from './Production';
@@ -1053,4 +1054,16 @@ test('duration hover uses padded hours minutes seconds, without wrapping at 24 h
   expect(workDurationDisplay(0)).toBe('00:00:00');
   expect(workDurationDisplay(null)).toBe('');
   expect(workDurationDisplay(-1)).toBe('');
+});
+
+// Display ordering must retain exact row objects and never change their task or page data.
+test('moves existing and new rows without editing allocation fields', () => {
+  const input=Object.freeze([Object.freeze({key:'a',assignmentId:'a',status:'Completed',startPage:'1',endPage:'10'}),Object.freeze({key:'new-1',startPage:'11',endPage:'20'}),Object.freeze({key:'c',assignmentId:'c',status:'Pending'})]);
+  const moved=moveWorkRecord(input,'c','a');
+  expect(moved.map(r=>r.key)).toEqual(['c','a','new-1']);
+  expect(moved[0]).toBe(input[2]);
+  expect(moved[1]).toBe(input[0]);
+  expect(moveWorkRecord(moved,'c','new-1').map(r=>r.key)).toEqual(['a','new-1','c']);
+  expect(moveWorkRecord(input,'missing','a')).toBe(input);
+  expect(moveWorkRecord(input,'a','a')).toBe(input);
 });

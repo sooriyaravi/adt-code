@@ -310,7 +310,7 @@ export const workQcEmployees = (row, processName, employeeName) => {
 };
 export const normalizePdfName = value => String(value ?? '').trim().replace(/(?:\.pdf)+$/i, '').trim();
 // Note revisions never mark ordinary Work Details fields as changed.
-const workAllocationJson = row => JSON.stringify({...row,note:undefined,workwiseStartedAt:undefined,workwiseEndedAt:undefined,processSeconds:undefined,handoverProtected:undefined,transferred:undefined,transferredEmployeeIds:undefined,remainingPages:undefined,progressColor:undefined,liveStatus:undefined,validationRequired:undefined,processEmployeeIds:undefined});
+const workAllocationJson = row => JSON.stringify({...row,displayOrder:undefined,note:undefined,workwiseStartedAt:undefined,workwiseEndedAt:undefined,processSeconds:undefined,handoverProtected:undefined,transferred:undefined,transferredEmployeeIds:undefined,remainingPages:undefined,progressColor:undefined,liveStatus:undefined,validationRequired:undefined,processEmployeeIds:undefined});
 export const pdfNameOnlyChange = (row, base) => !!base && normalizePdfName(row.pdfName) !== normalizePdfName(base.pdfName)
   && workAllocationJson({...row,pdfName:base.pdfName})===workAllocationJson(base);
 const plainPage=x=>/^\d+$/.test(String(x??'').trim());
@@ -376,6 +376,12 @@ const localWorkDate = () => {
 };
 const workLabel = r => String(r.chapterArticleBatch || '').trim().toLowerCase();
 const pageOrder = (a,b) => (Number(a.startPage)||Infinity)-(Number(b.startPage)||Infinity);
+// Change only the array position; row objects, stable keys and allocation data are untouched.
+export const moveWorkRecord = (rows,fromKey,toKey) => {
+  const from=rows.findIndex(r=>r.key===fromKey),to=rows.findIndex(r=>r.key===toKey);
+  if(from<0||to<0||from===to)return rows;
+  const next=[...rows];const [record]=next.splice(from,1);next.splice(to,0,record);return next;
+};
 export const activeSplitPrefixes = catalog => catalog.filter(x=>x.active&&!x.deleted);
 const prefixStyle = (catalog,code) => {const color=catalog.find(x=>x.code===code)?.color;return color?{color,backgroundColor:color+'20',borderColor:color+'40'}:undefined;};
 // Legacy shortcuts stay readable; all new toolbar choices come from the saved catalogue.
@@ -1325,6 +1331,9 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
   });
   const [rows, setRows] = useState([]);
   const [original, setOriginal] = useState({});
+  const [orderDirty,setOrderDirty]=useState(false);
+  const dragRecord=React.useRef(null);
+  const [dragTarget,setDragTarget]=useState(null);
   const [processes, setProcesses] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -1470,7 +1479,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
         setSavedFinalStatus(next.qcStatus);
       }
       // Refresh persisted rows without discarding unrelated unsaved row edits.
-      if(!changes.length)setRetry(n=>n+1);
+      if(!hasChanges)setRetry(n=>n+1);
       onSaved(job.id,job.jobIdCode);
     }else if(next.qcStatus!==job.qcStatus)onSaved(job.id,job.jobIdCode);
     if(checklistTarget&&next.entries.some(e=>String(e.assignmentId)===checklistTarget&&e.approved)){
@@ -1542,9 +1551,17 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
   const normalizeRows = data => (data || []).map(r => ({...allocationDraft(r), assignedDate: r.assignedDate || ''}));
   const dirty = r => !original[r.key] || workAllocationJson(r) !== workAllocationJson(original[r.key]);
   const changes = rows.filter(dirty);
+  const hasChanges=changes.length>0||orderDirty;
+  const moveRecord=(fromKey,toKey)=>{
+    if(!canManage||!ready||saving||savingAll||inFlight.current||bulkTaskMode||fromKey===toKey)return;
+    if(!rows.some(r=>r.key===fromKey)||!rows.some(r=>r.key===toKey))return;
+    setRows(old=>moveWorkRecord(old,fromKey,toKey));setOrderDirty(true);setSaveAllSuccess(false);
+    setError('');setMessage('Row order changed. Save All to keep the new order.');
+  };
+  const endRowDrag=()=>{dragRecord.current=null;setDragTarget(null);};
   const refreshDetails=()=>{
     if(loading||saving||inFlight.current||modal||sourceModal||managePrefix||manageSuffix||manageChecklist||rangeOpen||deleteAllOpen||deleteRow||sourceDelete||reportOpen||noteRow)return;
-    if((changes.length||finalDirty)&&!window.confirm('Discard unsaved Work Details changes and refresh?'))return;
+    if((hasChanges||finalDirty)&&!window.confirm('Discard unsaved Work Details changes and refresh?'))return;
     setFinalStatus(savedFinalStatus);
     lookupCache.current.clear();
     setRetry(n=>n+1);
@@ -1554,7 +1571,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
   const eligibleBulkRows=rows.filter(r=>!bulkIssueForRow(r));
   const selectedBulkRows=eligibleBulkRows.filter(r=>bulkTaskKeys.includes(r.key));
   const selectedBulkPages=bulkTaskMode?workSelectedPageCount(selectedBulkRows):0;
-  const bulkTaskBusy=saving||!ready||changes.length>0;
+  const bulkTaskBusy=saving||!ready||hasChanges;
   const allBulkSelected=eligibleBulkRows.length>0&&selectedBulkRows.length===eligibleBulkRows.length;
   const toggleBulkRow=(key,checked)=>setBulkTaskKeys(old=>checked?[...new Set([...old,key])]:old.filter(x=>x!==key));
   const bulkSelectAllRef=React.useRef(null);
@@ -1577,7 +1594,8 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
       .then(([permission,data,sourceList,prefixes])=>{
         if(!current)return false;
         const drafts=normalizeRows(data);
-        if (!drafts.some(r=>r.pdfName)&&drafts.every(r=>!r.startPage||plainPage(r.startPage))) drafts.sort(pageOrder);
+        if(drafts.some(r=>r.displayOrder!=null))drafts.sort((a,b)=>(a.displayOrder??Infinity)-(b.displayOrder??Infinity)||0);
+        else if (!drafts.some(r=>r.pdfName)&&drafts.every(r=>!r.startPage||plainPage(r.startPage))) drafts.sort(pageOrder);
         else if(drafts.some(r=>r.sourceFileId)) {
           const sourceOrder=new Map((sourceList||[]).map((f,i)=>[f.id,i]));
           const labelledSources=new Set(drafts.filter(r=>r.sourceFileId&&r.startPage&&!plainPage(r.startPage)).map(r=>r.sourceFileId));
@@ -1588,7 +1606,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
         const sameJob=loadedJobRef.current===job.id;
         setSourceId(old=>sameJob&&(sourceList||[]).some(f=>f.id===old)?old:(sourceList||[]).at(-1)?.id||'');
         loadedJobRef.current=job.id;
-        setRows(drafts);setOriginal(Object.fromEntries(drafts.map(r=>[r.key,r])));
+        setRows(drafts);setOriginal(Object.fromEntries(drafts.map(r=>[r.key,r])));setOrderDirty(false);endRowDrag();
         setSuccessRows({});setSaveAllSuccess(false);setRowsLoaded(true);setLoading(false);
         return permission?.canManage===true;
       });
@@ -1756,7 +1774,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
       setMessage(deleting?(row.taskCreated?'Work Details removed. Linked tasks and work history retained.':'Record deleted.'):row.taskCreated?'Saved in Work Details only. Task updates are separate.':'Saved in Work Details. Click Create Task when ready.');
       dirtyRef.current=displayedRows.some(r=>!byKey.has(r.key)||workAllocationJson(r)!==workAllocationJson(byKey.get(r.key)));
       await onSaved(job.id,job.jobIdCode);
-      if(onRecordSaved)onRecordSaved(savedKeys.get(row.key)||byKey.get(row.key)?.assignmentId||null);
+      if(onRecordSaved)onRecordSaved(savedKeys.get(row.key)||byKey.get(row.key)?.assignmentId||null,displayedRows);
       return true;
     } catch(err) {setError(err.message||'Could not save work details.');return false;}
     finally {inFlight.current=false;setSaving(false);setSavingKeys([]);}
@@ -1773,7 +1791,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
     setOriginal(prev=>Object.fromEntries(Object.entries(prev).map(([key,r])=>[key,r.assignmentId===id?{...r,note}:r])));
   };
   const sendTask = async (r, discard=false, allocation=null, taskOptions=null) => {
-    if(inFlight.current || !ready || changes.length || (modal&&!allocation) || !r.assignmentId) return;
+    if(inFlight.current || !ready || hasChanges || (modal&&!allocation) || !r.assignmentId) return;
     if(!discard && (workTaskUpdateBlocked(r) || (r.taskCreated && !r.pendingTaskChanges))) return;
     if(discard && !window.confirm('Discard saved changes that have not been sent to Task Management?')) return;
     inFlight.current=true; dirtyRef.current='saving'; setSaving(true); setError(''); setMessage('');
@@ -1793,7 +1811,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
     finally {inFlight.current=false;setSaving(false);}
   };
   const openTaskForm=async (row,bulkRows=null,edit=false,handoverOnly=false)=>{
-    if(inFlight.current||!canManage||!ready||changes.length||!!row.taskCreated!==edit||(edit&&(!canEditProductionLinkedTask(getCurrentUser())||!row.assignmentId)))return;
+    if(inFlight.current||!canManage||!ready||hasChanges||!!row.taskCreated!==edit||(edit&&(!canEditProductionLinkedTask(getCurrentUser())||!row.assignmentId)))return;
     setError('');inFlight.current=true;dirtyRef.current='saving';setSaving(true);
     try{
       const [projects,clients,workflows,taskEmployees,taskProcesses]=await Promise.all([apiCall('/projects'),apiCall('/clients'),apiCall('/projects/workflows'),edit?apiCall('/users'):Promise.resolve(employees),edit?apiCall('/processes'):Promise.resolve(processes)]);
@@ -1821,7 +1839,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
     finally{inFlight.current=false;setSaving(false);}
   };
   const saveLinkedTask=async (form,existingId)=>{
-    if(!canManage||!canEditProductionLinkedTask(getCurrentUser())||inFlight.current||!ready||changes.length||!modal?.linkedTask||existingId!==modal.linkedTask.id||!modal.linkedChoices.some(t=>t.id===existingId))throw new Error('Reload Work Details before updating the linked task.');
+    if(!canManage||!canEditProductionLinkedTask(getCurrentUser())||inFlight.current||!ready||hasChanges||!modal?.linkedTask||existingId!==modal.linkedTask.id||!modal.linkedChoices.some(t=>t.id===existingId))throw new Error('Reload Work Details before updating the linked task.');
     const prepared=prepareLinkedProcessEdit(form,modal.linkedTask,modal.processSet);
     if(prepared.request&&!window.confirm('Update the process set for this file? Existing selected processes retain their task IDs. Other changed fields apply to the selected processes.'))throw new Error('Update cancelled. No changes were saved.');
     form=prepared.taskPayload;
@@ -1851,14 +1869,14 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
     if(!await saveRecord(next))throw new Error('Work Details row could not be saved. Check the record or its protected allocation.');
   };
   const reassignLinkedTask=async request=>{
-    if(!canManage||!canEditProductionLinkedTask(getCurrentUser())||inFlight.current||!ready||changes.length||!modal?.linkedTask)throw new Error('Reload Work Details before reassigning.');
+    if(!canManage||!canEditProductionLinkedTask(getCurrentUser())||inFlight.current||!ready||hasChanges||!modal?.linkedTask)throw new Error('Reload Work Details before reassigning.');
     inFlight.current=true;dirtyRef.current='saving';setSaving(true);setError('');setMessage('');
     try {
       const result=await apiCall(`/jobs/${job.id}/production/work-details/${modal.row.assignmentId}/tasks/${modal.linkedTask.id}/handover`,'POST',request);
       if(!Array.isArray(result))throw new Error('Reassignment response could not be verified. Refresh before retrying.');
       const fresh=normalizeRows(result),byKey=new Map(fresh.map(r=>[r.key,r]));
       const next=rows.flatMap(r=>byKey.has(r.key)?[byKey.get(r.key)]:[]);const shown=new Set(next.map(r=>r.key));fresh.forEach(r=>{if(!shown.has(r.key))next.push(r);});
-      setRows(next);setOriginal(Object.fromEntries(fresh.map(r=>[r.key,r])));dirtyRef.current=!!finalDirty;setModal(null);setMessage('Task reassigned successfully.');onSaved(job.id,job.jobIdCode);
+      setRows(next);setOriginal(Object.fromEntries(fresh.map(r=>[r.key,r])));dirtyRef.current=!!finalDirty;setModal(null);setMessage(request.shareMode?'Task shared successfully.':'Task reassigned successfully.');onSaved(job.id,job.jobIdCode);
     }catch(e){setError(e.message||'Could not reassign task.');throw e;}
     finally{inFlight.current=false;setSaving(false);}
   };
@@ -1895,7 +1913,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
     finally{inFlight.current=false;dirtyRef.current=!!finalDirty;setSaving(false);}
   };
   const saveBulkLinkedTasks=async request=>{
-    if(inFlight.current||!ready||changes.length||!canManage||!canEditProductionLinkedTask(getCurrentUser())||!modal?.bulkLinkedRows)throw new Error('Reload Work Details before updating selected tasks.');
+    if(inFlight.current||!ready||hasChanges||!canManage||!canEditProductionLinkedTask(getCurrentUser())||!modal?.bulkLinkedRows)throw new Error('Reload Work Details before updating selected tasks.');
     inFlight.current=true;dirtyRef.current='saving';setSaving(true);setError('');setMessage('');
     let committed=false;
     try {
@@ -1915,7 +1933,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
     }finally{inFlight.current=false;dirtyRef.current=!!finalDirty;setSaving(false);}
   };
   const saveBulkTasks=async form=>{
-    if(inFlight.current||!ready||changes.length||!modal?.bulkRows?.length)throw new Error('Save Work Details changes before creating tasks.');
+    if(inFlight.current||!ready||hasChanges||!modal?.bulkRows?.length)throw new Error('Save Work Details changes before creating tasks.');
     const allocations=modal.bulkRows.map(snapshot=>{
       const row=rows.find(r=>r.key===snapshot.key);
       if(!row||bulkTaskRowIssue(row,job.pageCount))throw new Error('A selected record is no longer eligible. Close the form and review Work Details.');
@@ -1953,11 +1971,23 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
     return false;
   };
   const saveAll=async()=>{
-    if(!canManage||(!changes.length&&!finalDirty)||inFlight.current)return;
-    setSaveAllSuccess(false);setSavingAll(true);
+    if(!canManage||(!hasChanges&&!finalDirty)||inFlight.current||savingAll)return;
+    setError('');setSaveAllSuccess(false);setSavingAll(true);
     try {
       const plan=prepareWorkBoundaries(rows,changes.map(r=>r.key),original,job.pageCount,locked);
-      if(!changes.length||await save(changes[0],false,plan.rows,plan.keys)){
+      let savedRows=rows;
+      if(!changes.length||await save(changes[0],false,plan.rows,plan.keys,(_id,displayed)=>{savedRows=displayed;})){
+        if(orderDirty||(rows.some(r=>r.displayOrder!=null)&&changes.some(r=>!r.assignmentId))){
+          inFlight.current=true;dirtyRef.current='saving';setSaving(true);
+          try {
+            const orderedIds=savedRows.map(r=>r.assignmentId);
+            if(orderedIds.some(id=>!id))throw new Error('Save all new records before saving their order.');
+            const result=await apiCall(`/jobs/${job.id}/production/work-details/display-order`,'PUT',orderedIds);
+            const fresh=normalizeRows(result);
+            setRows(fresh);setOriginal(Object.fromEntries(fresh.map(r=>[r.key,r])));setOrderDirty(false);
+          }catch(e){setError('Could not save row order: '+e.message);return;}
+          finally{inFlight.current=false;setSaving(false);}
+        }
         if(finalDirty){inFlight.current=true;dirtyRef.current='saving';setSaving(true);try{const updated=await apiCall(`/jobs/${job.id}/production/work-details/file-status`,'PUT',{qcStatus:finalStatus});setSavedFinalStatus(finalStatus);onFinalStatusSaved(updated);}catch(e){setError('Could not save File Status: '+e.message+(changes.length?' (Work Details records were saved.)':''));return;}finally{inFlight.current=false;setSaving(false);}}
 
         setSaveAllSuccess(true);
@@ -1983,14 +2013,14 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
       const result=selected.length?await apiCall(`/jobs/${job.id}/production/work-details`,'PUT',selected.map(r=>payload(r,true))):[];
       const fresh=normalizeRows(result);
       // If another user added a record meanwhile, keep it rather than deleting an unseen record.
-      setRows(fresh);setOriginal(Object.fromEntries(fresh.map(r=>[r.key,r])));
+      setRows(fresh);setOriginal(Object.fromEntries(fresh.map(r=>[r.key,r])));setOrderDirty(false);
       successTimers.current.forEach(clearTimeout);successTimers.current.clear();setSuccessRows({});setSaveAllSuccess(false);
       dirtyRef.current=false;
       setMessage(fresh.length?'Selected records removed. Other newly saved records were retained.':'All Work Details removed. Source files, linked tasks and work history retained.');
       if(selected.length)onSaved(job.id,job.jobIdCode);
     } finally {inFlight.current=false;setSaving(false);}
   };
-  useLayoutEffect(()=>{dirtyRef.current=inFlight.current?'saving':!!modal||!!noteRow||!!sourceModal||deleteAllOpen||!!sourceDelete||managePrefix||manageSuffix||manageChecklist||rangeOpen||finalDirty||changes.length>0;return()=>{dirtyRef.current=false;};});
+  useLayoutEffect(()=>{dirtyRef.current=inFlight.current?'saving':!!modal||!!noteRow||!!sourceModal||deleteAllOpen||!!sourceDelete||managePrefix||manageSuffix||manageChecklist||rangeOpen||finalDirty||hasChanges;return()=>{dirtyRef.current=false;};});
   const employeeName=(id,name)=>name||employees.find(u=>String(u.id)===String(id))?.fullName||employees.find(u=>String(u.id)===String(id))?.userCode||'—';
   const activeSource=sources.find(f=>f.id===sourceId);
   const info=[['Client',job.clientName],['Project',job.projectName],['Task Name',job.workflowName],['Receive Date',fmtDate(job.receiveDate)],['Job ID',job.jobIdCode],['ISBN',job.xmlIsbn],['Batch',job.batch],['Title Name',job.titleName],['Page',job.pageCount],['PDF Type',job.pdfInputType],['Complexity',job.complexity]];
@@ -2042,7 +2072,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
         <ProductionDriveLink key={job.id} jobId={job.id} jobCode={job.jobIdCode}/>
         <button type="button" className="prod-bulk-edit-btn prod-source-add-btn" disabled={saving||!ready} onClick={()=>{const empty=activeSource&&!rows.some(r=>r.sourceFileId===activeSource.id);setSourceText(empty?(activeSource.pageCount==null&&/ [0-9]+$/.test(activeSource.filename)?`"${activeSource.filename}"`:activeSource.filename):'');setSourcePages(empty?String(activeSource.pageCount??''):'');setError('');resetPdfSelection();setSourceModal('single');}}>Add File</button>
         <button type="button" className="prod-bulk-edit-btn prod-source-import-btn" disabled={saving||!ready} onClick={()=>{setSourceText('');setSourcePages('');setBulkPrefix('');setBulkSuffix('');setError('');resetPdfSelection();setSourceModal('bulk');}}>Bulk Import</button>
-        {bulkTaskMode?<><span className="prod-bulk-task-count" role="status">{selectedBulkRows.length} selected</span>{bulkEditing&&selectedBulkRows.some(r=>r.taskUpdateProtected)&&selectedBulkRows.some(r=>!r.taskUpdateProtected)&&<button type="button" className="prod-bulk-deselect-btn" disabled={saving} title="Keep only unstarted records for employee/process changes" onClick={()=>setBulkTaskKeys(selectedBulkRows.filter(r=>!r.taskUpdateProtected).map(r=>r.key))}>Exclude protected ({selectedBulkRows.filter(r=>r.taskUpdateProtected).length})</button>}<button type="button" className="prod-bulk-deselect-btn" disabled={saving} onClick={closeBulkTaskMode}>{bulkEditing?'Cancel Bulk Edit':'Cancel Bulk Task'}</button><button type="button" className="prod-bulk-edit-btn prod-bulk-task-btn" disabled={bulkTaskBusy||!selectedBulkRows.length} onClick={bulkEditing?openBulkLinkedEdit:openBulkTaskForm}>{bulkEditing?'Edit Tasks':'Create Task'} ({selectedBulkRows.length})</button></>:<><button type="button" className="prod-bulk-edit-btn prod-bulk-task-btn" disabled={bulkTaskBusy||!eligibleBulkRows.length} title={changes.length?'Save unsaved edits first':'Select multiple saved records without linked tasks'} onClick={()=>{setBulkTaskKeys([]);setBulkTaskMode(true);setError('');setMessage('');}}>Bulk Task</button>{canEditProductionLinkedTask(getCurrentUser())&&<button type="button" className="prod-bulk-edit-btn prod-bulk-task-btn" disabled={bulkTaskBusy||!rows.some(r=>!bulkLinkedTaskRowIssue(r))} title={changes.length?'Save unsaved edits first':'Select existing linked tasks to edit'} onClick={()=>{setBulkTaskKeys([]);setBulkTaskMode('edit');setError('');setMessage('');}}>Bulk Edit Task</button>}</>}
+        {bulkTaskMode?<><span className="prod-bulk-task-count" role="status">{selectedBulkRows.length} selected</span>{bulkEditing&&selectedBulkRows.some(r=>r.taskUpdateProtected)&&selectedBulkRows.some(r=>!r.taskUpdateProtected)&&<button type="button" className="prod-bulk-deselect-btn" disabled={saving} title="Keep only unstarted records for employee/process changes" onClick={()=>setBulkTaskKeys(selectedBulkRows.filter(r=>!r.taskUpdateProtected).map(r=>r.key))}>Exclude protected ({selectedBulkRows.filter(r=>r.taskUpdateProtected).length})</button>}<button type="button" className="prod-bulk-deselect-btn" disabled={saving} onClick={closeBulkTaskMode}>{bulkEditing?'Cancel Bulk Edit':'Cancel Bulk Task'}</button><button type="button" className="prod-bulk-edit-btn prod-bulk-task-btn" disabled={bulkTaskBusy||!selectedBulkRows.length} onClick={bulkEditing?openBulkLinkedEdit:openBulkTaskForm}>{bulkEditing?'Edit Tasks':'Create Task'} ({selectedBulkRows.length})</button></>:<><button type="button" className="prod-bulk-edit-btn prod-bulk-task-btn" disabled={bulkTaskBusy||!eligibleBulkRows.length} title={hasChanges?'Save unsaved edits first':'Select multiple saved records without linked tasks'} onClick={()=>{setBulkTaskKeys([]);setBulkTaskMode(true);setError('');setMessage('');}}>Bulk Task</button>{canEditProductionLinkedTask(getCurrentUser())&&<button type="button" className="prod-bulk-edit-btn prod-bulk-task-btn" disabled={bulkTaskBusy||!rows.some(r=>!bulkLinkedTaskRowIssue(r))} title={hasChanges?'Save unsaved edits first':'Select existing linked tasks to edit'} onClick={()=>{setBulkTaskKeys([]);setBulkTaskMode('edit');setError('');setMessage('');}}>Bulk Edit Task</button>}</>}
         {bulkTaskMode&&selectedBulkRows.length>0&&<span className="prod-bulk-selected-pages" role="status" aria-atomic="true"><span>SELECTED PAGES</span><strong>{selectedBulkPages}</strong></span>}
         {refreshIcon}<button type="button" className="prod-bulk-edit-btn prod-manage-prefix-btn" disabled={saving||!ready} onClick={()=>setManagePrefix(true)}>⚙ Manage Prefix</button><button type="button" className="prod-bulk-edit-btn prod-manage-suffix-btn" disabled={saving||!ready} onClick={()=>setManageSuffix(true)}>⚙ Manage Suffix</button><button type="button" className="prod-bulk-edit-btn" disabled={saving||!ready} onClick={()=>setManageChecklist(true)}>⚙ Manage Checklist</button>
       </div>
@@ -2055,9 +2085,18 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
           const rowProcess=id=>r.processNames?.[id]||(id===r.processId?r.processName:'')||processes.find(p=>String(p.id)===id)?.name||'—';
           const qcEmployees=workQcEmployees(r,rowProcess,rowEmployee);
           const bulkIssue=bulkTaskMode?bulkIssueForRow(r):'';
-          return <tr key={r.key} ref={r.key===focusKey?focusedRowRef:null} tabIndex={r.key===focusKey?-1:undefined} className={[bulkTaskMode&&!bulkIssue&&bulkTaskKeys.includes(r.key)?'prod-bulk-task-selected':'',r.key===focusKey?'prod-validation-target-row':''].filter(Boolean).join(' ')}>
+          const moveDisabled=disabled||savingAll||!!bulkTaskMode;
+          return <tr key={r.key} ref={r.key===focusKey?focusedRowRef:null} tabIndex={r.key===focusKey?-1:undefined}
+            onDragOver={e=>{if(!moveDisabled&&dragRecord.current&&dragRecord.current!==r.key){e.preventDefault();e.dataTransfer.dropEffect='move';setDragTarget(r.key);}}}
+            onDrop={e=>{if(!dragRecord.current)return;e.preventDefault();if(!moveDisabled)moveRecord(dragRecord.current,r.key);endRowDrag();}}
+            className={[bulkTaskMode&&!bulkIssue&&bulkTaskKeys.includes(r.key)?'prod-bulk-task-selected':'',r.key===focusKey?'prod-validation-target-row':'',dragTarget===r.key?'prod-work-row-drop':''].filter(Boolean).join(' ')}>
             {bulkTaskMode&&<td className="prod-bulk-task-select" title={bulkIssue||(bulkEditing?'Select record for bulk task edit':'Select record for bulk task creation')}><input type="checkbox" aria-label={`Select record ${i+1} for bulk task${bulkEditing?' edit':''}`} checked={!bulkIssue&&bulkTaskKeys.includes(r.key)} disabled={bulkTaskBusy||!!bulkIssue} onChange={e=>toggleBulkRow(r.key,e.target.checked)}/></td>}
-            <td>{i+1}</td>
+            <td><div className="prod-work-row-order">
+              <span className="prod-work-drag-handle" draggable={!moveDisabled} title="Drag to move this record" aria-hidden="true" onDragStart={e=>{if(moveDisabled){e.preventDefault();return;}dragRecord.current=r.key;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',String(r.key));}} onDragEnd={endRowDrag}>⠿</span>
+              <span>{i+1}</span><span className="prod-work-row-arrows">
+                <button type="button" title="Move up" aria-label={`Move record ${i+1} up`} disabled={moveDisabled||i===0} onClick={()=>moveRecord(r.key,rows[i-1]?.key)}>▴</button>
+                <button type="button" title="Move down" aria-label={`Move record ${i+1} down`} disabled={moveDisabled||i===rows.length-1} onClick={()=>moveRecord(r.key,rows[i+1]?.key)}>▾</button>
+              </span></div></td>
             <td><div className="prod-work-chapter-cell"><FileSplitDropdown row={r} catalog={suffixCatalog} prefixes={prefixes} disabled={disabled} onSelect={(choice,numbering)=>{clearRowSuccess(r.key);setSaveAllSuccess(false);setError('');setMessage('');setRows(old=>reconcileWorkSuffixes(old,old.map(x=>x.key===r.key?classifyWorkRow(x,choice,old,numbering):x),suffixProtected));}}/><button type="button" className="prod-bulk-edit-btn prod-work-add-split" data-split={splitType} style={prefixStyle(prefixes,splitType)} title={shortcut===undefined?'Select an active File Split and suffix first':shortcut===null?'Add a section of this source below':`Add ${shortcut.prefix} section below`} aria-label={`Add section below row ${i+1}`} disabled={disabled||shortcut===undefined} onClick={()=>add(shortcut,r.key)}>+</button></div></td>
             <td title={job.xmlIsbn||''}><span className="prod-work-isbn-text">{workCellValue(job.xmlIsbn)}</span></td>
             <td title={r.sourceFileName?`Source: ${r.sourceFileName}`:r.pdfName||''}><ArticleNameCell row={r} disabled={disabled} onChange={value=>{setError('');setMessage('');clearRowSuccess(r.key);setSaveAllSuccess(false);setRows(prev=>reconcileWorkSuffixes(prev,prev.map(x=>x.key===r.key?(x.sourceFileId?{...x,pdfName:normalizePdfName(value)}:changeArticleBase(x,value,prev,!x.assignmentId,recordSuffix(suffixCatalog,x.chapterArticleBatch).numbering)):x),suffixProtected));}}/></td>
@@ -2073,21 +2112,21 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
             <td><select className={`inline-select prod-work-status ${workStatusClass(r.liveStatus||r.status)}`} aria-label={`Status for work details row ${i+1}`} value={defaultWorkStatus(dirty(r)||r.pendingTaskChanges?r.status:r.liveStatus||r.status)} disabled={disabled} onChange={e=>update(r.key,'status',e.target.value)}><WorkStatusChoices status={dirty(r)||r.pendingTaskChanges?r.status:r.liveStatus||r.status}/></select>{r.groupConflict&&!r.pendingTaskChanges&&<small title="Linked assignments changed in Tasks. Local editing is allowed; task updates require review.">Review Tasks</small>}</td>
             <td><div className="prod-work-task-actions">
               <button type="button" className="prod-work-create-task" data-created={workTaskIconState(r).created?'true':'false'}
-                disabled={r.taskCreated||bulkTaskMode||saving||!ready||changes.length>0||!r.assignmentId||workTaskUpdateBlocked(r)}
+                disabled={r.taskCreated||bulkTaskMode||saving||!ready||hasChanges||!r.assignmentId||workTaskUpdateBlocked(r)}
                 aria-label={`${workTaskIconState(r).label}, row ${i+1}`} aria-haspopup={r.taskCreated?undefined:'dialog'}
-                title={r.taskCreated?'Task created':changes.length?'Save unsaved edits first':workTaskUpdateBlocked(r)?'Review protected or changed allocations in Task Management.':workTaskIconState(r).label}
+                title={r.taskCreated?'Task created':hasChanges?'Save unsaved edits first':workTaskUpdateBlocked(r)?'Review protected or changed allocations in Task Management.':workTaskIconState(r).label}
                 onClick={r.taskCreated?undefined:()=>{if(!r.chapterArticleBatch||!r.startPage||!r.endPage||optionalWorkIssue(r,job.pageCount)){setError('Select File Split and enter a valid Start and End Page before creating tasks.');return;}setError('');openTaskForm({...r,assignedDate:r.assignedDate||localWorkDate(),status:defaultWorkStatus(r.status)});}}><WorkTaskIcon/></button>
-              {r.pendingTaskChanges&&<button type="button" className="prod-work-icon prod-work-task-update" disabled={bulkTaskMode||saving||!ready||changes.length>0||!r.assignmentId||workTaskUpdateBlocked(r)} title="Update linked tasks with saved changes" aria-label={`Update linked tasks row ${i+1}`} onClick={()=>sendTask(r)}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button>}
-              {r.pendingTaskChanges&&<button type="button" className="prod-work-icon" disabled={bulkTaskMode||saving||changes.length>0} title="Discard pending task changes" aria-label={`Discard pending task changes row ${i+1}`} onClick={()=>sendTask(r,true)}>↶</button>}
+              {r.pendingTaskChanges&&<button type="button" className="prod-work-icon prod-work-task-update" disabled={bulkTaskMode||saving||!ready||hasChanges||!r.assignmentId||workTaskUpdateBlocked(r)} title="Update linked tasks with saved changes" aria-label={`Update linked tasks row ${i+1}`} onClick={()=>sendTask(r)}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button>}
+              {r.pendingTaskChanges&&<button type="button" className="prod-work-icon" disabled={bulkTaskMode||saving||hasChanges} title="Discard pending task changes" aria-label={`Discard pending task changes row ${i+1}`} onClick={()=>sendTask(r,true)}>↶</button>}
               {r.pendingTaskChanges&&workTaskUpdateBlocked(r)&&<small>Saved locally · Review Tasks</small>}
             </div></td>
             <td><WorkNoteIcon row={r} index={i} onOpen={openNote}/></td>
-            <td className="prod-work-compact-action"><button type="button" className="tm-action-btn prod-work-task-edit" title={!r.taskCreated?"Create task first":!canEditProductionLinkedTask(getCurrentUser())?"Task edit access required":changes.length?"Save unsaved edits first":"Edit Task"} aria-label={`Edit Task row ${i+1}`} disabled={!r.taskCreated||!canEditProductionLinkedTask(getCurrentUser())||bulkTaskMode||saving||!ready||changes.length>0||!r.assignmentId||!linkedTaskChoices(r).length} onClick={()=>openTaskForm(r,null,true)}>✏️</button></td>
+            <td className="prod-work-compact-action"><button type="button" className="tm-action-btn prod-work-task-edit" title={!r.taskCreated?"Create task first":!canEditProductionLinkedTask(getCurrentUser())?"Task edit access required":hasChanges?"Save unsaved edits first":"Edit Task"} aria-label={`Edit Task row ${i+1}`} disabled={!r.taskCreated||!canEditProductionLinkedTask(getCurrentUser())||bulkTaskMode||saving||!ready||hasChanges||!r.assignmentId||!linkedTaskChoices(r).length} onClick={()=>openTaskForm(r,null,true)}>✏️</button></td>
             <td className="actions-col prod-work-compact-action"><ProductionRowSave isSaving={savingKeys.includes(r.key)} isSuccess={!!successRows[r.key]} isModified={dirty(r)} busy={disabled} label={`Save work details row ${i+1}`} buttonText="" onSave={()=>saveRecord(r)}/></td>
             <td className="prod-work-compact-action"><button type="button" className="prod-work-icon" title={r.taskCreated?'Remove Work Details only; keep linked tasks and history':'Delete allocation'} aria-label={`Delete allocation row ${i+1}`} disabled={saving||!ready} onClick={()=>remove(r)}>🗑️</button></td>
           </tr>;
         })}</tbody><WorkPageFooter counts={footerCounts} bulk={bulkTaskMode}/></table></div>
-      <div className="prod-work-toolbar"><label className="prod-final-status"><span>FINAL STATUS</span><select aria-label="File Status" className={`inline-select qc-status-pill qc-sp-${finalStatus.toLowerCase()}`} value={finalStatus} disabled={saving||!ready} onChange={e=>{const next=e.target.value;if(next==='UPLOADED'&&savedFinalStatus!=='UPLOADED'){if(changes.length){setError('Save Work Details changes before uploading.');return;}requestQcUpload(job);return;}setFinalStatus(next);setSaveAllSuccess(false);}}>{QC_STATUS_OPTIONS.map(x=><option key={x} value={x}>{x}</option>)}</select></label>{showChecklist&&<ChecklistButton onClick={openManualChecklist}/>}<span className="prod-work-meta" role="status">{saving?'Saving...':message|| (changes.length?`${changes.length} unsaved change(s)`:'')}</span><span className="prod-work-meta">{rows.length} records</span>{(changes.length>0||finalDirty)&&<button type="button" className="prod-bulk-deselect-btn" disabled={saving} onClick={()=>{setRows(Object.values(original));setFinalStatus(savedFinalStatus);setError('');setMessage('');}}>Cancel Changes</button>}<ProductionRowSave isSaving={savingAll} isSuccess={saveAllSuccess&&!changes.length&&!finalDirty} isModified={changes.length>0||finalDirty} busy={saving||!ready} label="Save All Work Details" buttonText="Save All" onSave={saveAll}/><button type="button" className="prod-bulk-edit-btn prod-work-report-btn" disabled={saving||!ready} onClick={()=>setReportOpen(true)}>📥 Save Report</button><button type="button" className="prod-bulk-edit-btn prod-work-delete-all" disabled={saving||!ready||!rows.length} onClick={()=>setDeleteAllOpen(true)}>🗑️ Delete All</button></div>
+      <div className="prod-work-toolbar"><label className="prod-final-status"><span>FINAL STATUS</span><select aria-label="File Status" className={`inline-select qc-status-pill qc-sp-${finalStatus.toLowerCase()}`} value={finalStatus} disabled={saving||!ready} onChange={e=>{const next=e.target.value;if(next==='UPLOADED'&&savedFinalStatus!=='UPLOADED'){if(hasChanges){setError('Save Work Details changes before uploading.');return;}requestQcUpload(job);return;}setFinalStatus(next);setSaveAllSuccess(false);}}>{QC_STATUS_OPTIONS.map(x=><option key={x} value={x}>{x}</option>)}</select></label>{showChecklist&&<ChecklistButton onClick={openManualChecklist}/>}<span className="prod-work-meta" role="status">{saving?'Saving...':message|| (changes.length?`${changes.length} unsaved change(s)`:orderDirty?'Unsaved row order':'')}</span><span className="prod-work-meta">{rows.length} records</span>{(hasChanges||finalDirty)&&<button type="button" className="prod-bulk-deselect-btn" disabled={saving} onClick={()=>{setRows(Object.values(original));setOrderDirty(false);endRowDrag();setFinalStatus(savedFinalStatus);setError('');setMessage('');}}>Cancel Changes</button>}<ProductionRowSave isSaving={savingAll} isSuccess={saveAllSuccess&&!hasChanges&&!finalDirty} isModified={hasChanges||finalDirty} busy={saving||!ready} label="Save All Work Details" buttonText="Save All" onSave={saveAll}/><button type="button" className="prod-bulk-edit-btn prod-work-report-btn" disabled={saving||!ready} onClick={()=>setReportOpen(true)}>📥 Save Report</button><button type="button" className="prod-bulk-edit-btn prod-work-delete-all" disabled={saving||!ready||!rows.length} onClick={()=>setDeleteAllOpen(true)}>🗑️ Delete All</button></div>
     </>}
     {noteRow&&<WorkNoteModal key={noteRow.key} job={job} row={noteRow} anchor={noteAnchor} canManage={canManage} onClose={()=>setNoteRow(null)} onSaved={syncNote} persistRecord={persistNoteRecord} guardRef={noteGuardRef}/>}
     {canManage&&<>
@@ -2128,7 +2167,7 @@ const ProductionWorkDetails = ({ job, onSaved, onFinalStatusSaved, dirtyRef, req
     {sourceDelete?.all&&createPortal(<BulkReconfirmDeleteProductionModal selectedIds={sourceDelete.ids} selectedCount={sourceDelete.ids.length} sourceFiles onClose={()=>{if(!inFlight.current)setSourceDelete(null);}} onDelete={deleteSources}/>,document.body)}
     {sourceDelete&&!sourceDelete.all&&<WorkDetailsDeleteModal sourceFile row={{pdfName:sourceDelete.file.filename}} saving={saving} error={error} onClose={()=>{if(!inFlight.current){setSourceDelete(null);setError('');}}} onDelete={confirmSourceRemove}/>}
     {rangeOpen&&<WorkSplitRangeModal rows={rows} prefixes={prefixes} catalog={suffixCatalog} isProtected={r=>!!r.taskCreated||!!locked(r)} onClose={()=>setRangeOpen(false)} onApply={plan=>{if(inFlight.current||!ready)return;plan.changedKeys.forEach(clearRowSuccess);setRows(plan.rows);setSaveAllSuccess(false);setError('');setMessage(`${plan.changedKeys.length} record(s) classified. Save All to persist changes.`);setRangeOpen(false);}}/>}
-    {reportOpen&&<WorkDetailsReportModal jobId={job.id} unsaved={changes.length>0||finalDirty} onClose={()=>setReportOpen(false)}/>}
+    {reportOpen&&<WorkDetailsReportModal jobId={job.id} unsaved={hasChanges||finalDirty} onClose={()=>setReportOpen(false)}/>}
     {deleteAllOpen&&createPortal(<BulkReconfirmDeleteProductionModal selectedCount={rows.length} workDetails onClose={()=>{if(!inFlight.current)setDeleteAllOpen(false);}} onDelete={confirmDeleteAll}/>,document.body)}
     {managePrefix&&<ManagePrefixModal catalog={prefixes} onChange={async list=>{lookupCache.current.clear();setPrefixes(list);setSuffixCatalog(await apiCall('/jobs/production/work-details/suffixes'));}} onClose={()=>setManagePrefix(false)}/>}
     {manageSuffix&&<ManageSuffixModal catalog={suffixCatalog} prefixes={prefixes.filter(x=>!x.deleted)} onChange={list=>{lookupCache.current.clear();setSuffixCatalog(list);}} onClose={()=>setManageSuffix(false)}/>}

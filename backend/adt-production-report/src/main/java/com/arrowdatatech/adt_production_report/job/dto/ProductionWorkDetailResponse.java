@@ -24,6 +24,9 @@ public class ProductionWorkDetailResponse {
     @lombok.Setter private java.util.Map<UUID,String> employeeNames;
     @lombok.Setter private java.util.Map<UUID,String> processNames;
     @lombok.Setter private java.util.Map<UUID,java.util.List<UUID>> processEmployeeIds;
+    @lombok.Setter
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Integer displayOrder;
     @lombok.Setter private UUID sourceFileId;
     @lombok.Setter private String sourceFileName;
     @lombok.Setter private Integer sourcePageCount;

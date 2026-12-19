@@ -66,6 +66,13 @@ public class JobController {
                                 productionAllocationService.save(id, changes)));
         }
 
+        @PutMapping("/{id}/production/work-details/display-order")
+        @PreAuthorize("@workDetailsAccess.canManage()")
+        public ResponseEntity<ApiResponse<List<ProductionWorkDetailResponse>>> saveProductionDisplayOrder(
+                        @PathVariable UUID id,@RequestBody List<UUID> orderedIds) {
+                return ResponseEntity.ok(ApiResponse.success("Work Details order saved",productionAllocationService.saveDisplayOrder(id,orderedIds)));
+        }
+
         @PostMapping("/{id}/production/work-details/{recordId}/create-task")
         @PreAuthorize("@workDetailsAccess.canManage()")
         public ResponseEntity<ApiResponse<List<ProductionWorkDetailResponse>>> createProductionTasks(

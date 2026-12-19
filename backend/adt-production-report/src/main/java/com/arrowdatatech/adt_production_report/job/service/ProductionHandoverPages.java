@@ -27,6 +27,15 @@ final class ProductionHandoverPages {
         }
         return new Partition(assigned,done,assigned-done,done==0?null:bounds[0]+"-"+(from-1),from+"-"+to);
     }
+    record Share(int retained,String retainedRange,int transferStart,Partition transferred) {}
+    /** Give recipients the untouched tail; keep at least one unfinished page with the source. */
+    static Share share(Partition original,int count,int remainingStart,int remainingEnd) {
+        if(count<1||count>=original.remaining()) throw new BadRequestException("Share at least one page and leave at least one remaining page with the current employee.");
+        int transferStart=remainingEnd-count+1;
+        int start=remainingStart-original.completed();
+        return new Share(original.original()-count,start+"-"+(transferStart-1),transferStart,
+            new Partition(original.original(),original.completed(),count,original.completedRange(),transferStart+"-"+remainingEnd));
+    }
     /** Deterministic contiguous split; no gaps or overlaps. Earlier recipients receive the remainder. */
     static java.util.List<Partition> split(Partition pages,int recipients,int start) {
         if(recipients<1||recipients>pages.remaining())throw new BadRequestException("Select no more employees than remaining pages.");

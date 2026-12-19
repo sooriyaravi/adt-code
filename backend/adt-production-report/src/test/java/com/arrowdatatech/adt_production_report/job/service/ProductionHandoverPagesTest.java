@@ -27,4 +27,14 @@ class ProductionHandoverPagesTest {
         assertThrows(BadRequestException.class,()->ProductionHandoverPages.split(p,62,41));
         assertThrows(BadRequestException.class,()->ProductionHandoverPages.split(p,0,41));
     }
+    @Test void shareKeepsOriginalWorkerAndOnlyAllocatesTail() {
+        var p=ProductionHandoverPages.validate("1-100",100,100,40,"1-40",41,100);
+        var share=ProductionHandoverPages.share(p,30,41,100);
+        assertEquals(70,share.retained());assertEquals("1-70",share.retainedRange());
+        assertEquals(71,share.transferStart());assertEquals("71-100",share.transferred().remainingRange());
+        var split=ProductionHandoverPages.split(share.transferred(),2,share.transferStart());
+        assertEquals("71-85",split.get(0).remainingRange());assertEquals("86-100",split.get(1).remainingRange());
+        assertThrows(BadRequestException.class,()->ProductionHandoverPages.share(p,60,41,100));
+        assertThrows(BadRequestException.class,()->ProductionHandoverPages.share(p,0,41,100));
+    }
 }

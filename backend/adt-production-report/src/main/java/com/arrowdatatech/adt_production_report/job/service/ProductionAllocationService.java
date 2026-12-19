@@ -105,8 +105,12 @@ public class ProductionAllocationService {
         drafts.sourceFiles(jobId).forEach(f->sourceFiles.put(f.id(),f));
         Map<UUID,Integer> rowOrder=new HashMap<>(); int order=0;
         for(UUID id:sourceLinks.keySet()) rowOrder.put(id,order++);
-        return liveWorkDetails(jobId,true).stream().sorted(Comparator.comparingInt(r->rowOrder.getOrDefault(r.getAssignmentId(),-1))).map(row -> {
+        var customOrder=drafts.displayOrder(jobId);
+        return liveWorkDetails(jobId,true).stream().sorted(Comparator
+            .comparingInt((ProductionWorkDetailResponse r)->customOrder.getOrDefault(r.getAssignmentId(),Integer.MAX_VALUE))
+            .thenComparingInt(r->rowOrder.getOrDefault(r.getAssignmentId(),-1))).map(row -> {
             var visible = overlayPending(jobId,row);
+            visible.setDisplayOrder(customOrder.get(visible.getAssignmentId()));
             visible.setPdfName(names.get(visible.getAssignmentId()));
             visible.setNote(notes.getOrDefault(ProductionDraftStore.noteKey(row),ProductionWorkNote.empty()));
             var link=sourceLinks.get(visible.getAssignmentId());
@@ -117,6 +121,23 @@ public class ProductionAllocationService {
             }
             return visible;
         }).toList();
+    }
+
+    /** Display order only. Reject stale or foreign record IDs; never save allocation fields. */
+    @Transactional
+    public List<ProductionWorkDetailResponse> saveDisplayOrder(UUID jobId,List<UUID> orderedIds) {
+        drafts.lockJob(jobId);
+        if(!jobs.existsById(jobId))throw new BadRequestException("Job not found.");
+        var actual=liveWorkDetails(jobId).stream().map(ProductionWorkDetailResponse::getAssignmentId).toList();
+        validateDisplayOrder(orderedIds,actual);
+        drafts.replaceDisplayOrder(jobId,orderedIds);
+        return getWorkDetails(jobId);
+    }
+
+    static void validateDisplayOrder(List<UUID> orderedIds,List<UUID> actual) {
+        if(orderedIds==null||orderedIds.stream().anyMatch(Objects::isNull)||orderedIds.size()!=actual.size()
+                ||new HashSet<>(orderedIds).size()!=orderedIds.size()||!new HashSet<>(orderedIds).equals(new HashSet<>(actual)))
+            throw new BadRequestException("Work Details records changed. Refresh before saving the row order.");
     }
 
     /** Read saved allocations and live Workwise progress, without pending task edits or timer history. */
@@ -340,7 +361,7 @@ public class ProductionAllocationService {
         return !row.isSharedAssignment();
     }
 
-    public record Handover(UUID fromUserId,UUID toUserId,Integer expectedCompletedPages,Integer remainingStart,Integer remainingEnd,String reason,List<UUID> toUserIds,Boolean recheck) {}
+    public record Handover(UUID fromUserId,UUID toUserId,Integer expectedCompletedPages,Integer remainingStart,Integer remainingEnd,String reason,List<UUID> toUserIds,Boolean recheck,String shareMode,Integer sharePages) {}
 
     /** Keep previous assignments and timers; split a confirmed contiguous remainder or add full-file Valid reviewers. */
     @Transactional
@@ -353,6 +374,9 @@ public class ProductionAllocationService {
             ||new HashSet<>(destinations).size()!=destinations.size()||destinations.contains(request.fromUserId()))
             throw new BadRequestException("Select distinct new employees.");
         boolean recheck=Boolean.TRUE.equals(request.recheck());
+        String shareMode=Objects.toString(request.shareMode(), "");
+        boolean shareSplit="split".equals(shareMode), shareFull="full".equals(shareMode), sharing=shareSplit||shareFull;
+        if ((!shareMode.isEmpty()&&!sharing)||(sharing&&recheck)) throw new BadRequestException("Invalid task sharing mode.");
         drafts.lockJob(jobId);
         tasks.lockActiveTask(taskId).orElseThrow(()->new BadRequestException("Task no longer exists."));
         entityManager.clear();
@@ -371,8 +395,8 @@ public class ProductionAllocationService {
             .orElseThrow(()->new BadRequestException("The original employee is no longer assigned."));
         if(old.isTransferred()||!Objects.equals(old.getPagesCompleted(),request.expectedCompletedPages()))
             throw new BadRequestException("The task has changed. Reload before reassigning.");
-        if(all.stream().anyMatch(a->a.getUser()==null||logs.existsByTaskIdAndUserIdAndStatusIn(taskId,a.getUser().getId(),List.of("Running","On Break")))
-            ||logs.findProductionSessionTimes(List.of(taskId),jobId).stream().anyMatch(r->r[3]==null))
+        if(!sharing&&(all.stream().anyMatch(a->a.getUser()==null||logs.existsByTaskIdAndUserIdAndStatusIn(taskId,a.getUser().getId(),List.of("Running","On Break")))
+            ||logs.findProductionSessionTimes(List.of(taskId),jobId).stream().anyMatch(r->r[3]==null)))
             throw new BadRequestException("Stop all active timers on this task before reassignment.");
         if(all.stream().anyMatch(a->a.getUser()!=null&&destinations.contains(a.getUser().getId())))
             throw new BadRequestException("Select employees who have not previously held this task.");
@@ -383,7 +407,26 @@ public class ProductionAllocationService {
         var employeeIds=new ArrayList<>(group.employees());
         var now=OffsetDateTime.now();
         String jobCode=taskLinks.get(0).getJob().getJobIdCode();
-        if(recheck) {
+        if(shareFull) {
+            String process=task.getProcess()==null?"":Objects.toString(task.getProcess().getName(),"").toLowerCase(Locale.ROOT);
+            if(!(process.contains("valid")||process.matches(".*\\bqc\\b.*")||process.contains("quality control"))
+                ||!Set.of("Pending","In Progress").contains(old.getStatus())||task.getAssignedPages()==null||task.getAssignedPages()<1
+                ||!Objects.equals(old.getAssignedPages(),task.getAssignedPages())||all.stream().anyMatch(a->a.isTransferred()||a.getHandoverRange()!=null))
+                throw new BadRequestException("Full-file sharing requires an active, unsplit QC or Valid allocation.");
+            for(User nextUser:nextUsers) {
+                var next=taskService.newPendingAssignment(task,nextUser,task.getAssignedPages());
+                next.setProductionIsbn(old.getProductionIsbn());next.setProductionRemarks(old.getProductionRemarks());
+                next=employees.saveAndFlush(next);memberIds.add(next.getId());if(!employeeIds.contains(nextUser.getId()))employeeIds.add(nextUser.getId());
+                groups.recordRecheck(jobId,recordId,taskId,old.getId(),next.getId(),"Share full file: "+request.reason().strip(),SecurityUtils.getCurrentUserId());
+                taskService.notifyNewAssignment(next,jobCode);
+            }
+            var job=jobs.findById(jobId).orElseThrow(()->new BadRequestException("Job not found."));
+            if("UPLOADED".equals(job.getQcStatus())||"UPLOADED".equals(job.getFileStatus())) {
+                job.setStatus("PENDING");job.setFileStatus(null);job.setEndDate(null);job.setUploadDate(null);
+            }
+            job.setQcStatus("PENDING");jobs.save(job);
+            task.setStatus(all.stream().allMatch(a->"Pending".equals(a.getStatus()))?"PENDING":"WIP");
+        } else if(recheck) {
             if(task.getProcess()==null||!Objects.toString(task.getProcess().getName(),"").toLowerCase(Locale.ROOT).contains("valid")
                 ||!"Completed".equals(old.getStatus())||old.getCompletedDate()==null||!logs.existsByTaskIdAndUserIdAndStatusIn(taskId,request.fromUserId(),List.of("FINISH"))||task.getAssignedPages()==null||task.getAssignedPages()<1
                 ||all.stream().anyMatch(a->a.isTransferred()||a.getHandoverRange()!=null))
@@ -412,18 +455,28 @@ public class ProductionAllocationService {
                 throw new BadRequestException("Pending allocation has recorded work. Review its status before transferring.");
             var pages=ProductionHandoverPages.validate(old.getHandoverRange()!=null?old.getHandoverRange():task.getAssignedPagesStr(),task.getTotalPages(),
                 old.getAssignedPages(),old.getPagesCompleted(),old.getCompletedPageRange(),request.remainingStart(),request.remainingEnd());
-            var partitions=ProductionHandoverPages.split(pages,nextUsers.size(),request.remainingStart());
-            old.setAssignedPages(pages.completed());old.setTransferred(true);old.setStatus("Completed");
-            old.setHandoverRange(pages.completedRange());old.setUpdatedAt(now);employees.save(old);
+            int transferStart=request.remainingStart();
+            if(shareSplit) {
+                int count=request.sharePages()==null?0:request.sharePages();
+                var shared=ProductionHandoverPages.share(pages,count,request.remainingStart(),request.remainingEnd());
+                transferStart=shared.transferStart();
+                old.setAssignedPages(shared.retained());old.setHandoverRange(shared.retainedRange());
+                pages=shared.transferred();
+            } else {
+                old.setAssignedPages(pages.completed());old.setTransferred(true);old.setStatus("Completed");
+                old.setHandoverRange(pages.completedRange());
+            }
+            var partitions=ProductionHandoverPages.split(pages,nextUsers.size(),transferStart);
+            old.setUpdatedAt(now);employees.save(old);
             for(int i=0;i<nextUsers.size();i++) {
                 var nextUser=nextUsers.get(i);var part=partitions.get(i);
                 var next=taskService.newPendingAssignment(task,nextUser,part.remaining());
                 next.setHandoverRange(part.remainingRange());next.setProductionIsbn(old.getProductionIsbn());next.setProductionRemarks(old.getProductionRemarks());
                 next=employees.saveAndFlush(next);memberIds.add(next.getId());if(!employeeIds.contains(nextUser.getId()))employeeIds.add(nextUser.getId());
-                groups.recordHandover(jobId,recordId,taskId,old.getId(),next.getId(),request.fromUserId(),nextUser.getId(),part,request.reason().strip(),SecurityUtils.getCurrentUserId());
-                taskService.notifyHandover(request.fromUserId(),next,jobCode);
+                groups.recordHandover(jobId,recordId,taskId,old.getId(),next.getId(),request.fromUserId(),nextUser.getId(),part,(shareSplit?"Share remaining pages: ":"")+request.reason().strip(),SecurityUtils.getCurrentUserId());
+                if(shareSplit)taskService.notifyNewAssignment(next,jobCode);else taskService.notifyHandover(request.fromUserId(),next,jobCode);
             }
-            task.setStatus(pages.completed()==0&&active.size()==1?"PENDING":"WIP");
+            task.setStatus(shareSplit?(all.stream().allMatch(a->"Pending".equals(a.getStatus()))?"PENDING":"WIP"):(pages.completed()==0&&active.size()==1?"PENDING":"WIP"));
         }
         groups.save(recordId,employeeIds,group.processes(),memberIds);
         groups.setTaskScope(recordId,task.getChapterArticleBatch());
@@ -1202,6 +1255,7 @@ public class ProductionAllocationService {
                 if(base!=null&&!savedId.equals(base.getAssignmentId())) {
                     boolean targetDraft=publish ? c.grouped() || wantsGroup(c) || !base.isTaskCreated() : base.isDraft();
                     if(targetDraft) drafts.moveWorkNote(jobId,ProductionDraftStore.noteKey(base),"record:"+savedId);
+                    drafts.moveDisplayOrder(jobId,base.getAssignmentId(),savedId);
                 }
                 // On ordinary Save/Save All the effective local status is authoritative.
                 // Publishing already-saved changes transfers their timestamps rather than resetting them.
@@ -1256,6 +1310,7 @@ public class ProductionAllocationService {
         if(base==null) throw new BadRequestException("Select a saved Work Details record.");
         if(base.isHandoverProtected()) throw new BadRequestException("A record with handover history cannot be removed from Work Details.");
         UUID id=base.getAssignmentId();
+        drafts.removeDisplayOrder(jobId,id);
         drafts.deleteWorkNote(jobId,ProductionDraftStore.noteKey(base));
         drafts.clearPending(jobId,id);
         drafts.deleteWorkTimes(jobId,id,false);

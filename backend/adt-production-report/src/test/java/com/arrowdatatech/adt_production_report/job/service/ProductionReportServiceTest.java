@@ -44,6 +44,16 @@ class ProductionReportServiceTest {
         assertEquals("Employee A",data.rows().get(0)[10]);assertEquals("",data.rows().get(0)[13]);assertEquals("",data.rows().get(0)[14]);assertEquals("PENDING",data.rows().get(0)[15]);assertEquals("Not Created",data.rows().get(0)[16]);
         assertEquals("0012345678901",data.summary()[5]);
     }
+    @Test void customDisplayOrderOverridesSourceAndPageSorting() {
+        var first=row(SOURCE_A,"FM","FM_Book",1,20).toBuilder().displayOrder(1).build();
+        var second=row(SOURCE_B,"BKM-ref","References",1,10).toBuilder().displayOrder(0).build();
+        var newRow=row(SOURCE_A,"BDM-chap1","Chapter",21,30);
+        var data=ProductionReportService.reportData(book(),List.of(first,newRow,second),
+            List.of(new ProductionSourceFile(SOURCE_A,"Book",600),new ProductionSourceFile(SOURCE_B,"References",10)),Map.of(),Map.of());
+        assertEquals("References",data.rows().get(0)[3]);
+        assertEquals("FM_Book",data.rows().get(1)[3]);
+        assertEquals("Chapter",data.rows().get(2)[3]);
+    }
     @Test void workDetailsIsbnAlwaysUsesParentProductionRecord() {
         var legacy=row(SOURCE_A,"FM","FM_Book",1,20).toBuilder().isbn("OLD-ROW-ISBN").build();
         var missing=legacy.toBuilder().isbn(null).build();
@@ -321,7 +331,7 @@ class ProductionReportServiceTest {
     }
     @Test void standaloneChecklistPdfContainsSavedStatesAndApprovalTime() throws Exception {
         String text=pdfText(ProductionReportService.checklistPdf("BM0752",checklistSample(),sample().generatedAt()));
-        for(String expected:List.of("FINAL VALIDATION CHECKLIST","Client A","Project A","BM0752","Reviewer A","Reviewer B","CH-1","CH-2","Content verified","References verified","[X] Checked","[ ] Unchecked","Approved on:","04-Dec-2026 15:30 IST","Awaiting Approval"))assertTrue(text.contains(expected),expected);
+        for(String expected:List.of("CLIENT A_PROJECT A_FINAL VALIDATION CHECKLIST","Client A","Project A","BM0752","Reviewer A","Reviewer B","CH-1","CH-2","Content verified","References verified","[X] Checked","[ ] Unchecked","Approved on:","04-Dec-2026 15:30 IST","Awaiting Approval"))assertTrue(text.contains(expected),expected);
     }
     @Test void checklistUsesRecordHeaderWithoutChangingWorkDetailsPdf() throws Exception {
         var data=sample();

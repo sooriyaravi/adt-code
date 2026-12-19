@@ -75,6 +75,28 @@ public class ProductionDraftStore {
             """,jobId,recordId,sourceId,imported);
     }
 
+    java.util.Map<UUID,Integer> displayOrder(UUID jobId) {
+        var result=new java.util.HashMap<UUID,Integer>();
+        jdbc.query("SELECT record_id, display_position FROM production_work_display_order WHERE job_id=?",
+            (org.springframework.jdbc.core.RowCallbackHandler) rs -> result.put(rs.getObject(1,UUID.class),rs.getInt(2)),jobId);
+        return result;
+    }
+
+    void replaceDisplayOrder(UUID jobId,List<UUID> records) {
+        jdbc.update("DELETE FROM production_work_display_order WHERE job_id=?",jobId);
+        var args=new java.util.ArrayList<Object[]>();
+        for(int i=0;i<records.size();i++)args.add(new Object[]{jobId,records.get(i),i});
+        if(!args.isEmpty())jdbc.batchUpdate("INSERT INTO production_work_display_order(job_id,record_id,display_position) VALUES (?,?,?)",args);
+    }
+
+    void removeDisplayOrder(UUID jobId,UUID recordId) {
+        jdbc.update("DELETE FROM production_work_display_order WHERE job_id=? AND record_id=?",jobId,recordId);
+    }
+
+    void moveDisplayOrder(UUID jobId,UUID from,UUID to) {
+        jdbc.update("UPDATE production_work_display_order SET record_id=? WHERE job_id=? AND record_id=?",to,jobId,from);
+    }
+
     void deleteSourceLink(UUID jobId,UUID recordId) {
         jdbc.update("DELETE FROM production_work_source_links WHERE job_id=? AND record_id=?",jobId,recordId);
     }
@@ -114,6 +136,7 @@ public class ProductionDraftStore {
         com.fasterxml.jackson.databind.node.ObjectNode snapshot = objectMapper.valueToTree(row);
         // PDF Name is Production-only metadata, not part of the task conflict baseline.
         snapshot.remove("pdfName");
+        snapshot.remove("displayOrder");
         snapshot.remove("note"); // independent of task allocation and historical pending snapshots
         snapshot.remove("sourceFileId"); snapshot.remove("sourceFileName");
         snapshot.remove("sourcePageCount"); snapshot.remove("importedFile");

@@ -896,8 +896,6 @@ const MonthlyTargets = () => {
                     <span className="mini-badge badge-hold" title="On Hold Jobs">
                       <PauseCircle size={11} /> {proj.actualOnHold}
                     </span>
-                    <span className="mini-badge badge-progress" title="Current open jobs: work progress, not uploaded target output">Work Progress: {proj.workCompletedPages ?? '—'}</span>
-                    <span className="mini-badge badge-pending" title="Current open jobs: remaining pages (— if allocation cannot be attributed)">Remaining Pages: {proj.workRemainingPages ?? '—'}</span>
                   </div>
 
                   {canManage && (

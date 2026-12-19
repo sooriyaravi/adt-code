@@ -188,7 +188,8 @@ public class ProductionReportService {
     static ReportData reportData(JobResponse j,List<ProductionWorkDetailResponse> saved,List<ProductionSourceFile> sources,Map<UUID,String> employeeNames,Map<UUID,String> processNames,String generatedBy,ZonedDateTime generatedAt) {
         Object[] summary={j.getClientName(),j.getProjectName(),j.getWorkflowName(),j.getReceiveDate(),j.getJobIdCode(),j.getXmlIsbn(),j.getBatch(),j.getTitleName(),j.getPageCount(),j.getPdfInputType(),j.getComplexity(),nonblank(j.getQcStatus(),"PENDING")};
         List<ProductionWorkDetailResponse> sorted=new ArrayList<>(saved);
-        if(sorted.stream().noneMatch(r->!pdfName(r.getPdfName()).isEmpty())&&sorted.stream().noneMatch(ProductionReportService::printedLabels))sorted.sort(Comparator.comparingInt(ProductionReportService::startSort));
+        if(sorted.stream().anyMatch(r->r.getDisplayOrder()!=null))sorted.sort(Comparator.comparingInt(r->r.getDisplayOrder()==null?Integer.MAX_VALUE:r.getDisplayOrder()));
+        else if(sorted.stream().noneMatch(r->!pdfName(r.getPdfName()).isEmpty())&&sorted.stream().noneMatch(ProductionReportService::printedLabels))sorted.sort(Comparator.comparingInt(ProductionReportService::startSort));
         else if(sorted.stream().anyMatch(r->r.getSourceFileId()!=null)) {
             Map<UUID,Integer> order=new HashMap<>();for(int i=0;i<sources.size();i++)order.put(sources.get(i).id(),i);
             sorted.sort((a,b)->{if(a.getSourceFileId()==null)return b.getSourceFileId()==null?0:-1;if(b.getSourceFileId()==null)return 1;int c=Integer.compare(order.getOrDefault(a.getSourceFileId(),Integer.MAX_VALUE),order.getOrDefault(b.getSourceFileId(),Integer.MAX_VALUE));return c==0?(saved.stream().anyMatch(r->Objects.equals(r.getSourceFileId(),a.getSourceFileId())&&printedLabels(r))?0:Integer.compare(startSort(a),startSort(b))):c;});
@@ -517,7 +518,7 @@ public class ProductionReportService {
         String[] project=summaryPalette(1,view.projectName());
         String[] status=entry.approved()?new String[]{"dcfce7","166534"}:entry.ready()?new String[]{"fef3c7","92400e"}:new String[]{"ffedd5","9a3412"};
         Object[] values={view.clientName(),view.projectName(),jobCode,entry.fileName(),entry.employeeName(),entry.processName(),state};
-        String[][] palettes={client,project,{"dcfce7","166534"},{"dcfce7","166534"},{"dbeafe","1e40af"},{"e0f2fe","0369a1"},status};
+        String[][] palettes={client,project,{"dbeafe","1e40af"},{"ede9fe","5b21b6"},{"fce7f3","9d174d"},{"ffedd5","9a3412"},status};
         for(int i=0;i<values.length;i++) {
             PdfPCell value=pdfCell(text(values[i]),bf,10,true,palettes[i][0],palettes[i][1],LINE);
             value.setPadding(6);record.addCell(value);
@@ -526,10 +527,8 @@ public class ProductionReportService {
 
     private static void addChecklistPages(Document doc,BaseFont bf,String jobCode,ProductionValidationService.View view,ZonedDateTime generatedAt) throws Exception {
         Paragraph company=new Paragraph(COMPANY,font(bf,16,true,INK));company.setAlignment(Element.ALIGN_CENTER);doc.add(company);
-        Paragraph heading=new Paragraph("FINAL VALIDATION CHECKLIST",font(bf,16,true,"15803d"));heading.setAlignment(Element.ALIGN_CENTER);heading.setSpacingAfter(6);doc.add(heading);
-        if(populated(view.clientName())||populated(view.projectName())) {
-            Paragraph context=new Paragraph("Client: "+text(view.clientName())+" | Project: "+text(view.projectName()),font(bf,11,true,"166534"));context.setAlignment(Element.ALIGN_CENTER);context.setSpacingAfter(10);doc.add(context);
-        }
+        String title=(text(view.clientName())+"_"+text(view.projectName())+"_FINAL VALIDATION CHECKLIST").toUpperCase(java.util.Locale.ROOT);
+        Paragraph heading=new Paragraph(title,font(bf,16,true,"e63859"));heading.setAlignment(Element.ALIGN_CENTER);heading.setSpacingAfter(10);doc.add(heading);
         Paragraph meta=new Paragraph("Job ID: "+text(jobCode)+" | Generated: "+GENERATED_DATE.format(generatedAt.withZoneSameInstant(REPORT_ZONE))+" | Template version: "+view.templateVersion(),font(bf,10,false,MUTED));meta.setSpacingAfter(12);doc.add(meta);
         if(view.entries().isEmpty()) {doc.add(new Paragraph("No checklist assignments available for this report.",font(bf,11,false,INK)));return;}
         int validationNumber=0;
