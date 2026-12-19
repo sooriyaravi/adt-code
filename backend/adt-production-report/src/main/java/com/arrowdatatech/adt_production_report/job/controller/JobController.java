@@ -326,6 +326,12 @@ public class JobController {
                                 productionAllocationService.getWorkDetails(id)));
         }
 
+        @GetMapping("/{id}/production/work-details/progress")
+        @PreAuthorize("@workDetailsAccess.canView()")
+        public ResponseEntity<ApiResponse<List<ProductionAllocationService.WorkProgress>>> getProductionWorkProgress(@PathVariable UUID id) {
+                return ResponseEntity.ok(ApiResponse.success("Production work progress retrieved",productionAllocationService.getWorkProgress(id)));
+        }
+
         @GetMapping("/production/work-details/access")
         @PreAuthorize("@workDetailsAccess.canView()")
         public ResponseEntity<ApiResponse<java.util.Map<String,Boolean>>> getWorkDetailsAccess() {

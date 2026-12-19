@@ -16,7 +16,15 @@ import java.util.UUID;
 @Repository
 public interface TimeLogRepository extends JpaRepository<TimeLog, UUID> {
 
+    @Query(value = "SELECT id FROM time_logs WHERE id=:id AND status IN ('Running','On Break') FOR UPDATE", nativeQuery = true)
+    Optional<UUID> lockRunningLog(@Param("id") UUID id);
+
     boolean existsByTaskIdAndUserId(UUID taskId, UUID userId);
+
+    // Batched equivalent of the per-assignment history existence check.
+    // Deliberately includes all jobs and statuses, matching existsByTaskIdAndUserId.
+    @Query("SELECT DISTINCT t.task.id, t.user.id FROM TimeLog t WHERE t.task.id IN :taskIds")
+    List<Object[]> findWorkHistoryPairs(@Param("taskIds") java.util.Collection<UUID> taskIds);
     @Query("SELECT COALESCE(SUM(t.workingSeconds),0) FROM TimeLog t WHERE t.task.id=:taskId AND t.user.id=:userId AND t.endTime IS NOT NULL AND t.status NOT IN ('Running','On Break')")
     Long sumClosedWorkingSeconds(@Param("taskId") UUID taskId,@Param("userId") UUID userId);
 

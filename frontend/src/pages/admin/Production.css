@@ -1423,7 +1423,9 @@
 /* Work Details report: retain the existing modal and button palette. */
 .prod-work-toolbar .prod-work-report-btn,
 .prod-work-report-modal .prod-work-report-btn { background:#7c3aed; color:#fff; }
-.prod-work-report-modal { width:min(460px,calc(100vw - 32px)); max-width:460px; }
+.tm-modal.prod-work-report-modal { width:min(460px,calc(100vw - 32px)); max-width:460px; height:auto; min-height:0; max-height:88vh; }
+.prod-work-report-modal .tm-modal-body { flex:0 1 auto; min-height:0; }
+.prod-work-report-modal .tm-form-error { white-space:pre-line; overflow-wrap:anywhere; }
 .prod-report-formats { display:flex; flex-direction:column; gap:10px; margin:12px 0; }
 .prod-report-format { display:flex; align-items:center; gap:12px; padding:12px; border:1px solid #e2e8f0; border-radius:6px; cursor:pointer; }
 .prod-report-format.selected { border-color:#7c3aed; background:#f5f3ff; }
@@ -2101,3 +2103,66 @@
 .prod-drive-link-modal label { font-size:12px; font-weight:700; }
 .prod-drive-link-modal .prod-drive-open-saved { font-size:12px; color:#166534; text-decoration:underline; align-self:flex-start; }
 .prod-drive-link-modal .prod-drive-remove { color:#b91c1c; margin-right:auto; }
+
+/* Compact formatting controls in the existing sticky note. */
+.prod-work-note-toolbar { display:flex; flex-wrap:wrap; gap:3px; align-items:center; flex-shrink:0; padding:3px 0; border-bottom:1px solid #d6cba7; }
+.prod-work-note-toolbar button { min-width:23px; height:25px; padding:0 5px; border:1px solid transparent; border-radius:3px; background:transparent; color:#374151; font-family:inherit; font-weight:600; font-size:12px; line-height:1; cursor:pointer; }
+.prod-work-note-toolbar button:hover,.prod-work-note-toolbar button:focus-visible { background:#fff; border-color:#c9b982; outline:none; }
+.prod-work-note-toolbar .note-tool-bold { font-weight:800; }
+.prod-work-note-toolbar .note-tool-italic { font-style:italic; }
+.prod-work-note-toolbar .note-tool-underline { text-decoration:underline; }
+.prod-work-note-toolbar .note-tool-strikeThrough { text-decoration:line-through; }
+.prod-work-note-toolbar button:disabled { opacity:.5; cursor:default; }
+.prod-work-note-rich { overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
+.prod-work-note-rich:empty::before { content:attr(data-placeholder); color:#8a806b; pointer-events:none; }
+.prod-work-note-rich ul,.prod-work-note-rich ol { margin:3px 0; padding-left:25px; }
+.prod-work-note-rich p { margin:0; }
+
+/* Checklist title context and compact coloured labels (both Workwise and Production). */
+.prod-validation-review-modal .prod-validation-title-group {grid-column:2;min-width:0;text-align:center;}
+.prod-validation-review-modal .prod-validation-title-meta {display:flex;justify-content:center;flex-wrap:wrap;gap:4px 8px;margin-top:7px;font-size:11px;line-height:1.45;color:#14532d;}
+.prod-validation-review-modal .prod-validation-title-meta span {background:#a7f3d0;padding:3px 7px;border-radius:4px;min-width:0;overflow-wrap:anywhere;}
+.prod-validation-review-modal .prod-validation-file-header .prod-validation-field-label {align-self:flex-start;background:#166534;color:#fff;border-radius:4px;padding:3px 7px;font-weight:700;}
+.prod-validation-review-modal .prod-validation-file-header > div:last-child .prod-validation-field-label {align-self:flex-end;}
+.prod-validation-review-modal .prod-validation-review-meta .prod-validation-employee-name {align-self:flex-start;background:#dbeafe;color:#1e40af;border:1px solid #bfdbfe;border-radius:4px;padding:4px 8px;font-weight:700;max-width:100%;box-sizing:border-box;}
+
+/* Work Details Focus Mode is scoped to Production content only. */
+.prod-work-focus-bar {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;}
+.prod-work-focus-bar h3 {margin:0;font-size:14px;color:#334155;font-weight:700;}
+.prod-work-focus-bar h3 span {margin-left:5px;color:#64748b;font-size:12px;}
+.prod-work-focus-btn {display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;color:#334155;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;}
+.prod-work-focus-btn:hover {background:#eff6ff;color:#1d4ed8;border-color:#93c5fd;}
+.prod-work-focus-btn:focus-visible {outline:2px solid #2563eb;outline-offset:2px;}
+.production-container.prod-work-focus-mode {height:var(--prod-focus-height,calc(100vh - 113px));min-height:220px;gap:0;}
+.production-container.prod-work-focus-mode > .bj-page-header,
+.production-container.prod-work-focus-mode > .production-filter-card,
+.production-container.prod-work-focus-mode > .prod-pagination,
+.production-container.prod-work-focus-mode .production-table-card > .prod-table-topbar,
+.production-container.prod-work-focus-mode .production-table-card > .double-scroll-top,
+.production-container.prod-work-focus-mode .prod-work-scroll > .production-table > thead,
+.production-container.prod-work-focus-mode .prod-work-scroll > .production-table > tbody > .prod-main-record,
+.production-container.prod-work-focus-mode .prod-work-scroll > .production-table > .prod-work-scroll-footer {display:none !important;}
+.production-container.prod-work-focus-mode > .production-table-card {display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;box-sizing:border-box;}
+.production-container.prod-work-focus-mode .prod-work-scroll {flex:1 1 0 !important;max-height:none;min-height:0;overflow:auto;}
+.production-container.prod-work-focus-mode .prod-work-scroll > .production-table {width:100%;min-width:0;table-layout:fixed;}
+.production-container.prod-work-focus-mode .prod-work-panel {width:100%;max-width:100%;}
+
+/* Compact note ribbon below the editor: one row of commands per group. */
+.prod-work-note-toolbar {display:flex;flex-wrap:wrap;align-items:stretch;gap:0;padding:2px;background:#fffdf5;border:1px solid #ded7bf;border-radius:4px;}
+.prod-note-tool-group {display:flex;flex-direction:column;align-items:center;justify-content:space-between;min-width:0;padding:0 3px;border-right:1px solid #ded7bf;}
+.prod-note-tool-group:last-child {border-right:0;}
+.prod-note-tool-rows {display:flex;flex-direction:row;gap:1px;}
+.prod-note-tool-row {display:flex;align-items:center;gap:1px;min-height:18px;}
+.prod-note-tool-label {font-size:9px;line-height:10px;color:#6b7280;margin-top:1px;white-space:nowrap;}
+.prod-work-note-toolbar button {display:inline-flex;align-items:center;justify-content:center;position:relative;box-sizing:border-box;min-width:18px;padding:0 2px;height:18px;font-size:11px;}
+.prod-work-note-toolbar button svg {width:13px;height:13px;flex-shrink:0;}
+.prod-work-note-toolbar .note-tool-foreColor::after,.prod-work-note-toolbar .note-tool-hiliteColor::after {content:'';position:absolute;bottom:2px;left:4px;right:4px;height:2px;border-radius:1px;background:var(--note-ink,var(--note-highlight));}
+.prod-work-note-toolbar .note-tool-foreColor,.prod-work-note-toolbar .note-tool-hiliteColor {padding-bottom:3px;}
+.prod-work-note-toolbar .note-tool-undo,.prod-work-note-toolbar .note-tool-redo {font-size:14px;font-weight:400;}
+.tm-modal.prod-work-floating-note {height:min(260px,calc(100vh - 48px));}
+.prod-work-floating-note .prod-work-note-toolbar {padding:1px;}
+/* Keep the one shared PDF download at the bottom while entries scroll. */
+.prod-validation-review-modal .prod-validation-download-footer {display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;flex-shrink:0;gap:8px;border-top:1px solid #86d9a5;background:#d1fae5;}
+.prod-validation-download-footer .btn-cancel {background:#166534;color:#fff;border-color:#166534;}
+.prod-validation-download-footer .btn-cancel:not(:disabled):hover {background:#14532d;color:#fff;}
+.prod-validation-download-error {color:#b91c1c;font-size:12px;flex:1 1 100%;overflow-wrap:anywhere;}

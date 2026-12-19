@@ -22,6 +22,7 @@ public class TaskResponse {
     private String taskTitle;
     private String description;
     private String status;
+    private String liveStatus;
     private LocalDate assignedDate;
     private LocalDate dueDate;
     private Integer assignedPages;

@@ -86,6 +86,23 @@ public class ProductionGroupStore {
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,taskId,jobId,recordId,fromId,toId,fromUser,toUser,pages.original(),pages.completed(),pages.remaining(),pages.remainingRange(),reason,actor);
     }
+    void recordRecheck(UUID jobId,UUID recordId,UUID taskId,UUID fromId,UUID toId,String reason,UUID actor) {
+        jdbc.update("""
+            INSERT INTO production_task_rechecks(job_id,record_id,task_id,from_assignment_id,to_assignment_id,reason,created_by)
+            VALUES (?,?,?,?,?,?,?)
+            """,jobId,recordId,taskId,fromId,toId,reason,actor);
+    }
+    Set<UUID> extraAssignments(UUID recordId) {
+        return new HashSet<>(jdbc.query("""
+            SELECT to_assignment_id FROM production_task_rechecks WHERE record_id=?
+            UNION SELECT to_assignment_id FROM production_task_handovers WHERE record_id=?
+            """,(rs,n)->rs.getObject(1,UUID.class),recordId,recordId));
+    }
+    boolean conflictWithHistory(ProductionWorkDetailResponse d,Group g,List<ProductionWorkDetailResponse> members) {
+        if(!conflict(d,g,members))return false;
+        if(g.processes().size()<2)return true;
+        return conflict(d,g,members,extraAssignments(g.id()));
+    }
     // V82 already provides a 255-character assignment filename metadata field.
     // Store a group-qualified publication snapshot there, independent of local draft renames.
     // Old plain filenames are not snapshots and retain the legacy split comparison.
@@ -111,15 +128,22 @@ public class ProductionGroupStore {
             FROM production_work_group_members m WHERE m.group_id=? AND m.assignment_id=a.id
             """,scopePrefix(id)+scope,id);
     }
-    Map<UUID,String> employeeNames(List<UUID> ids) {
+    static Map<UUID,String> selectNames(List<UUID> ids,Map<UUID,String> names) {
         Map<UUID,String> result=new LinkedHashMap<>();
-        for(UUID id:ids) users.findById(id).ifPresent(u->result.put(id,u.getEmployeeProfile()!=null && u.getEmployeeProfile().getFullName()!=null ? u.getEmployeeProfile().getFullName() : u.getUserCode()));
+        for(UUID id:ids)if(names.containsKey(id))result.put(id,names.get(id));
         return result;
     }
+    Map<UUID,String> employeeNames(List<UUID> ids) {
+        if(ids.isEmpty())return new LinkedHashMap<>();
+        Map<UUID,String> names=new HashMap<>();
+        for(var u:users.findAllById(ids))names.put(u.getId(),u.getEmployeeProfile()!=null && u.getEmployeeProfile().getFullName()!=null ? u.getEmployeeProfile().getFullName() : u.getUserCode());
+        return selectNames(ids,names);
+    }
     Map<UUID,String> processNames(List<UUID> ids) {
-        Map<UUID,String> result=new LinkedHashMap<>();
-        for(UUID id:ids) processes.findById(id).ifPresent(p->result.put(id,p.getName()));
-        return result;
+        if(ids.isEmpty())return new LinkedHashMap<>();
+        Map<UUID,String> names=new HashMap<>();
+        for(var p:processes.findAllById(ids))names.put(p.getId(),p.getName());
+        return selectNames(ids,names);
     }
     static String memberRange(ProductionWorkDetailResponse m) {
         String range=Objects.toString(m.getAssignedPagesStr(), "").trim();
@@ -128,11 +152,20 @@ public class ProductionGroupStore {
     }
     static String pair(UUID employee, UUID process) {return employee+":"+process;}
     static boolean conflict(ProductionWorkDetailResponse d,Group g,List<ProductionWorkDetailResponse> members) {
+        return conflict(d,g,members,Set.of());
+    }
+    static boolean conflict(ProductionWorkDetailResponse d,Group g,List<ProductionWorkDetailResponse> members,Set<UUID> extra) {
         if(g.scopeConflict()||members.size()!=g.members().size())return true;
         if(members.isEmpty())return g.materialized();
         if(!g.materialized())return true;
         Set<String> expected=new HashSet<>();
-        for(UUID e:g.employees())for(UUID p:g.processes())expected.add(pair(e,p));
+        Set<UUID> ordinaryEmployees=extra.isEmpty()?new HashSet<>(g.employees()):members.stream().filter(m->!extra.contains(m.getAssignmentId())).map(ProductionWorkDetailResponse::getEmployeeId).collect(Collectors.toSet());
+        if(!new HashSet<>(g.employees()).equals(members.stream().map(ProductionWorkDetailResponse::getEmployeeId).collect(Collectors.toSet())))return true;
+        for(UUID e:ordinaryEmployees)for(UUID p:g.processes())expected.add(pair(e,p));
+        for(var m:members)if(extra.contains(m.getAssignmentId())) {
+            if(!g.processes().contains(m.getProcessId()))return true;
+            expected.add(pair(m.getEmployeeId(),m.getProcessId()));
+        }
         Set<String> actual=new HashSet<>();
         String range=Objects.toString(d.getDraftStartPageLabel(),Objects.toString(d.getDraftStartPage(),""))+"-"+Objects.toString(d.getDraftEndPageLabel(),Objects.toString(d.getDraftEndPage(),""));
         // Legacy groups stored the split as the task scope; new groups store the

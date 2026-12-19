@@ -309,4 +309,96 @@ class ProductionReportServiceTest {
             assertTrue(printed.contains("Total Page Count"));
         } finally {reader.close();}
     }
+    private static ProductionValidationService.View checklistSample() {
+        var approved=new ProductionValidationService.Item(EMP_A,"Reviewer A","CH-1","Valid",3,true,false,true,java.time.OffsetDateTime.parse("2026-12-04T10:00:00Z"),EMP_A);
+        var pending=new ProductionValidationService.Item(EMP_B,"Reviewer B","CH-2","Valid",1,false,true,true,null,null);
+        return new ProductionValidationService.View(List.of("Content verified","References verified"),List.of(approved,pending),true,true,"WIP",2,"Client A","Project A");
+    }
+    private static String pdfText(byte[] bytes) throws Exception {
+        PdfReader reader=new PdfReader(bytes);
+        try {StringBuilder all=new StringBuilder();for(int page=1;page<=reader.getNumberOfPages();page++)all.append(PdfTextExtractor.getTextFromPage(reader,page)).append('\n');return all.toString();}
+        finally {reader.close();}
+    }
+    @Test void standaloneChecklistPdfContainsSavedStatesAndApprovalTime() throws Exception {
+        String text=pdfText(ProductionReportService.checklistPdf("BM0752",checklistSample(),sample().generatedAt()));
+        for(String expected:List.of("FINAL VALIDATION CHECKLIST","Client A","Project A","BM0752","Reviewer A","Reviewer B","CH-1","CH-2","Content verified","References verified","[X] Checked","[ ] Unchecked","Approved on:","04-Dec-2026 15:30 IST","Awaiting Approval"))assertTrue(text.contains(expected),expected);
+    }
+    @Test void checklistUsesRecordHeaderWithoutChangingWorkDetailsPdf() throws Exception {
+        var data=sample();
+        assertEquals(12,data.summary().length);
+        String work=pdfText(ProductionReportService.pdf(data));
+        assertTrue(work.contains("Work Details"));
+        assertFalse(work.contains("Production Details"));
+        assertFalse(work.contains("FINAL VALIDATION CHECKLIST"));
+        String checklist=pdfText(ProductionReportService.checklistPdf("BM0752",checklistSample(),data.generatedAt()));
+        for(String label:List.of("CLIENT","PROJECT","JOB ID","FILE NAME","EMPLOYEE","PROCESS","STATUS","Checklist progress"))
+            assertTrue(checklist.contains(label),label);
+        assertFalse(checklist.contains("Book Production & Allocation Report"));
+        assertFalse(checklist.contains("Work Details"));
+        var reader=new PdfReader(ProductionReportService.checklistPdf("BM0752",checklistSample(),data.generatedAt()));
+        try {var page=reader.getPageSizeWithRotation(1);assertTrue(page.getWidth()>page.getHeight());}
+        finally {reader.close();}
+    }
+    @Test void legacyChecklistViewConstructorRemainsCompatible() {
+        var view=new ProductionValidationService.View(List.of("Check"),List.of(),true,false,"WIP",1);
+        assertNull(view.clientName());assertNull(view.projectName());
+    }
+    @Test void reportIncludesChecklistOnlyWhenRequested() throws Exception {
+        String plain=pdfText(ProductionReportService.pdf(sample()));
+        String combined=pdfText(ProductionReportService.pdf(sample(),checklistSample()));
+        assertFalse(plain.contains("FINAL VALIDATION CHECKLIST"));
+        assertTrue(combined.contains("Work Details"));assertTrue(combined.contains("FINAL VALIDATION CHECKLIST"));assertTrue(combined.contains("Reviewer B"));
+    }
+    @Test void separateChecklistExportContainsOnlyAuthorizedEntries() throws Exception {
+        var jobs=mock(JobService.class);
+        when(jobs.getJobById(JOB)).thenReturn(book());
+        var service=new ProductionReportService(jobs,mock(ProductionAllocationService.class),mock(ProductionGroupStore.class));
+        var view=checklistSample();
+        var all=service.exportChecklist(JOB,null,view);
+        assertEquals("BM0752_Checklist.pdf",all.filename());
+        String text=pdfText(Base64.getDecoder().decode(all.base64()));
+        assertTrue(text.contains("Reviewer A"));assertTrue(text.contains("Reviewer B"));assertFalse(text.contains("Book Production & Allocation Report"));
+        assertTrue(text.contains("VALIDATION 1"));assertTrue(text.contains("VALIDATION 2"));
+        assertTrue(text.indexOf("VALIDATION 1")<text.indexOf("Reviewer A"));
+        assertTrue(text.indexOf("Reviewer A")<text.indexOf("VALIDATION 2"));
+        assertTrue(text.indexOf("VALIDATION 2")<text.indexOf("Reviewer B"));
+        var scoped=new ProductionValidationService.View(view.items(),List.of(view.entries().get(0)),true,true,"WIP",2,"Client A","Project A");
+        String own=pdfText(Base64.getDecoder().decode(service.exportChecklist(JOB,null,scoped).base64()));
+        assertTrue(own.contains("Reviewer A"));assertFalse(own.contains("Reviewer B"));
+        assertTrue(own.contains("VALIDATION 1"));assertFalse(own.contains("VALIDATION 2"));
+    }
+    @Test void consolidatedChecklistRendersLongTemplatesAndEveryValidation() throws Exception {
+        var original=checklistSample();
+        var items=java.util.stream.IntStream.rangeClosed(1,30)
+            .mapToObj(i->"Checklist item "+i+" - verify the complete content and references. ".repeat(3)).toList();
+        var longView=new ProductionValidationService.View(items,original.entries(),true,true,"WIP",2,"Client A","Project A");
+        byte[] bytes=ProductionReportService.checklistPdf("BM0752",longView,sample().generatedAt());
+        String text=pdfText(bytes);
+        for(int i=1;i<=30;i++)assertTrue(text.contains("Checklist item "+i+" -"),"Missing checklist item "+i);
+        assertTrue(text.contains("Reviewer A"));assertTrue(text.contains("Reviewer B"));
+        assertTrue(text.contains("VALIDATION 1"));assertTrue(text.contains("VALIDATION 2"));
+        var reader=new PdfReader(bytes);
+        try {assertTrue(reader.getNumberOfPages()>1);} finally {reader.close();}
+    }
+    @Test void standaloneChecklistHandlesEmptyViewAndTemplate() throws Exception {
+        var original=checklistSample();
+        var noAssignments=new ProductionValidationService.View(original.items(),List.of(),true,false,"WIP",2,null,null);
+        assertTrue(pdfText(ProductionReportService.checklistPdf("BM0752",noAssignments,sample().generatedAt())).contains("No checklist assignments available"));
+        var noItems=new ProductionValidationService.View(List.of(),original.entries(),true,false,"WIP",2,null,null);
+        assertTrue(pdfText(ProductionReportService.checklistPdf("BM0752",noItems,sample().generatedAt())).contains("No checklist items available"));
+    }
+
+    @Test void pdfWithUnknownBookPageCountDoesNotFail() throws Exception {
+        var original=sample();
+        var unknown=new ProductionReportService.ReportData(original.summary(),original.rows(),null,original.generatedBy(),original.generatedAt(),original.prefixColors());
+        String text=pdfText(ProductionReportService.pdf(unknown));
+        assertTrue(text.contains("Total Page Count"));
+        assertTrue(text.contains("Work Details"));
+    }
+
+    @Test void standaloneExportRejectsAssignmentOutsideAuthorizedView() {
+        var service=new ProductionReportService(mock(JobService.class),mock(ProductionAllocationService.class),mock(ProductionGroupStore.class));
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,()->service.exportChecklist(JOB,UUID.randomUUID(),checklistSample()));
+    }
+
 }

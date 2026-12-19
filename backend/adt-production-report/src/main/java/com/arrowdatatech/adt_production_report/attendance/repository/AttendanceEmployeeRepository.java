@@ -14,6 +14,14 @@ public interface AttendanceEmployeeRepository
 
     List<AttendanceEmployee> findByIsActiveTrueOrderBySortOrderAscNameAsc();
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT e FROM AttendanceEmployee e WHERE e.id = :id")
+    java.util.Optional<AttendanceEmployee> lockById(@org.springframework.data.repository.query.Param("id") UUID id);
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT e FROM AttendanceEmployee e WHERE e.userId = :userId")
+    java.util.Optional<AttendanceEmployee> lockByUserId(@org.springframework.data.repository.query.Param("userId") UUID userId);
+
     java.util.Optional<AttendanceEmployee> findByUserId(UUID userId);
 
     @Query("""

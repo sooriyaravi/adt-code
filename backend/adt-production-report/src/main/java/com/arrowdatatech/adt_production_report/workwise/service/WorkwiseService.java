@@ -26,6 +26,7 @@ import com.arrowdatatech.adt_production_report.workwise.entity.TimeLog;
 import com.arrowdatatech.adt_production_report.workwise.repository.BreakLogRepository;
 import com.arrowdatatech.adt_production_report.workwise.repository.TimeLogRepository;
 import com.arrowdatatech.adt_production_report.job.repository.JobRepository;
+import com.arrowdatatech.adt_production_report.job.service.ProductionValidationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -57,6 +58,7 @@ public class WorkwiseService {
         private final AttendanceRecordRepository attendanceRecordRepository;
         private final DevTaskRepository devTaskRepository;
         private final JobRepository jobRepository;
+        private final ProductionValidationService productionValidation;
 
         // ─────────────────────────────────────────────
         // GET CURRENT RUNNING TASK
@@ -154,6 +156,7 @@ public class WorkwiseService {
                                         .priorWorkingSeconds(timeLogRepository.sumClosedWorkingSeconds(t.getId(),userId))
                                         .activeTimer(timeLogRepository.existsByTaskIdAndUserIdAndStatusIn(t.getId(),userId,List.of("Running","On Break")))
                                         .assignmentStatus(tea != null ? tea.getStatus() : null)
+                                        .validationTarget(pendingValidationTarget(t, tea, jobLinks))
                                         .pagesCompleted(pagesCompleted)
                                         .dueDate(t.getDueDate() != null
                                                         ? t.getDueDate().toString()
@@ -165,6 +168,19 @@ public class WorkwiseService {
                                         .jobs(jobs)
                                         .build();
                 }).filter(java.util.Objects::nonNull).collect(Collectors.toList());
+        }
+
+        /** Only the actual assigned reviewer and its single linked job can resume a staged checklist. */
+        private StopTaskResponse.ValidationTarget pendingValidationTarget(Task task, TaskEmployeeAssignment assignment,
+                        List<TaskJobAssignment> links) {
+                if (assignment == null || assignment.isTransferred() || !"In Progress".equals(assignment.getStatus())
+                        || task.getProcess() == null
+                        || !java.util.Objects.toString(task.getProcess().getName(), "").toLowerCase(java.util.Locale.ROOT).contains("valid")
+                        || (assignment.getAssignedPages() != null && java.util.Objects.requireNonNullElse(assignment.getPagesCompleted(), 0) < assignment.getAssignedPages())
+                        || links.size() != 1 || links.get(0).getJob() == null) return null;
+                var job = links.get(0).getJob();
+                if (!productionValidation.awaitingChecklist(job.getId(), assignment.getId())) return null;
+                return new StopTaskResponse.ValidationTarget(job.getId(), job.getJobIdCode(), task.getId(), assignment.getId());
         }
 
         // ─────────────────────────────────────────────
@@ -235,6 +251,7 @@ public class WorkwiseService {
                                         .priorWorkingSeconds(timeLogRepository.sumClosedWorkingSeconds(t.getId(),userId))
                                         .activeTimer(timeLogRepository.existsByTaskIdAndUserIdAndStatusIn(t.getId(),userId,List.of("Running","On Break")))
                                         .assignmentStatus(tea != null ? tea.getStatus() : null)
+                                        .validationTarget(pendingValidationTarget(t, tea, jobLinks))
                                 .pagesCompleted(tea != null && tea.getPagesCompleted() != null
                                                 ? tea.getPagesCompleted()
                                                 : 0)
@@ -378,6 +395,9 @@ public class WorkwiseService {
 
                         // Auto-derive first job from task (if any)
                         List<TaskJobAssignment> jobLinks = taskJobRepository.findByTaskId(task.getId());
+                        if (pendingValidationTarget(task, tea, jobLinks) != null) {
+                                throw new BadRequestException("This Valid task is awaiting checklist approval. Open the Final Checklist in Production instead of starting a new timer.");
+                        }
                         var firstJob = jobLinks.isEmpty() ? null
                                         : jobLinks.get(0).getJob();
 
@@ -458,6 +478,21 @@ public class WorkwiseService {
                                         "This time log is not currently running.");
                 }
 
+                boolean validCompletion = "completed".equalsIgnoreCase(request.getStatus())
+                        && timeLog.getTask()!=null && timeLog.getProcess()!=null
+                        && java.util.Objects.toString(timeLog.getProcess().getName(), "").toLowerCase(java.util.Locale.ROOT).contains("valid");
+                if (validCompletion) {
+                        var links=taskJobRepository.findByTaskId(timeLog.getTask().getId());
+                        if (links.size()!=1 || timeLog.getJob()==null || links.get(0).getJob()==null
+                                || !timeLog.getJob().getId().equals(links.get(0).getJob().getId()))
+                                throw new BadRequestException("Valid completion requires one linked job with a Final Checklist. Contact your admin.");
+                        productionValidation.lockWorkWrites(timeLog.getJob().getId());
+                }
+                if (timeLog.getTask()!=null) {
+                        taskRepository.lockActiveTask(timeLog.getTask().getId()).orElseThrow(()->new BadRequestException("Task no longer available."));
+                }
+                if (validCompletion) productionValidation.lockStatus(timeLog.getJob().getId());
+                timeLogRepository.lockRunningLog(timeLog.getId()).orElseThrow(()->new BadRequestException("This time log is not currently running."));
                 OffsetDateTime endTime = OffsetDateTime.now();
                 long totalElapsed = ChronoUnit.SECONDS.between(
                                 timeLog.getStartTime(), endTime);
@@ -569,7 +604,9 @@ public class WorkwiseService {
                         // ('Running','On Break','FINISH','WIP','YTS','RTU',
                         // 'UPLOADED','PENDING','HOLD','QUERY')
                         String timeLogStatus;
-                        if ("completed".equalsIgnoreCase(requestedStatus) && canComplete) {
+                        if (validCompletion && (tea==null || tea.isTransferred() || "Completed".equals(tea.getStatus())))
+                                throw new BadRequestException("The Valid assignment is no longer active.");
+                        if ("completed".equalsIgnoreCase(requestedStatus) && canComplete && !validCompletion) {
                                 timeLogStatus = "FINISH";
                         } else if ("on-hold".equalsIgnoreCase(requestedStatus)) {
                                 timeLogStatus = "HOLD";
@@ -599,7 +636,7 @@ public class WorkwiseService {
                                         // Count-only stops preserve known ranges until full completion is confirmed.
                                         teaFinal.setCompletedPageRange(CompletedPageRanges.completeAllocation(
                                                 teaFinal.getCompletedPageRange(), assignedPages, totalPagesNow,
-                                                bounds, "FINISH".equals(timeLogStatus)));
+                                                bounds, "FINISH".equals(timeLogStatus) || validCompletion));
                                 }
                                 teaFinal.setPagesCompleted(totalPagesNow);
                                 teaFinal.setCompletedDate("FINISH".equals(timeLogStatus) ? endTime.toLocalDate() : null);
@@ -622,7 +659,14 @@ public class WorkwiseService {
                                 }
                         }
 
-                        MyTaskOption nextTask = getNextTask(userId);
+                        if (validCompletion) {
+                                // The stopped session is WIP, not FINISH, until the assigned reviewer approves.
+                                timeLogRepository.flush();
+                                taskEmployeeRepository.flush();
+                                taskRepository.flush();
+                                productionValidation.stageCompletion(timeLog.getJob().getId(),tea.getId(),timeLog.getId());
+                        }
+                        MyTaskOption nextTask = validCompletion ? null : getNextTask(userId);
 
                         log.info("Task stopped for user {} — {}s worked, {} pages this session "
                                         + "({} total), status: {}",
@@ -630,25 +674,17 @@ public class WorkwiseService {
                                         totalPagesNow, timeLogStatus);
 
                         StopTaskResponse.ValidationTarget validationTarget = null;
-                        if ("FINISH".equals(timeLogStatus) && tea != null && !tea.isTransferred()
-                                        && timeLog.getTask() != null && timeLog.getJob() != null
-                                        && timeLog.getProcess() != null && timeLog.getProcess().getName() != null
-                                        && timeLog.getProcess().getName().toLowerCase(java.util.Locale.ROOT).contains("valid")) {
-                                // The timer stores the first linked job; avoid guessing any other file/job.
-                                var linkedJobs = taskJobRepository.findByTaskId(timeLog.getTask().getId());
-                                if (linkedJobs.stream().anyMatch(link -> link.getJob() != null && link.getJob().getId().equals(timeLog.getJob().getId()))) {
-                                        validationTarget = new StopTaskResponse.ValidationTarget(timeLog.getJob().getId(),
-                                                timeLog.getJob().getJobIdCode(), timeLog.getTask().getId(), tea.getId());
-                                }
+                        if (validCompletion) {
+                                validationTarget = new StopTaskResponse.ValidationTarget(timeLog.getJob().getId(),
+                                        timeLog.getJob().getJobIdCode(), timeLog.getTask().getId(), tea.getId());
                         }
                         return StopTaskResponse.builder()
                                         .timeLog(toTimeLogResponse(timeLog))
                                         .validationTarget(validationTarget)
                                         .taskCompleted(taskFullyCompleted)
                                         .nextTask(nextTask)
-                                        .message(buildStopMessage(timeLogStatus,
-                                                        pagesThisSession, totalPagesNow,
-                                                        assignedPages, nextTask))
+                                        .message(validCompletion ? "Work saved. Task remains WIP until you approve every Final Checklist item."
+                                                : buildStopMessage(timeLogStatus, pagesThisSession, totalPagesNow, assignedPages, nextTask))
                                         .build();
                 }
         }

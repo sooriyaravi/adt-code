@@ -130,6 +130,53 @@ const StatusCell = ({ value, onChange, isSunday, disabled, times }) => {
   );
 };
 
+const attendanceDate = (year,month,day) => `${year}-${String(month+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+const todayIST = () => { const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()); const get=t=>parts.find(p=>p.type===t).value; return `${get('year')}-${get('month')}-${get('day')}`; };
+const istClock = value => value ? new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date(value)) : '';
+const isoTime = (date,time) => time ? `${date}T${time.length===5?time+':00':time}+05:30` : null;
+
+// Keep the existing click-to-cycle status control; a small pencil opens time correction.
+const AttendanceCorrectionModal = ({target,onClose,onSaved}) => {
+  const {emp,date,times}=target;
+  const [action,setAction]=useState(times?.checkOutTime?'RESET_OUT':times?.checkInTime?'RESET_IN':'MANUAL');
+  const [checkIn,setCheckIn]=useState(istClock(times?.checkInTime));
+  const [checkOut,setCheckOut]=useState(istClock(times?.checkOutTime));
+  const [reason,setReason]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const submitting=useRef(false);
+  const save=async e=>{
+    e.preventDefault();if(submitting.current)return;
+    if(!reason.trim()){setError('Enter a reason.');return;}
+    if(action==='MANUAL'&&(!checkIn||(checkOut&&checkOut<checkIn))){setError('Enter valid check-in and check-out times.');return;}
+    if(action!=='MANUAL'&&!window.confirm('Confirm attendance reset for '+emp.name+' on '+date+'?'))return;
+    submitting.current=true;setBusy(true);setError('');
+    try{
+      const result=await apiCall(`/attendance/admin/correction/${emp.id}/${date}`,'POST',{
+        action,reason:reason.trim(),checkIn:action==='MANUAL'?isoTime(date,checkIn):null,checkOut:action==='MANUAL'?isoTime(date,checkOut):null,
+        expectedCheckIn:times?.checkInTime||null,expectedCheckOut:times?.checkOutTime||null
+      });
+      onSaved(result);
+    }catch(err){setError(err.message||'Unable to correct attendance.');}finally{submitting.current=false;setBusy(false);}
+  };
+  return <Modal onClose={()=>{if(!submitting.current)onClose();}}>
+    <form onSubmit={save}>
+      <h2 className="att-modal-title">ATTENDANCE CORRECTION</h2>
+      <p className="att-modal-sub">{emp.name} · {date} · IST</p>
+      <div className="att-correction-times"><div><small>Check-in</small><strong>{times?.checkInTime?formatAttendanceTime(times.checkInTime):'—'}</strong></div><div><small>Check-out</small><strong>{times?.checkOutTime?formatAttendanceTime(times.checkOutTime):'—'}</strong></div></div>
+      <div className="att-form-group"><label htmlFor="att-correct-action">Action</label><select id="att-correct-action" className="att-select" value={action} disabled={busy} onChange={e=>setAction(e.target.value)}>
+        <option value="RESET_IN" disabled={!times?.checkInTime}>Reset Check-in</option><option value="RESET_OUT" disabled={!times?.checkInTime||!times?.checkOutTime}>Reset Check-out</option><option value="RESET_BOTH" disabled={!times?.checkInTime&&!times?.checkOutTime}>Reset Both</option><option value="MANUAL">Manually Correct Time</option>
+      </select></div>
+      {action==='RESET_IN'&&times?.checkOutTime&&<p className="att-correction-hint">Check-out will also be cleared because it requires a check-in.</p>}
+      {action==='MANUAL'&&<div className="att-correction-times"><div className="att-form-group"><label htmlFor="att-correct-in">Check-in (IST)</label><input id="att-correct-in" className="att-input" type="time" step="1" required value={checkIn} disabled={busy} onChange={e=>setCheckIn(e.target.value)}/></div><div className="att-form-group"><label htmlFor="att-correct-out">Check-out (IST)</label><input id="att-correct-out" className="att-input" type="time" step="1" value={checkOut} disabled={busy} onChange={e=>setCheckOut(e.target.value)}/></div></div>}
+      {date<todayIST()&&(action==='RESET_OUT'||(action==='MANUAL'&&!checkOut))&&<p className="att-correction-hint">An open past date follows the existing attendance rule (duration capped at midnight). Enter the actual checkout to correct the hours.</p>}
+      <div className="att-form-group"><label htmlFor="att-correct-reason">Reason for correction</label><textarea id="att-correct-reason" className="att-input" rows={2} required maxLength={500} value={reason} disabled={busy} onChange={e=>setReason(e.target.value)}/></div>
+      {error&&<p role="alert" className="att-correction-error">{error}</p>}
+      <div className="att-modal-actions"><button type="button" className="att-btn-cancel" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" className="att-btn-primary" disabled={busy||(action==='RESET_OUT'&&!times?.checkOutTime)}>{busy?'Saving…':action==='MANUAL'?'Save Correction':'Reset Attendance'}</button></div>
+    </form>
+  </Modal>;
+};
+
 // ═════════════════════════════════════════════════════════════════
 // MAIN COMPONENT
 // ═════════════════════════════════════════════════════════════════
@@ -142,7 +189,6 @@ const Attendance = () => {
   const savingRef = useRef(false);
   const loadingRef = useRef(false);
   const [salaryDetails, setSalaryDetails] = useState({});
-  const [hiddenEmpIds, setHiddenEmpIds] = useState(new Set());
 
   const currentUser = getCurrentUser();
   const hasPermission = (perm) => currentUser?.roles?.includes('Admin') || currentUser?.permissions?.includes(perm);
@@ -154,6 +200,8 @@ const Attendance = () => {
   const [filterName, setFilterName] = useState('');
   const [activeView, setActiveView] = useState('monthly');
   const [modal, setModal] = useState(null);
+  const [correction,setCorrection]=useState(null);
+  const isAdmin=currentUser?.roles?.includes('Admin');
 
   const [loading, setLoading] = useState(true);
   const [savingAttendance, setSavingAttendance] = useState(false);
@@ -414,11 +462,6 @@ const Attendance = () => {
   const toggleHide = useCallback(async (empId) => {
     const current = salaryDetails[empId]?.isHidden ?? false;
     await updateSalaryDetail(empId, 'isHidden', !current);
-    setHiddenEmpIds(prev => {
-      const next = new Set(prev);
-      if (!current) next.add(empId); else next.delete(empId);
-      return next;
-    });
   }, [salaryDetails, updateSalaryDetail]);
 
   // ── Summaries ─────────────────────────────────────────────────
@@ -878,7 +921,7 @@ const Attendance = () => {
                       {days.map(({ day, isSunday }) => (
                         <td key={day}
                           className={isSunday ? 'att-sunday-col' : ''}>
-                          <StatusCell
+                          <div className="att-correction-cell"><StatusCell
                             value={attendance[emp.id]?.[day]
                               ?? (isSunday ? 'PH' : '')}
                             times={attendanceTimes[emp.id]?.[day]}
@@ -887,6 +930,11 @@ const Attendance = () => {
                             isSunday={isSunday}
                             disabled={savingAttendance||!hasPermission('attendance.update')}
                           />
+                          {isAdmin&&attendanceDate(selYear,selMonth,day)<=todayIST()&&<button type="button" className="att-correction-trigger" title="Correct check-in / check-out" aria-label={`Correct attendance for ${emp.name}, ${attendanceDate(selYear,selMonth,day)}`} disabled={savingAttendance} onClick={()=>{
+                            if(Object.prototype.hasOwnProperty.call(edits.current[emp.id]||{},day)&&!window.confirm('This correction replaces the unsaved attendance status for this cell. Continue?'))return;
+                            setCorrection({emp,day,date:attendanceDate(selYear,selMonth,day),times:attendanceTimes[emp.id]?.[day]});
+                          }}>✎</button>}
+                          </div>
                         </td>
                       ))}
                       <td className="att-td-total att-td-p">{s.present}</td>
@@ -904,7 +952,7 @@ const Attendance = () => {
           </div>
           <div className="att-table-hint">
             💡 Click any cell to cycle: Present → Absent → Half Day → Paid Holiday → Empty.
-            Click employee name for details.
+            Click employee name for details. {isAdmin&&'Use the pencil on a cell to correct check-in or check-out.'}
           </div>
         </div>
       )}
@@ -968,14 +1016,12 @@ const Attendance = () => {
                     const incVal = Number(detail?.incentive ?? 0);
                     const advVal = Number(detail?.advance ?? 0);
                     const total = Number(detail?.paymentAmount ?? net + incVal - advVal);
-                    const isHidden = detail?.isHidden
-                      || hiddenEmpIds.has(s.emp.id);
+                    const isHidden = Boolean(detail?.isHidden);
                     const statusVal = detail?.salaryStatus ?? 'pending';
 
                     return (
                       <tr key={s.emp.id}
-                        className={`att-summary-row${isHidden ? ' att-row-hidden' : ''
-                          }`}>
+                        className="att-summary-row">
                         <td className="att-sum-sticky-id">{formatUserCode(s.emp.userCode)}</td>
                         <td className="col-left att-sum-sticky-emp">
                           {s.emp.name}
@@ -1016,7 +1062,7 @@ const Attendance = () => {
                               <button className="att-action-btn hide"
                                 onClick={() => toggleHide(s.emp.id)}
                                 title={isHidden
-                                  ? 'Unhide Salary' : 'Hide Salary'}>
+                                  ? 'Show Base Salary and Per Day Salary' : 'Hide Base Salary and Per Day Salary'}>
                                 {isHidden ? '👁️‍🗨️' : '👁️'}
                               </button>
                             )}
@@ -1043,65 +1089,49 @@ const Attendance = () => {
                             : `₹${perDay.toFixed(2)}`}
                         </td>
                         <td className="td-center att-text-red">
-                          {isHidden ? <span className="att-hidden-placeholder">—</span>
-                            : `₹${lop.toFixed(2)}`}
+                          {`₹${lop.toFixed(2)}`}
                         </td>
                         <td className="td-center att-text-green">
-                          {isHidden ? <span className="att-hidden-placeholder">—</span>
-                            : `₹${net.toFixed(2)}`}
+                          {`₹${net.toFixed(2)}`}
                         </td>
                         <td className="td-center">
-                          {isHidden ? (
-                            <span className="att-hidden-placeholder">—</span>
-                          ) : (
-                            <input type="number"
-                              className="att-summary-input"
-                              value={detail?.incentive ?? ''}
-                              placeholder="0"
-                              disabled={statusVal === 'credited' || !hasPermission('attendance.update')}
-                              onChange={e =>
-                                updateSalaryDetail(
-                                  s.emp.id, 'incentive', e.target.value)} />
-                          )}
+                          <input type="number"
+                            className="att-summary-input"
+                            value={detail?.incentive ?? ''}
+                            placeholder="0"
+                            disabled={statusVal === 'credited' || !hasPermission('attendance.update')}
+                            onChange={e =>
+                              updateSalaryDetail(
+                                s.emp.id, 'incentive', e.target.value)} />
                         </td>
                         <td className="td-center">
-                          {isHidden ? (
-                            <span className="att-hidden-placeholder">—</span>
-                          ) : (
-                            <input type="number"
-                              className="att-summary-input"
-                              value={detail?.advance ?? ''}
-                              placeholder="0"
-                              disabled={statusVal === 'credited' || !hasPermission('attendance.update')}
-                              onChange={e =>
-                                updateSalaryDetail(
-                                  s.emp.id, 'advance', e.target.value)} />
-                          )}
+                          <input type="number"
+                            className="att-summary-input"
+                            value={detail?.advance ?? ''}
+                            placeholder="0"
+                            disabled={statusVal === 'credited' || !hasPermission('attendance.update')}
+                            onChange={e =>
+                              updateSalaryDetail(
+                                s.emp.id, 'advance', e.target.value)} />
                         </td>
                         <td className="td-center"
                           style={{ fontWeight: 700, color: '#111827' }}
                           title={detail?.paymentAmount != null ? 'Recorded salary amount (locked)' : undefined}>
-                          {isHidden ? (
-                            <span className="att-hidden-placeholder">—</span>
-                          ) : `₹${total.toFixed(2)}`}
+                          {`₹${total.toFixed(2)}`}
                         </td>
                         <td className="td-center">
-                          {isHidden ? (
-                            <span className="att-hidden-placeholder">—</span>
-                          ) : (
-                            <select
-                              title="Record credited payments in Salary Credit"
-                              className={`att-summary-select status-${statusVal}`}
-                              value={statusVal}
-                              disabled={statusVal === 'credited' || !hasPermission('attendance.update')}
-                              onChange={e =>
-                                updateSalaryDetail(
-                                  s.emp.id, 'salaryStatus', e.target.value)}>
-                              {statusVal === 'credited' && <option value="credited">Credited</option>}
-                              <option value="pending">Pending</option>
-                              <option value="wip">WIP</option>
-                            </select>
-                          )}
+                          <select
+                            title="Record credited payments in Salary Credit"
+                            className={`att-summary-select status-${statusVal}`}
+                            value={statusVal}
+                            disabled={statusVal === 'credited' || !hasPermission('attendance.update')}
+                            onChange={e =>
+                              updateSalaryDetail(
+                                s.emp.id, 'salaryStatus', e.target.value)}>
+                            {statusVal === 'credited' && <option value="credited">Credited</option>}
+                            <option value="pending">Pending</option>
+                            <option value="wip">WIP</option>
+                          </select>
                         </td>
                       </tr>
                     );
@@ -1218,6 +1248,14 @@ const Attendance = () => {
       )}
 
       {/* ── Modals ── */}
+      {correction&&<AttendanceCorrectionModal target={correction} onClose={()=>setCorrection(null)} onSaved={result=>{
+        const {emp,day}=correction;
+        const pending={...edits.current[emp.id]};delete pending[day];
+        const next={...edits.current};if(Object.keys(pending).length)next[emp.id]=pending;else delete next[emp.id];edits.current=next;
+        setAttendance(prev=>({...prev,[emp.id]:{...prev[emp.id],[day]:result.status}}));
+        setAttendanceTimes(prev=>({...prev,[emp.id]:{...prev[emp.id],[day]:result}}));
+        setCorrection(null);loadMonth(selYear,selMonth,true);
+      }}/>}
       {modal === 'add' && <AddEmpModal />}
       {modal?.type === 'detail' && <EmpDetailModal emp={modal.emp} />}
       {modal?.type === 'edit' && <EditEmpModal emp={modal.emp} />}

@@ -356,18 +356,19 @@ public class ProductionDraftStore {
             throw new BadRequestException("Draft no longer exists for this job.");
     }
 
-    private String creatorName(UUID id) {
-        if (id == null) return null;
-        return users.findById(id).map(u -> u.getEmployeeProfile() != null && u.getEmployeeProfile().getFullName() != null ? u.getEmployeeProfile().getFullName() : u.getUserCode()).orElse(null);
-    }
-
     public List<ProductionWorkDetailResponse> list(UUID jobId) {
-        return jdbc.query("SELECT * FROM production_work_drafts WHERE job_id=? ORDER BY created_at,id", (rs,n) -> {
+        return jdbc.query("""
+            SELECT d.*,COALESCE(ep.full_name,u.user_code) AS creator_name
+            FROM production_work_drafts d
+            LEFT JOIN users u ON u.id=d.task_creator_id AND u.deleted_at IS NULL
+            LEFT JOIN employee_profiles ep ON ep.user_id=u.id
+            WHERE d.job_id=? ORDER BY d.created_at,d.id
+            """, (rs,n) -> {
             Integer start = rs.getObject("start_page", Integer.class), end = rs.getObject("end_page", Integer.class);
             return ProductionWorkDetailResponse.builder().draft(true).assignmentId(rs.getObject("id",UUID.class))
                 .employeeId(rs.getObject("employee_id",UUID.class)).processId(rs.getObject("process_id",UUID.class))
                 .taskCreatorId(rs.getObject("task_creator_id",UUID.class))
-                .taskCreatorName(creatorName(rs.getObject("task_creator_id",UUID.class)))
+                .taskCreatorName(rs.getString("creator_name"))
                 .chapterArticleBatch(rs.getString("chapter")).isbn(rs.getString("isbn"))
                 .draftStartPage(start).draftEndPage(end).draftStartPageLabel(rs.getString("start_page_label")).draftEndPageLabel(rs.getString("end_page_label")).assignedDate(rs.getObject("assigned_date",LocalDate.class))
                 .dueDate(rs.getObject("due_date",LocalDate.class)).remarks(rs.getString("remarks"))

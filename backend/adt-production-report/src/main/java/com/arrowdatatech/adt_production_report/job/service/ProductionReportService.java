@@ -90,6 +90,12 @@ public class ProductionReportService {
 
     @Transactional(readOnly=true)
     public Download export(UUID jobId,String format,UUID generatedById) {
+        return export(jobId,format,generatedById,null);
+    }
+
+    @Transactional(readOnly=true)
+    public Download export(UUID jobId,String format,UUID generatedById,ProductionValidationService.View checklist) {
+        if(checklist!=null&&!"pdf".equals(format)) throw new BadRequestException("Checklist report is available only in PDF.");
         if (!"xlsx".equals(format)&&!"pdf".equals(format)) throw new BadRequestException("Select Excel or PDF.");
         JobResponse job=jobs.getJobById(jobId);
         List<ProductionWorkDetailResponse> saved=allocations.getWorkDetails(jobId);
@@ -106,8 +112,8 @@ public class ProductionReportService {
             generatedById==null?"—":nonblank(employeeNames.get(generatedById),"—"),ZonedDateTime.now(REPORT_ZONE));
         try {
             var styled=new ReportData(data.summary(),data.rows(),data.pages(),data.generatedBy(),data.generatedAt(),groups.prefixColors());
-            byte[] bytes="xlsx".equals(format)?excel(styled):pdf(styled);
-            return new Download(filename(job.getJobIdCode(),job.getXmlIsbn(),job.getTitleName(),format),"xlsx".equals(format)?"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":"application/pdf",Base64.getEncoder().encodeToString(bytes));
+            byte[] bytes="xlsx".equals(format)?excel(styled):pdf(styled,checklist);
+            return new Download(checklist==null?filename(job.getJobIdCode(),job.getXmlIsbn(),job.getTitleName(),format):filename(job.getJobIdCode(),job.getXmlIsbn(),job.getTitleName(),format).replace("_Book_Production_Report.pdf","_Book_Production_Report_with_Checklist.pdf"),"xlsx".equals(format)?"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":"application/pdf",Base64.getEncoder().encodeToString(bytes));
         } catch(Exception e) {
             throw new IllegalStateException("Could not generate the Work Details report.",e);
         }
@@ -336,7 +342,7 @@ public class ProductionReportService {
         for(int i:new int[]{13,14})minimum[i]=Math.max(minimum[i],pdfTextWidth(bf,"28-Sep-2026 23:59:59",false));
         for(String label:List.of("FINISH","WIP","PENDING"))minimum[15]=Math.max(minimum[15],pdfTextWidth(bf,label,true));
         for(String label:List.of("Task Created","Not Created"))minimum[16]=Math.max(minimum[16],pdfTextWidth(bf,label,true));
-        minimum[6]=Math.max(minimum[6],bf.getWidthPoint(Long.toString(data.pages()),10f)*1.03f+2*PDF_TABLE_PADDING+PDF_WIDTH_ALLOWANCE);
+        minimum[6]=Math.max(minimum[6],bf.getWidthPoint(text(data.pages()),10f)*1.03f+2*PDF_TABLE_PADDING+PDF_WIDTH_ALLOWANCE);
         for(Object[] row:data.rows())for(int i=0;i<n;i++) {
             String value=pdfWorkValue(i,row[i]);boolean bold=i==1||i==15||i==16;
             float measured=pdfTextWidth(bf,value,bold);
@@ -386,6 +392,9 @@ public class ProductionReportService {
         return cell;
     }
     static byte[] pdf(ReportData data) throws Exception {
+        return pdf(data,null);
+    }
+    static byte[] pdf(ReportData data,ProductionValidationService.View checklist) throws Exception {
         ByteArrayOutputStream out=new ByteArrayOutputStream();Document doc=new Document(PageSize.A3.rotate(),24,24,24,44);
         PdfWriter.getInstance(doc,out);BaseFont bf=pdfFont();doc.open();
         try {
@@ -443,6 +452,10 @@ public class ProductionReportService {
             PdfPCell remainingLabel=pdfCell("Remaining Pages",bf,10,true,HEADER,INK,LINE);remainingLabel.setColspan(2);remainingLabel.setHorizontalAlignment(Element.ALIGN_RIGHT);table.addCell(remainingLabel);
             table.addCell(pdfCell(text(data.remainingPages()),bf,10,true,"fef3c7","000000",LINE));
             PdfPCell recordCount=pdfCell(data.totalsRemark(),bf,10,true,data.excessPages()>0?"fef2f2":HEADER,data.excessPages()>0?"b91c1c":INK,LINE);recordCount.setColspan(HEADERS.length-10);table.addCell(recordCount);doc.add(table);
+            if(checklist!=null){
+                doc.newPage();
+                addChecklistPages(doc,bf,text(data.summary()[4]),checklist,data.generatedAt());
+            }
         } finally {doc.close();}
         // Stamp after pagination so the footer can show the actual total on every page.
         ByteArrayOutputStream finished=new ByteArrayOutputStream();PdfReader reader=new PdfReader(out.toByteArray());
@@ -461,4 +474,90 @@ public class ProductionReportService {
         } finally {reader.close();}
         return finished.toByteArray();
     }
+
+    public static class ChecklistPdfException extends RuntimeException {
+        public ChecklistPdfException(Throwable cause) { super("Could not generate the Final Checklist PDF.",cause); }
+    }
+
+    /** Download the saved checklist snapshot. The caller must first obtain the authorized view. */
+    @Transactional(readOnly=true)
+    public Download exportChecklist(UUID jobId,UUID assignmentId,ProductionValidationService.View view) {
+        // With no assignment ID, export only the entries already authorized by validation.view.
+        var selected=assignmentId==null?view.entries():view.entries().stream().filter(e->assignmentId.equals(e.assignmentId())).toList();
+        if(assignmentId!=null&&selected.isEmpty()) throw new org.springframework.security.access.AccessDeniedException("No access to this checklist assignment.");
+        var scoped=new ProductionValidationService.View(view.items(),selected,view.visible(),view.canUpload(),view.qcStatus(),view.templateVersion(),view.clientName(),view.projectName());
+        String jobCode=jobs.getJobById(jobId).getJobIdCode();
+        try {
+            byte[] bytes=checklistPdf(jobCode,scoped,ZonedDateTime.now(REPORT_ZONE));
+            String name=filenamePart(jobCode);if(name.isEmpty())name="Book";
+            String file=assignmentId==null?"":filenamePart(selected.get(0).fileName());
+            return new Download(assignmentId==null?name+"_Checklist.pdf":name+(file.isEmpty()?"":"_"+file)+"_Final_Checklist.pdf","application/pdf",Base64.getEncoder().encodeToString(bytes));
+        } catch(Exception e) {throw new ChecklistPdfException(e);}
+    }
+
+    static byte[] checklistPdf(String jobCode,ProductionValidationService.View view,ZonedDateTime generatedAt) throws Exception {
+        ByteArrayOutputStream out=new ByteArrayOutputStream();
+        Document doc=new Document(PageSize.A4.rotate(),30,30,30,30);
+        PdfWriter.getInstance(doc,out);BaseFont bf=pdfFont();doc.open();
+        try {
+            doc.addTitle("Final Validation Checklist");doc.addAuthor(COMPANY);
+            addChecklistPages(doc,bf,jobCode,view,generatedAt);
+        } finally {doc.close();}
+        return out.toByteArray();
+    }
+
+    /** Flat record header: avoid nesting a PdfPTable inside a repeating header cell. */
+    private static void addChecklistRecordHeader(PdfPTable record,BaseFont bf,String jobCode,ProductionValidationService.View view,
+                                                   ProductionValidationService.Item entry,String state) {
+        for(String label:List.of("CLIENT","PROJECT","JOB ID","FILE NAME","EMPLOYEE","PROCESS","STATUS")) {
+            PdfPCell header=pdfCell(label,bf,9,true,HEADER,INK,LINE);
+            header.setPadding(6);record.addCell(header);
+        }
+        String[] client=summaryPalette(0,view.clientName());
+        String[] project=summaryPalette(1,view.projectName());
+        String[] status=entry.approved()?new String[]{"dcfce7","166534"}:entry.ready()?new String[]{"fef3c7","92400e"}:new String[]{"ffedd5","9a3412"};
+        Object[] values={view.clientName(),view.projectName(),jobCode,entry.fileName(),entry.employeeName(),entry.processName(),state};
+        String[][] palettes={client,project,{"dcfce7","166534"},{"dcfce7","166534"},{"dbeafe","1e40af"},{"e0f2fe","0369a1"},status};
+        for(int i=0;i<values.length;i++) {
+            PdfPCell value=pdfCell(text(values[i]),bf,10,true,palettes[i][0],palettes[i][1],LINE);
+            value.setPadding(6);record.addCell(value);
+        }
+    }
+
+    private static void addChecklistPages(Document doc,BaseFont bf,String jobCode,ProductionValidationService.View view,ZonedDateTime generatedAt) throws Exception {
+        Paragraph company=new Paragraph(COMPANY,font(bf,16,true,INK));company.setAlignment(Element.ALIGN_CENTER);doc.add(company);
+        Paragraph heading=new Paragraph("FINAL VALIDATION CHECKLIST",font(bf,16,true,"15803d"));heading.setAlignment(Element.ALIGN_CENTER);heading.setSpacingAfter(6);doc.add(heading);
+        if(populated(view.clientName())||populated(view.projectName())) {
+            Paragraph context=new Paragraph("Client: "+text(view.clientName())+" | Project: "+text(view.projectName()),font(bf,11,true,"166534"));context.setAlignment(Element.ALIGN_CENTER);context.setSpacingAfter(10);doc.add(context);
+        }
+        Paragraph meta=new Paragraph("Job ID: "+text(jobCode)+" | Generated: "+GENERATED_DATE.format(generatedAt.withZoneSameInstant(REPORT_ZONE))+" | Template version: "+view.templateVersion(),font(bf,10,false,MUTED));meta.setSpacingAfter(12);doc.add(meta);
+        if(view.entries().isEmpty()) {doc.add(new Paragraph("No checklist assignments available for this report.",font(bf,11,false,INK)));return;}
+        int validationNumber=0;
+        for(var entry:view.entries()) {
+            PdfPTable table=new PdfPTable(new float[]{1.05f,1.15f,1.05f,1.5f,1.25f,1.35f,1.4f});table.setWidthPercentage(100);table.setSplitRows(true);table.setSplitLate(false);table.setSpacingAfter(18);
+            PdfPCell section=pdfCell("VALIDATION "+(++validationNumber),bf,11,true,"dcfce7","166534",LINE);
+            section.setColspan(7);section.setHorizontalAlignment(Element.ALIGN_LEFT);section.setPadding(7);table.addCell(section);
+            long checked=java.util.stream.IntStream.range(0,view.items().size()).filter(i->(entry.checkedMask()&(1<<i))!=0).count();
+            String state=entry.approved()?"Approved":entry.ready()?"Awaiting Approval":"Pending";
+            addChecklistRecordHeader(table,bf,jobCode,view,entry,state);
+            String approval=entry.approved()&&entry.approvedAt()!=null?" | Approved on: "+GENERATED_DATE.format(entry.approvedAt().atZoneSameInstant(REPORT_ZONE)):"";
+            PdfPCell info=pdfCell("Checklist progress: "+checked+" / "+view.items().size()+approval,bf,10,true,"f0fdf4","166534",LINE);info.setColspan(7);info.setHorizontalAlignment(Element.ALIGN_LEFT);table.addCell(info);
+            table.addCell(pdfCell("S.No.",bf,10,true,HEADER,INK,LINE));
+            PdfPCell itemHeading=pdfCell("Checklist Item",bf,10,true,HEADER,INK,LINE);itemHeading.setColspan(5);table.addCell(itemHeading);
+            table.addCell(pdfCell("Result",bf,10,true,HEADER,INK,LINE));
+            table.setHeaderRows(5);
+            if(view.items().isEmpty()){
+                PdfPCell empty=pdfCell("No checklist items available.",bf,10,false,"ffffff",MUTED,LINE);empty.setColspan(7);table.addCell(empty);
+            }
+            for(int i=0;i<view.items().size();i++) {
+                boolean done=(entry.checkedMask()&(1<<i))!=0;
+                String bg=done?"f0fdf4":"ffffff";
+                table.addCell(pdfCell(String.valueOf(i+1),bf,10,false,bg,INK,LINE));
+                PdfPCell item=pdfCell(view.items().get(i),bf,10,false,bg,INK,LINE);item.setColspan(5);item.setHorizontalAlignment(Element.ALIGN_LEFT);table.addCell(item);
+                table.addCell(pdfCell(done?"[X] Checked":"[ ] Unchecked",bf,10,true,done?"dcfce7":"fef3c7",done?"166534":"92400e",LINE));
+            }
+            doc.add(table);
+        }
+    }
+
 }

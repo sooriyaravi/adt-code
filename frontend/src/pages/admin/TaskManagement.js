@@ -82,6 +82,7 @@ export const mapTask = (t) => ({
     pagesCompleted: e.pagesCompleted, handoverRange: e.handoverRange,
   })),
   status: t.status || "PENDING",
+  liveStatus: t.liveStatus || t.status || "PENDING",
   date: t.assignedDate || "",
   dueDate: t.dueDate || "",
   pages: t.assignedPagesStr || t.assignedPages?.toString() || "",
@@ -371,7 +372,7 @@ function SearchableDropdown({ title, icon, items, selected, onChange,
 }
 
 // ── TaskModal ─────────────────────────────────────────────────────
-export function TaskModal({ mode, task, onClose, onSave, productionJob=null, productionTaskCreated=false, productionBulk=null, productionBulkEdit=null, processSet=null, onHandover=null, handoverOnly=false,
+export function TaskModal({ mode, task, onClose, onSave, productionJob=null, productionTaskCreated=false, productionBulk=null, productionBulkEdit=null, processSet=null, onHandover=null, onSaveRow=null, handoverOnly=false,
   projects = [], clients = [], workflows = [], processes = [], employees = [] }) {
 
   const isBulkEdit=!!productionBulkEdit;
@@ -387,39 +388,41 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
     else if(wasHandoverOpen.current)handoverTriggerRef.current?.focus();
     wasHandoverOpen.current=handoverOpen;
   },[handoverOpen]);
-  const [handoverUser,setHandoverUser]=useState("");
+  const [handoverUsers,setHandoverUsers]=useState([]);
+  const [handoverFrom,setHandoverFrom]=useState("");
   const [handoverReason,setHandoverReason]=useState("");
   const [handoverConfirmed,setHandoverConfirmed]=useState(false);
   const [handoverBusy,setHandoverBusy]=useState(false);
   const [handoverError,setHandoverError]=useState("");
   const priorHandover=(task?.employees||[]).some(e=>e.status==="Transferred");
   const activeMembers=(task?.employees||[]).filter(e=>e.status!=="Transferred");
-  const from=activeMembers.length===1&&activeMembers[0].status==="In Progress"?activeMembers[0]:null;
+  const from=activeMembers.find(e=>e.id===handoverFrom)||activeMembers[0]||null;
+  const recheck=from?.status==="Completed"&&(task?.processes||[]).some(p=>/valid/i.test(p));
   const range=String(from?.handoverRange||task?.pages||"").match(/^\s*(\d+)\s*[-–]\s*(\d+)\s*$/);
   const originalStart=range?Number(range[1]):/^all pages$/i.test(task?.pages||"")?1:NaN;
   const originalEnd=range?Number(range[2]):/^all pages$/i.test(task?.pages||"")?Number(task?.totalPages):NaN;
   const done=Number(from?.pagesCompleted??0), assigned=Number(from?.assignedPages), remaining=assigned-done;
-  const canHandover=!!(onHandover&&from&&Number.isSafeInteger(originalStart)&&Number.isSafeInteger(originalEnd)&&originalEnd-originalStart+1===assigned&&Number.isSafeInteger(done)&&done>=0&&remaining>0);
+  const canHandover=!!(onHandover&&from&&(recheck||( ["Pending","In Progress"].includes(from.status)&&Number.isSafeInteger(originalStart)&&Number.isSafeInteger(originalEnd)&&originalEnd-originalStart+1===assigned&&Number.isSafeInteger(done)&&done>=0&&remaining>0)));
   const submitHandover=async()=>{
-    if(!canHandover||!handoverUser||!handoverReason.trim()||!handoverConfirmed||handoverBusy)return;
+    if(!canHandover||!handoverUsers.length||(!recheck&&handoverUsers.length>remaining)||!handoverReason.trim()||!handoverConfirmed||handoverBusy)return;
     setHandoverBusy(true);setHandoverError("");
-    try{await onHandover({fromUserId:from.id,toUserId:handoverUser,expectedCompletedPages:done,remainingStart:originalStart+done,remainingEnd:originalEnd,reason:handoverReason.trim()});}
+    try{await onHandover({fromUserId:from.id,toUserIds:handoverUsers,expectedCompletedPages:done,remainingStart:recheck?null:originalStart+done,remainingEnd:recheck?null:originalEnd,reason:handoverReason.trim(),recheck});}
     catch(e){setHandoverError(e.message||"Could not reassign task.");}
     finally{setHandoverBusy(false);}
   };
   const openHandover=()=>{
-    if(!canHandover||saving||handoverBusy)return;
+    if(saving||handoverBusy)return;
     setHandoverError("");
     setHandoverOpen(true);
   };
   const backToEdit=()=>{
     setHandoverOpen(false);
-    setHandoverUser("");
+    setHandoverUsers([]);setHandoverFrom("");
     setHandoverReason("");
     setHandoverConfirmed(false);
     setHandoverError("");
   };
-  const lockedFields=handoverOnly||productionTaskCreated||priorHandover;
+  const lockedFields=handoverOnly||productionTaskCreated;
   const TaskFields = lockedFields ? "fieldset" : React.Fragment;
   const taskFieldsProps = lockedFields ? {disabled:true,style:{display:"contents"}} : {};
   const emptyForm = {
@@ -646,7 +649,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
 
   const changedBulkFields=isBulkEdit?bulkFields:[];
   const bulkRequest = isBulkEdit ? bulkEditPayload(productionBulkEdit,changedBulkFields,form) : null;
-  const handleSave = async () => {
+  const handleSave = async (rowOnly=false) => {
     if (handoverOnly || productionTaskCreated || saving) return;
     if(isBulkEdit){
       if(!bulkRequest.payload){setBulkError(bulkRequest.error);return;}
@@ -656,6 +659,15 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
       catch(err){setBulkError(err.message||"Could not update selected tasks.");}
       finally{setSaving(false);}
       return;
+    }
+    if(!rowOnly&&mode==="edit"&&onHandover&&(task?.processes||[]).some(p=>/valid/i.test(p))){
+      const existing=(task.employees||[]).map(e=>e.id);
+      const added=form.employeeIds.filter(id=>!existing.includes(id));
+      const completed=(task.employees||[]).find(e=>e.status==="Completed");
+      if(added.length&&completed){
+        if(existing.some(id=>!form.employeeIds.includes(id))){alert("Keep previous validation employees to preserve their history.");return;}
+        setHandoverFrom(completed.id);setHandoverUsers(added);setHandoverConfirmed(false);setHandoverError("");setHandoverOpen(true);return;
+      }
     }
     const e = validate();
     if (Object.keys(e).length) { setErrors(e); return; }
@@ -692,7 +704,7 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
 
     setSaving(true);
     try {
-      await onSave({
+      await (rowOnly?onSaveRow:onSave)({
         projectId: form.projectId,
         processIds: form.processIds,
         taskTitle: form.title || null,
@@ -1125,15 +1137,16 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
           {isBulkEdit&&changedBulkFields.length>0&&!bulkRequest.payload&&!bulkError&&<p className="tm-form-error" role="status">{bulkRequest.error}</p>}
         </div>
 
-        {handoverOpen&&!canHandover&&<div className="tm-modal-body tm-handover-body"><div className="tm-handover-notice" role="status">This task is not currently eligible for reassignment.</div></div>}
-        {priorHandover&&!handoverOpen&&<p style={{padding:"0 16px",margin:0}}>This task has recorded handover history. Allocation edits are protected.</p>}
+        {handoverOpen&&!canHandover&&<div className="tm-modal-body tm-handover-body"><div className="tm-handover-notice" role="status">This task cannot currently be transferred. Select an eligible linked allocation, stop active timers, or use a completed Valid assignment for rechecking.</div></div>}
+        {priorHandover&&!handoverOpen&&<p style={{padding:"0 16px",margin:0}}>This task has recorded handover history. Existing allocations and recorded work are protected; other task details can be edited.</p>}
+        {handoverOpen&&activeMembers.length>1&&<div className="tm-modal-body" style={{paddingBottom:0}}><label>Current employee<select className="tm-form-select" value={from?.id||""} disabled={handoverBusy} onChange={e=>{setHandoverFrom(e.target.value);setHandoverUsers([]);setHandoverConfirmed(false);}}>{activeMembers.map(e=><option key={e.id} value={e.id}>{e.name} ({e.status})</option>)}</select></label></div>}
         {handoverOpen&&canHandover&&<div className="tm-modal-body tm-handover-body">
           <div className="tm-handover-intro">
             <div className="tm-handover-eyebrow">WORK HANDOVER</div>
             <h3>{task.chapter||task.title||"Current task"}</h3>
             <p>{(task.processes||[]).join(" · ")||"Transfer remaining work"}</p>
           </div>
-          <section className="tm-handover-card" aria-label="Page progress">
+          {!recheck&&<section className="tm-handover-card" aria-label="Page progress">
             <div className="tm-handover-section-heading"><h3>Page progress</h3><span>{originalStart} – {originalEnd}</span></div>
             <div className="tm-handover-stats">
               <div><span>Assigned pages</span><strong>{assigned}</strong></div>
@@ -1142,16 +1155,16 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
             </div>
             <div className="tm-handover-progress" role="progressbar" aria-label="Pages completed" aria-valuemin={0} aria-valuemax={assigned} aria-valuenow={done}><span style={{width:`${done/assigned*100}%`}}/></div>
             <div className="tm-handover-range"><span>Page range to transfer</span><strong>{originalStart+done} – {originalEnd}</strong></div>
-          </section>
+          </section>}
           <section className="tm-handover-card" aria-label="Employee transfer">
-            <div className="tm-handover-section-heading"><h3>Employee transfer</h3><span className="tm-handover-status">In Progress</span></div>
+            <div className="tm-handover-section-heading"><h3>Employee transfer</h3><span className="tm-handover-status">{recheck?"Recheck":from.status}</span></div>
             <div className="tm-handover-transfer">
               <div className="tm-handover-person"><span className="tm-handover-person-label">Current employee</span><strong>{from.name||"Assigned employee"}</strong><small>Completed work stays with this employee</small></div>
               <span className="tm-handover-arrow" aria-hidden="true">→</span>
               <div className="tm-handover-person tm-handover-destination">
                 <label className="tm-handover-person-label" htmlFor="tm-handover-user">New employee <span className="tm-handover-required">*</span></label>
-                <select id="tm-handover-user" className="tm-form-select" value={handoverUser} onChange={e=>setHandoverUser(e.target.value)} disabled={handoverBusy}><option value="">Select employee</option>{employees.filter(e=>!(task.employees||[]).some(a=>a.id===e.id)&&e.isActive!==false).map(e=><option key={e.id} value={e.id}>{e.fullName||e.name||e.userCode}</option>)}</select>
-                <small>Receives the remaining {remaining} pages</small>
+                <div id="tm-handover-user" style={{maxHeight:180,overflowY:"auto"}}>{employees.filter(e=>!(task.employees||[]).some(a=>a.id===e.id)&&e.isActive!==false).map(e=><label key={e.id} style={{display:"block"}}><input type="checkbox" checked={handoverUsers.includes(e.id)} disabled={handoverBusy} onChange={ev=>{setHandoverUsers(old=>ev.target.checked?[...old,e.id]:old.filter(id=>id!==e.id));setHandoverConfirmed(false);}}/> {e.fullName||e.name||e.userCode}</label>)}</div>
+                <small>{recheck?"Each reviewer receives the full file.":`Split ${remaining} remaining pages in selection order.`}</small>
               </div>
             </div>
           </section>
@@ -1160,16 +1173,17 @@ export function TaskModal({ mode, task, onClose, onSave, productionJob=null, pro
             <textarea id="tm-handover-reason" className="tm-form-textarea" value={handoverReason} maxLength={2000} placeholder="Enter the reason for transferring this task..." onChange={e=>setHandoverReason(e.target.value)} disabled={handoverBusy}/>
             <small>{handoverReason.length}/2000</small>
           </div>
-          <div className="tm-handover-notice"><span aria-hidden="true">✓</span><div><strong>Work history is preserved</strong><p>Completed pages and recorded time remain with the current employee. Only the remaining work is transferred.</p></div></div>
-          <label className="tm-handover-confirm"><input type="checkbox" checked={handoverConfirmed} onChange={e=>setHandoverConfirmed(e.target.checked)} disabled={handoverBusy}/><span>I confirm the previous employee completed all pages before the displayed remaining range, and no other pages have been completed.</span></label>
+          <div className="tm-handover-notice"><span aria-hidden="true">✓</span><div><strong>Work history is preserved</strong><p>Completed pages and recorded time remain with the current employee. {recheck?"New reviewers receive fresh assignments.":"Only the remaining work is transferred."}</p></div></div>
+          <label className="tm-handover-confirm"><input type="checkbox" checked={handoverConfirmed} onChange={e=>setHandoverConfirmed(e.target.checked)} disabled={handoverBusy}/><span>{recheck?"I confirm the selected employees should recheck the full file.":"I confirm the previous employee completed all pages before the displayed remaining range, and no other pages have been completed."}</span></label>
           {!handoverOnly&&<p className="tm-handover-note">Unsaved changes in Edit Task are not included in this reassignment.</p>}
           {handoverError&&<div className="tm-handover-error" role="alert">{handoverError}</div>}
         </div>}
         <div className="tm-modal-footer">
           <button className="btn-cancel" disabled={handoverBusy||saving} onClick={handoverOnly?onClose:handoverOpen?backToEdit:onClose}>{productionTaskCreated ? "Close" : handoverOpen&&!handoverOnly?"← Back to Edit":"Cancel"}</button>
-          {canHandover&&!handoverOpen&&<button type="button" className="btn-cancel tm-handover-trigger" ref={handoverTriggerRef} disabled={saving} onClick={openHandover}>Reassign Task</button>}
-          {handoverOpen&&canHandover&&<button type="button" className="btn-create-task tm-handover-submit" disabled={handoverBusy||!handoverUser||!handoverReason.trim()||!handoverConfirmed} onClick={submitHandover}>{handoverBusy?"Reassigning...":"Confirm Reassignment"}</button>}
-          {!handoverOnly && !productionTaskCreated && !handoverOpen && !priorHandover && <button className="btn-create-task" onClick={handleSave}
+          {mode==="edit"&&!isBulkEdit&&!handoverOpen&&!handoverOnly&&<button type="button" className="btn-cancel tm-handover-trigger" ref={handoverTriggerRef} disabled={saving} onClick={openHandover}>Reassign Task</button>}
+          {handoverOpen&&canHandover&&<button type="button" className="btn-create-task tm-handover-submit" disabled={handoverBusy||!handoverUsers.length||(!recheck&&handoverUsers.length>remaining)||!handoverReason.trim()||!handoverConfirmed} onClick={submitHandover}>{handoverBusy?"Reassigning...":"Confirm Reassignment"}</button>}
+          {onSaveRow&&!handoverOpen&&!handoverOnly&&<button type="button" className="btn-cancel" disabled={saving} onClick={()=>handleSave(true)}>Save Row</button>}
+          {!handoverOnly && !productionTaskCreated && !handoverOpen && <button className="btn-create-task" onClick={()=>handleSave(false)}
             disabled={saving||(isBulkEdit&&!bulkRequest.payload)}>
             ✦ {saving
               ? (mode === "add" ? "Creating..." : "Updating...")
@@ -1784,8 +1798,8 @@ export default function TaskManagement() {
                       {task.remainingPages ?? "—"}
                     </td>
                     <td className="col-status">
-                      <span className={`status-badge ${badgeClass(task.status)}`}>
-                        {task.status?.toUpperCase()}
+                      <span className={`status-badge ${badgeClass(task.liveStatus||task.status)}`}>
+                        {(task.liveStatus||task.status)?.toUpperCase()}
                       </span>
                     </td>
                     <td className="col-creator">

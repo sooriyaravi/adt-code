@@ -29,6 +29,10 @@ public interface AttendanceRecordRepository
     Optional<AttendanceRecord> findByEmployeeIdAndAttendanceDate(
             UUID employeeId, LocalDate date);
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT r FROM AttendanceRecord r WHERE r.employee.id = :employeeId AND r.attendanceDate = :date")
+    Optional<AttendanceRecord> lockForCorrection(@Param("employeeId") UUID employeeId, @Param("date") LocalDate date);
+
     @Modifying
     @Transactional
     @Query("DELETE FROM AttendanceRecord r WHERE r.attendanceDate = :date")

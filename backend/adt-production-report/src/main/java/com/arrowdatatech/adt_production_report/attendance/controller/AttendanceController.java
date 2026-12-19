@@ -198,6 +198,16 @@ public class AttendanceController {
         return ResponseEntity.ok(ApiResponse.success("Daily check-ins retrieved", result));
     }
 
+    @PostMapping("/admin/correction/{employeeId}/{date}")
+    @PreAuthorize("hasRole('Admin')")
+    public ResponseEntity<ApiResponse<AttendanceRecordResponse>> correctAttendance(
+            @PathVariable UUID employeeId,
+            @PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestBody AttendanceTimeCorrectionRequest request) {
+        return ResponseEntity.ok(ApiResponse.success("Attendance corrected",
+                attendanceService.correctAttendance(employeeId, date, request)));
+    }
+
     @PostMapping("/admin/recheck-in/{userId}")
     @PreAuthorize("hasAnyRole('Admin','Manager') or hasAuthority('attendance.update')")
     public ResponseEntity<ApiResponse<AttendanceRecordResponse>> adminRecheckIn(@PathVariable UUID userId) {

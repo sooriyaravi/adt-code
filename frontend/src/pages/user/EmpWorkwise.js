@@ -4,6 +4,7 @@ import React, {
 import './EmpWorkwise.css';
 import { apiCall, getCurrentUser, getRolePrefix } from '../../utils/api';
 import { useNavigate } from 'react-router-dom';
+import FinalValidationChecklist from '../../components/FinalValidationChecklist';
 import { workwiseTaskLabel } from '../../utils/workwiseTaskLabel';
 
 // ── Constants ─────────────────────────────────────────────────────
@@ -78,6 +79,19 @@ const ReadOnly = ({ label, icon, value, placeholder = '—' }) => (
 // ═════════════════════════════════════════════════════════════════
 export default function EmpWorkwise() {
   const navigate = useNavigate();
+  const [checklistTarget,setChecklistTarget]=useState(null);
+  const [checklistView,setChecklistView]=useState(null);
+  const [checklistError,setChecklistError]=useState('');
+  const [checklistReload,setChecklistReload]=useState(0);
+  useEffect(()=>{
+    if(!checklistTarget)return;
+    let active=true;
+    setChecklistView(null);setChecklistError('');
+    apiCall(`/validation-checklists/${checklistTarget.jobId}`)
+      .then(data=>{if(active)setChecklistView(data);})
+      .catch(e=>{if(active)setChecklistError(e.message||'Could not load Final Checklist.');});
+    return()=>{active=false;};
+  },[checklistTarget,checklistReload]);
 
   // ── Timer state ──────────────────────────────────────────────
   const [status, setStatus] = useState('stopped');
@@ -467,9 +481,31 @@ export default function EmpWorkwise() {
 
 
 
+  // Prefer Work Details only when the current user has both page grants.
+  const openValidationChecklist = async target => {
+    if (!target?.jobId || !target.taskId || !target.assignmentId) return false;
+    const user = getCurrentUser();
+    if (target.jobCode && (user?.roles?.includes('Admin') || user?.permissions?.includes('production.view'))) {
+      try {
+        const access=await apiCall('/jobs/production/work-details/access');
+        if(access?.canManage || user?.roles?.includes('Admin')) {
+          const query = new URLSearchParams({validationJob:target.jobId,jobCode:target.jobCode,task:target.taskId,assignment:target.assignmentId});
+          navigate(`/workwise/${getRolePrefix(user.roles)}/production?${query}`);
+          return true;
+        }
+      } catch(e) { /* A missing page grant must not block the checklist. */ }
+    }
+    setChecklistView(null);setChecklistError('');setChecklistTarget(target);
+    return false;
+  };
+
   const handleStart = async () => {
     if (!isFormValid()) {
       alert('Please select an active assigned task to start.');
+      return;
+    }
+    if (selectedTask.validationTarget) {
+      await openValidationChecklist(selectedTask.validationTarget);
       return;
     }
     if (!autoProjectId || !autoProcessId) {
@@ -554,19 +590,12 @@ export default function EmpWorkwise() {
       setAutoProject(''); setAutoProcess(''); setAutoJob('');
       setAutoProjectId(null); setAutoProcessId(null); setAutoJobId(null);
 
-      // Navigate only after a successful Valid completion with an authoritative target.
-      const target = result.validationTarget;
-      const user = getCurrentUser();
-      if (target?.jobId && target.jobCode && target.taskId && target.assignmentId &&
-          (user?.roles?.includes('Admin') || user?.permissions?.includes('production.view'))) {
-        const query = new URLSearchParams({validationJob:target.jobId,jobCode:target.jobCode,task:target.taskId,assignment:target.assignmentId});
-        navigate(`/workwise/${getRolePrefix(user.roles)}/production?${query}`);
-        return;
-      }
+      // A successful Valid stop returns an authoritative job/task/assignment target.
+      if (result.validationTarget && await openValidationChecklist(result.validationTarget)) return;
       // Refresh data — both employee log and task list update
       await Promise.all([loadLogs(0), loadTasks()]);
 
-      if (result.message) {
+      if (result.message && !result.validationTarget) {
         alert(`✅ ${result.message}`);
       }
 
@@ -700,6 +729,10 @@ export default function EmpWorkwise() {
   // ── Render ────────────────────────────────────────────────────
   return (
     <div className="workwise-page">
+      {checklistTarget&&<FinalValidationChecklist jobId={checklistTarget.jobId} jobCode={checklistTarget.jobCode}
+        view={checklistView?{...checklistView,entries:checklistView.entries.filter(e=>String(e.assignmentId)===String(checklistTarget.assignmentId))}:null}
+        loadError={checklistError} onRetry={()=>setChecklistReload(n=>n+1)} onClose={()=>setChecklistTarget(null)}
+        onUpdate={next=>{setChecklistView(next);if(next.entries.some(e=>String(e.assignmentId)===String(checklistTarget.assignmentId)&&e.approved)){setChecklistTarget(null);setToast({type:'success',message:'Final Checklist approved. Task completed.'});Promise.all([loadLogs(0),loadTasks()]);}}}/>}
 
       {/* ══ TOAST NOTIFICATIONS ═════════════════════════════════ */}
       {toast && (
@@ -808,7 +841,7 @@ export default function EmpWorkwise() {
                     const total = already + entered;
                     const assigned = stopVal.assignedPages;
                     return canComplete()
-                      ? `✅ ${total} / ${assigned} — Can mark as Completed`
+                      ? `✅ ${total} / ${assigned} — ${/valid/i.test(context?.processName || autoProcess || '') ? 'Ready for checklist' : 'Can mark as Completed'}`
                       : `⚠️ ${total} / ${assigned} — ${assigned - total} more needed to complete`;
                   })()}
                 </div>
@@ -827,10 +860,10 @@ export default function EmpWorkwise() {
                 <span className="ww-radio-content">
                   <span className="ww-radio-icon">✅</span>
                   <span className="ww-radio-text">
-                    <strong>Completed</strong>
+                    <strong>{/valid/i.test(context?.processName || autoProcess || '') ? 'Complete & Review Checklist' : 'Completed'}</strong>
                     <span className="ww-radio-subtext">
                       {canComplete()
-                        ? 'All pages done — task will be marked complete'
+                        ? (/valid/i.test(context?.processName || autoProcess || '') ? 'All pages done — task stays WIP until checklist approval' : 'All pages done — task will be marked complete')
                         : `Disabled — enter ${stopVal?.assignedPages ?? '?'} total pages to unlock`}
                     </span>
                   </span>
@@ -1082,6 +1115,7 @@ export default function EmpWorkwise() {
                       value={`${selectedTask.pagesCompleted ?? 0} / ${selectedTask.assignedPages} pages completed`}
                     />
                   )}
+                  {selectedTask.validationTarget && <div className="ww-manual-hint" role="status">Work saved. Task remains WIP until you approve the Final Checklist.</div>}
                   {selectedTask.assignedPagesStr && <ReadOnly label="Page Range" icon="📄" value={selectedTask.assignedPagesStr}/>}
                   {selectedTask.priorWorkingSeconds > 0 && <ReadOnly label="Previous Process Time" icon="⏱️" value={fmt(selectedTask.priorWorkingSeconds)}/>}
                   {selectedTask.serverPath && (
@@ -1151,7 +1185,7 @@ export default function EmpWorkwise() {
                     }`}
                   onClick={handleStart}
                   disabled={!isFormValid() || busy}>
-                  {busy ? 'Starting...' : selectedTask?.assignmentStatus === 'In Progress' ? '▶ Resume Task' : '▶ Start Task'}
+                  {busy ? 'Starting...' : selectedTask?.validationTarget ? 'Open Final Checklist' : selectedTask?.assignmentStatus === 'In Progress' ? '▶ Resume Task' : '▶ Start Task'}
                 </button>
                 <button
                   className="ww-btn-break ww-toggle-btn"

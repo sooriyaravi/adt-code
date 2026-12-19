@@ -24,6 +24,8 @@ public class MyTaskOption {
     private Integer pagesCompleted;
     private Long priorWorkingSeconds;
     private boolean activeTimer;
+    // A stopped Valid assignment awaiting its own checklist approval.
+    private StopTaskResponse.ValidationTarget validationTarget;
     private String assignmentStatus;
     private String  dueDate;
     private String  complexity;

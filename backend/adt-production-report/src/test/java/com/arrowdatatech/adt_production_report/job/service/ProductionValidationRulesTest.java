@@ -10,6 +10,26 @@ class ProductionValidationRulesTest {
     private Entry entry(String status, boolean complete, int mask, boolean approved, boolean reopened) {
         return new Entry(UUID.randomUUID(),UUID.randomUUID(),"QC","File","Valid",status,complete?UUID.randomUUID():null,mask,approved?OffsetDateTime.now():null,null,reopened,false,ALL);
     }
+    @Test void stoppedValidWorkCanBeReviewedWithoutCompletingTask() {
+        var pending=entry("In Progress",true,ALL,false,false);
+        assertTrue(pending.ready()); assertFalse(pending.approved()); assertEquals("In Progress",pending.displayStatus());
+        assertFalse(entry("In Progress",false,ALL,false,false).ready());
+        assertFalse(entry("Pending",true,ALL,false,false).ready());
+    }
+    @Test void onlyStagedSingleJobWorkCanResumeChecklist() {
+        assertTrue(entry("In Progress",true,0,false,false).awaitingApproval());
+        assertTrue(entry("In Progress",true,ALL,false,false).awaitingApproval());
+        assertFalse(entry("In Progress",false,0,false,false).awaitingApproval());
+        assertFalse(entry("Pending",true,0,false,false).awaitingApproval());
+        assertFalse(entry("Completed",true,ALL,true,false).awaitingApproval());
+        var multiJob=new Entry(UUID.randomUUID(),UUID.randomUUID(),"QC","File","Valid","In Progress",UUID.randomUUID(),0,null,null,false,true,ALL);
+        assertFalse(multiJob.awaitingApproval());
+    }
+    @Test void fullyCheckedButNotApprovedStillWip() {
+        assertEquals("In Progress",entry("In Progress",true,ALL,false,false).displayStatus());
+        assertFalse(entry("In Progress",true,ALL-1,true,false).approved());
+        assertFalse(entry("In Progress",true,ALL,true,false).approved());
+    }
     @Test void workwiseCompletionRequiresApproval() { assertEquals("In Progress",entry("Completed",true,ALL,false,false).displayStatus()); }
     @Test void allChecksAndApprovalFinish() { assertEquals("Completed",entry("Completed",true,ALL,true,false).displayStatus()); }
     @Test void missingCheckboxOrCompletionBlocksApproval() { assertFalse(entry("Completed",true,ALL-1,true,false).approved());assertFalse(entry("Completed",false,ALL,true,false).approved()); }

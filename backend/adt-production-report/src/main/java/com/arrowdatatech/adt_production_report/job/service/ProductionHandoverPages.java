@@ -27,4 +27,17 @@ final class ProductionHandoverPages {
         }
         return new Partition(assigned,done,assigned-done,done==0?null:bounds[0]+"-"+(from-1),from+"-"+to);
     }
+    /** Deterministic contiguous split; no gaps or overlaps. Earlier recipients receive the remainder. */
+    static java.util.List<Partition> split(Partition pages,int recipients,int start) {
+        if(recipients<1||recipients>pages.remaining())throw new BadRequestException("Select no more employees than remaining pages.");
+        var result=new java.util.ArrayList<Partition>();
+        long cursor=start;
+        for(int i=0;i<recipients;i++) {
+            int count=pages.remaining()/recipients+(i<pages.remaining()%recipients?1:0);
+            long end=cursor+count-1;
+            result.add(new Partition(pages.original(),pages.completed(),count,pages.completedRange(),cursor+"-"+end));
+            cursor=end+1;
+        }
+        return java.util.List.copyOf(result);
+    }
 }

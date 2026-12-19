@@ -259,7 +259,6 @@ public class TaskService {
                         "Task", "id", id));
 
 
-        if(taskEmployeeRepository.existsByTaskIdAndTransferredTrue(id)) throw new BadRequestException("This task has handover history. Ordinary edits are protected; use Reassign Task.");
 
         // Keep exact completion records and remarks when Tasks edits an allocation.
         List<TaskEmployeeAssignment> previous = taskEmployeeRepository.findByTaskId(id);
@@ -268,6 +267,7 @@ public class TaskService {
         if(request.getEmployeeAssignments()!=null&&(request.getEmployeeAssignments().isEmpty()||request.getEmployeeAssignments().stream().anyMatch(e->e==null||e.getUserId()==null)||request.getEmployeeAssignments().stream().map(CreateTaskRequest.EmployeeAssignment::getUserId).distinct().count()!=request.getEmployeeAssignments().size()))
             throw new BadRequestException("Select distinct valid employees.");
         if(request.getProcessIds()!=null&&request.getProcessIds().size()>1)throw new BadRequestException("An existing task has one process. Use Bulk Edit to change a record's process set.");
+        if(!java.util.Objects.equals(request.getStatus(),task.getStatus()))requireApprovedValidation(task,request.getStatus());
         boolean hasTrackedHistory = previous.stream().anyMatch(a -> hasWorkHistory(id,a));
         if (hasTrackedHistory) {
             boolean processChanged = request.getProcessIds() != null && !request.getProcessIds().isEmpty()
@@ -381,9 +381,18 @@ public class TaskService {
     }
 
     private boolean hasWorkHistory(UUID taskId,TaskEmployeeAssignment assignment) {
-        return assignment.getCompletedPageRange()!=null || assignment.getCompletedDate()!=null || assignment.isTransferred()
+        return assignment.getCompletedPageRange()!=null || assignment.getCompletedDate()!=null || assignment.isTransferred() || assignment.getHandoverRange()!=null
             || (assignment.getPagesCompleted()!=null && assignment.getPagesCompleted()>0)
             || (assignment.getUser()!=null && timeLogs.existsByTaskIdAndUserId(taskId,assignment.getUser().getId()));
+    }
+
+    private void requireApprovedValidation(Task task,String requested) {
+        if(!"FINISH".equalsIgnoreCase(requested)||task.getProcess()==null||!java.util.Objects.toString(task.getProcess().getName(),"").toLowerCase(java.util.Locale.ROOT).contains("valid"))return;
+        var assignments=taskEmployeeRepository.findByTaskId(task.getId()).stream().filter(a->!a.isTransferred()).toList();
+        var jobLinks=taskJobRepository.findByTaskId(task.getId());
+        if(assignments.isEmpty()||jobLinks.size()!=1)throw new BadRequestException("Complete Valid work and approve the Final Checklist before finishing.");
+        var approved=productionValidation.entries(jobLinks.get(0).getJob().getId()).stream().filter(ProductionValidationService.Entry::approved).map(ProductionValidationService.Entry::assignmentId).collect(Collectors.toSet());
+        if(assignments.stream().anyMatch(a->!approved.contains(a.getId())))throw new BadRequestException("Complete Valid work and approve the Final Checklist before finishing.");
     }
 
     // ─────────────────────────────────────────────
@@ -396,6 +405,7 @@ public class TaskService {
         Task task = taskRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Task", "id", id));
+        if(!java.util.Objects.equals(task.getStatus(),status))requireApprovedValidation(task,status);
         task.setStatus(status);
         task.setUpdatedAt(OffsetDateTime.now());
         taskRepository.save(task);
@@ -599,6 +609,9 @@ public class TaskService {
             }
         }
 
+        String liveStatus=task.getStatus();
+        if(task.getProcess()!=null&&java.util.Objects.toString(task.getProcess().getName(),"").toLowerCase(java.util.Locale.ROOT).contains("valid")
+                &&"FINISH".equals(liveStatus)&&!"finish".equals(remaining.color()))liveStatus="WIP";
         return TaskResponse.builder()
                 .id(task.getId())
                 .bulkTaskGroupId(task.getBulkTaskGroupId())
@@ -617,6 +630,7 @@ public class TaskService {
                 .taskTitle(task.getTaskTitle())
                 .description(task.getDescription())
                 .status(task.getStatus())
+                .liveStatus(liveStatus)
                 .assignedDate(task.getAssignedDate())
                 .dueDate(task.getDueDate())
                 .assignedPages(task.getAssignedPages())

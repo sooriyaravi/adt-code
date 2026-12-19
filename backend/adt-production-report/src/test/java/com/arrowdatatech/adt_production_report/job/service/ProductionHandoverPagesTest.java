@@ -18,4 +18,13 @@ class ProductionHandoverPagesTest {
         assertThrows(BadRequestException.class,()->ProductionHandoverPages.validate("1-100",100,90,40,null,41,100));
         assertThrows(BadRequestException.class,()->ProductionHandoverPages.validate("1-100",100,100,100,null,101,100));
     }
+    @Test void splitsRemainderWithoutGapsOrOverlap() {
+        var p=ProductionHandoverPages.validate("1-101",101,101,40,"1-40",41,101);
+        var split=ProductionHandoverPages.split(p,2,41);
+        assertEquals(31,split.get(0).remaining());assertEquals("41-71",split.get(0).remainingRange());
+        assertEquals(30,split.get(1).remaining());assertEquals("72-101",split.get(1).remainingRange());
+        assertEquals(61,split.stream().mapToInt(ProductionHandoverPages.Partition::remaining).sum());
+        assertThrows(BadRequestException.class,()->ProductionHandoverPages.split(p,62,41));
+        assertThrows(BadRequestException.class,()->ProductionHandoverPages.split(p,0,41));
+    }
 }

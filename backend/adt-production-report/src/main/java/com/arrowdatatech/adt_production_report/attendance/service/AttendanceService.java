@@ -33,6 +33,8 @@ public class AttendanceService {
     private final UserRoleAssignmentRepository roleAssignmentRepository;
     private final UserRepository userRepository;
     private final SalaryPaymentStore salaryPayments;
+    private final com.arrowdatatech.adt_production_report.common.audit.repository.ActivityLogRepository activityLogRepository;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     // ─────────────────────────────────────────────
     // GET ALL EMPLOYEES (active)
@@ -491,12 +493,12 @@ public class AttendanceService {
 
     @Transactional
     public AttendanceRecordResponse checkIn(UUID userId) {
-        AttendanceEmployee emp = employeeRepository.findByUserId(userId)
+        AttendanceEmployee emp = employeeRepository.lockByUserId(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("AttendanceEmployee", "userId", userId));
 
         LocalDate today = LocalDate.now(AttendanceDuration.IST);
         AttendanceRecord record = recordRepository
-                .findByEmployeeIdAndAttendanceDate(emp.getId(), today)
+                .lockForCorrection(emp.getId(), today)
                 .orElse(null);
 
         if (record == null) {
@@ -526,12 +528,12 @@ public class AttendanceService {
 
     @Transactional
     public AttendanceRecordResponse checkOut(UUID userId) {
-        AttendanceEmployee emp = employeeRepository.findByUserId(userId)
+        AttendanceEmployee emp = employeeRepository.lockByUserId(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("AttendanceEmployee", "userId", userId));
 
         LocalDate today = LocalDate.now(AttendanceDuration.IST);
         AttendanceRecord record = recordRepository
-                .findByEmployeeIdAndAttendanceDate(emp.getId(), today)
+                .lockForCorrection(emp.getId(), today)
                 .orElseThrow(() -> new BadRequestException("You must check in first before checking out."));
 
         if (record.getCheckInTime() == null) {
@@ -564,12 +566,12 @@ public class AttendanceService {
 
     @Transactional
     public AttendanceRecordResponse adminRecheckIn(UUID userId) {
-        AttendanceEmployee emp = employeeRepository.findByUserId(userId)
+        AttendanceEmployee emp = employeeRepository.lockByUserId(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("AttendanceEmployee", "userId", userId));
 
         LocalDate today = LocalDate.now(AttendanceDuration.IST);
         AttendanceRecord record = recordRepository
-                .findByEmployeeIdAndAttendanceDate(emp.getId(), today)
+                .lockForCorrection(emp.getId(), today)
                 .orElseThrow(() -> new BadRequestException("No attendance record found for today."));
 
         record.setCheckOutTime(null);
@@ -578,6 +580,54 @@ public class AttendanceService {
         record = recordRepository.save(record);
 
         return toRecordResponse(emp, record);
+    }
+
+    /** Attendance only: never changes Workwise sessions or salary payment records. */
+    @Transactional
+    public AttendanceRecordResponse correctAttendance(UUID employeeId, LocalDate date,
+            AttendanceTimeCorrectionRequest request) {
+        if (!SecurityUtils.isAdmin()) throw new org.springframework.security.access.AccessDeniedException("Admin only");
+        if (date == null || date.isAfter(LocalDate.now(AttendanceDuration.IST)))
+            throw new BadRequestException("Select today or a previous date.");
+        if (request == null || request.reason() == null || request.reason().isBlank() || request.reason().length() > 500)
+            throw new BadRequestException("Enter a correction reason (maximum 500 characters).");
+        AttendanceEmployee emp = employeeRepository.lockById(employeeId)
+                .orElseThrow(() -> new ResourceNotFoundException("AttendanceEmployee", "id", employeeId));
+        AttendanceRecord record = recordRepository.lockForCorrection(employeeId, date).orElse(null);
+        OffsetDateTime oldIn = record == null ? null : record.getCheckInTime();
+        OffsetDateTime oldOut = record == null ? null : record.getCheckOutTime();
+        if (!sameTime(oldIn, request.expectedCheckIn()) || !sameTime(oldOut, request.expectedCheckOut()))
+            throw new BadRequestException("Attendance changed. Close and reopen the correction to get the latest times.");
+        OffsetDateTime now = OffsetDateTime.now();
+        var corrected = AttendanceTimeCorrectionPolicy.apply(request.action(), date, now,
+                oldIn, oldOut, request.checkIn(), request.checkOut());
+        OffsetDateTime in = corrected.in(), out = corrected.out();
+        if (record == null && in == null) throw new BadRequestException("No attendance time to reset.");
+        String beforeStatus = record == null ? null : effectiveStatus(record, now);
+        boolean beforeDuration = record != null && record.isDurationBased();
+        if (record == null) record = AttendanceRecord.builder().employee(emp).attendanceDate(date).build();
+        record.setCheckInTime(in);
+        record.setCheckOutTime(out);
+        record.setDurationBased(true);
+        record.setMarkedBy(null);
+        record.setStatus(AttendanceDuration.status(date, in, out, now));
+        record.setUpdatedAt(now);
+        record = recordRepository.save(record);
+        var changes = objectMapper.createObjectNode();
+        changes.put("action", request.action()); changes.put("date", date.toString()); changes.put("reason", request.reason().trim());
+        changes.put("oldCheckIn", oldIn == null ? null : oldIn.toString()); changes.put("oldCheckOut", oldOut == null ? null : oldOut.toString());
+        changes.put("newCheckIn", in == null ? null : in.toString()); changes.put("newCheckOut", out == null ? null : out.toString());
+        changes.put("oldStatus", beforeStatus); changes.put("newStatus", record.getStatus()); changes.put("oldDurationBased", beforeDuration);
+        // Save the audit entry in the same transaction so a correction cannot succeed without its history.
+        activityLogRepository.save(com.arrowdatatech.adt_production_report.common.audit.entity.ActivityLog.builder()
+                .user(userRepository.getReferenceById(SecurityUtils.getCurrentUserId()))
+                .action("UPDATE").entityType("attendance").entityId(record.getId())
+                .entityLabel(emp.getName() + " / " + date).changes(changes.toString()).build());
+        return toRecordResponse(emp, record);
+    }
+
+    private static boolean sameTime(OffsetDateTime left, OffsetDateTime right) {
+        return left == null ? right == null : right != null && left.isEqual(right);
     }
 
     private String effectiveStatus(AttendanceRecord record, OffsetDateTime now) {
